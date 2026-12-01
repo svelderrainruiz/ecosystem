@@ -192,7 +192,7 @@ Keep the aliases and abstracts in your local `concentrator.json` only.
 From a clean checkout of the commit to release (the folder name is the first 12 hex digits of that commit):
 
 ```
-python -m concentrator.kit build --out kit-concentrator\<12-hex commit> --release-tag concentrator-v0.1.3
+python -m concentrator.kit build --out kit-concentrator\<12-hex commit> --release-tag concentrator-v0.1.4
 python -m concentrator.kit verify kit-concentrator\<12-hex commit>
 ```
 
