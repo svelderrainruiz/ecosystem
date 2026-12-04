@@ -203,8 +203,8 @@ def refresh(cfg, cfg_path, env=None, ps=default_ps):
 
 
 def remove(cfg_path, env=None):
-    """Removes every entry and every generated file, the sandbox kit, the exchange and the canonical folder and its build lock; the
-    configuration and secrets stay."""
+    """Removes every entry and every generated file, including a staging file left by a killed write, the sandbox kit, the exchange
+    and the canonical folder and its build lock; the configuration and secrets stay."""
     env = os.environ if env is None else env
     data = Path(cfg_path).parent
     menu, startup = start_menu_dir(env), startup_dir(env)
@@ -219,6 +219,11 @@ def remove(cfg_path, env=None):
             shutil.rmtree(folder, ignore_errors=True)
             done.append(f"removed {folder}" if not folder.exists() else f"could not remove all of {folder}")
     status = config.status_dir(cfg_path)
+    # A write killed before its rename leaves its staging file (config.write_atomic) beside the file it was replacing.
+    for folder in (menu, data, status):
+        if folder.is_dir():
+            for path in sorted(folder.glob(config.STAGING_PREFIX + "*" + config.STAGING_SUFFIX)):
+                _remove(path, done)
     if status.is_dir():
         for path in sorted(status.iterdir()):
             if path.is_file() and (path.name.startswith("status.") or path.name == config.SERVER_STATE_NAME):
