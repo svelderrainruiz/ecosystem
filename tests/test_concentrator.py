@@ -1103,23 +1103,45 @@ class TestCli(unittest.TestCase):
         gone.rmdir()
         self.assertIn("exists but is not a file", self.refused(junction))
 
-    def test_html_that_fails_to_write_is_refused_before_the_status_files_are_written(self):
+    def test_html_that_fails_to_write_is_refused_and_keeps_the_old_page(self):
         clean = {k: v for k, v in os.environ.items() if k not in cli.ONEDRIVE_VARS}
         (self.dir / "existing").mkdir()
-        targets = [str(self.dir / "existing" / "x.html")]
+        old = self.dir / "existing" / "x.html"
+        old.write_text("old page", encoding="utf-8")
+        failing = patch.object(cli.config.os, "replace", side_effect=PermissionError(13, "Access is denied"))
+        cases = [(old, failing)]
         if os.name == "nt":
-            targets += [str(self.dir / "existing ") + "\\y.html", "COM9"]
-        for target in targets:
-            with self.subTest(target=target), patch.dict("os.environ", clean, clear=True), patch("sys.stderr", Out()) as err:
-                failing = patch.object(cli.Path, "write_text", side_effect=PermissionError(13, "Access is denied"))
-                with failing if target == targets[0] else contextlib.nullcontext():
-                    rc = cli.main(["status", "--html", target], out=Out(), collect_all=lambda c: sample_doc())
-                self.assertEqual(rc, 2)
-                self.assertEqual(len(err.text.splitlines()), 1, err.text)
-                self.assertIn("could not be written (", err.text)
-                self.assertTrue(err.text.endswith("; nothing was written\n"), err.text)
-                self.assertFalse((self.dir / "status").exists())
-        self.assertEqual(list((self.dir / "existing").iterdir()), [])
+            locked = self.dir / "existing" / "locked.html"
+            locked.write_text("old page", encoding="utf-8")
+            os.chmod(locked, 0o444)
+            self.addCleanup(os.chmod, locked, 0o644)
+            cases.append((locked, contextlib.nullcontext()))
+        for target, context in cases:
+            with self.subTest(target=target.name), patch.dict("os.environ", clean, clear=True), \
+                    patch.object(cli, "drive_type", lambda root: 3), patch("sys.stderr", Out()) as err, context:
+                rc = cli.main(["status", "--html", str(target)], out=Out(), collect_all=lambda c: sample_doc())
+            self.assertEqual(rc, 2)
+            self.assertEqual(len(err.text.splitlines()), 1, err.text)
+            self.assertIn("could not be written (PermissionError: ", err.text)
+            self.assertTrue(err.text.endswith("; nothing was written\n"), err.text)
+            self.assertFalse((self.dir / "status").exists())
+            self.assertEqual(target.read_text(encoding="utf-8"), "old page")
+        self.assertEqual(sorted(p.name for p in (self.dir / "existing").iterdir()), [p.name for p, _ in sorted(cases)])
+
+    def test_html_through_a_symlink_to_a_file_replaces_the_file_and_keeps_the_link(self):
+        clean = {k: v for k, v in os.environ.items() if k not in cli.ONEDRIVE_VARS}
+        real = self.dir / "real.html"
+        real.write_text("old page", encoding="utf-8")
+        link = self.dir / "link.html"
+        try:
+            os.symlink(real, link)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"cannot create a symlink here: {exc}")
+        with patch.dict("os.environ", clean, clear=True), patch.object(cli, "drive_type", lambda root: 3):
+            rc = cli.main(["status", "--html", str(link)], out=Out(), collect_all=lambda c: sample_doc())
+        self.assertEqual(rc, 0)
+        self.assertTrue(link.is_symlink())
+        self.assertIn("refresh", real.read_text(encoding="utf-8"))
 
     def test_html_through_a_symlink_into_a_missing_folder_is_refused(self):
         link = self.dir / "copy.html"

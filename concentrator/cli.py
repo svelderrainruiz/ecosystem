@@ -160,9 +160,9 @@ def cmd_status(args, cfg, note, path, out, collect_all, visibility):
     page = render.page(doc)
     if args.html:
         try:
-            Path(args.html).write_text(page, encoding="utf-8", newline="\n")
-        except OSError as exc:
-            why = f"--html {collectors.one_line(args.html, SHOWN_PATH)} could not be written ({type(exc).__name__}: {exc.strerror})"
+            config.write_atomic(_resolve(args.html), page.encode("utf-8"))
+        except (OSError, ValueError) as exc:
+            why = f"--html {collectors.one_line(args.html, SHOWN_PATH)} could not be written ({type(exc).__name__}: {getattr(exc, 'strerror', None) or 'invalid path'})"
             _print(f"HtmlPathError: {collectors.one_line(why, 300)}; nothing was written\n", sys.stderr)
             return 2
     folder = collectors.write_files(doc, page, config.status_dir(path))
