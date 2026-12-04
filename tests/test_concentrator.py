@@ -89,7 +89,7 @@ class TestConfig(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "c.json"
             for text in ('{"serve_port": 80}', '{"serve_port": "8765"}', "[1]", "{not json", '{"owui_origins": "https://a"}',
-                         '{"display": "demo"}'):
+                         '{"display": "demo"}', '{"persona_canonical": "yes"}', '{"persona_canonical": 1}'):
                 p.write_text(text, encoding="utf-8")
                 with self.assertRaises(config.ConfigError):
                     config.load(p)

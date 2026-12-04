@@ -15,5 +15,6 @@
   "public_aliases": {"example-owner/member-example": {"name": "PROJECT_EXAMPLE",
                                                       "abstract": "One line that tells an audience what the project is"}},
   "persona_ollama_url": "http://workstation.example:11435",
-  "persona_model": "qwen3:8b"
+  "persona_model": "qwen3:8b",
+  "persona_canonical": false
 }

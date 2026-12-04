@@ -27,12 +27,14 @@ DEFAULTS = {
     "public_aliases": {},
     "persona_ollama_url": "",
     "persona_model": "qwen3:8b",
+    "persona_canonical": False,
 }
 DISPLAYS = ("full", "public")
 ALIAS_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$")
 SANDBOX_KIT_NAME = "sandbox-kit"
 SANDBOX_EXCHANGE_NAME = "sandbox-exchange"
 SECRETS_NAME = "secrets"
+CANONICAL_NAME = "canonical"
 
 
 class ConfigError(Exception):
@@ -77,6 +79,12 @@ def secrets_dir(path):
     return Path(path).parent / SECRETS_NAME
 
 
+def canonical_dir(path):
+    """The derived files of the canonical capture (`python -m concentrator canonical`); mapped read-only into Windows Sandbox
+    only while persona_canonical is true. An uninstall removes it."""
+    return Path(path).parent / CANONICAL_NAME
+
+
 def write_atomic(path, data):
     """Replaces `path` through a staging file of this call's own, so concurrent writers never share a temporary name."""
     path = Path(path)
@@ -117,6 +125,8 @@ def load(path):
         raise ConfigError("owui_origins must be a list of origins such as \"https://chat.example\"")
     if cfg["display"] not in DISPLAYS:
         raise ConfigError("display must be \"full\" or \"public\"")
+    if not isinstance(cfg["persona_canonical"], bool):
+        raise ConfigError("persona_canonical must be true or false")
     check_aliases(cfg["public_aliases"])
     return cfg, ""
 

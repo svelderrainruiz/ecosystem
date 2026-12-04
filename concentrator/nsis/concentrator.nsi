@@ -5,7 +5,7 @@
 Unicode true
 RequestExecutionLevel user
 !ifndef VERSION
-  !define VERSION "0.2.0"
+  !define VERSION "0.3.0"
 !endif
 !ifdef OUTFILE
   OutFile "${OUTFILE}"
@@ -67,6 +67,7 @@ Section "Install" SecFull
   SetOutPath "$INSTDIR\concentrator"
   File "${PKG}\__init__.py"
   File "${PKG}\__main__.py"
+  File "${PKG}\canonical.py"
   File "${PKG}\cli.py"
   File "${PKG}\collectors.py"
   File "${PKG}\config.py"
@@ -132,6 +133,8 @@ Section "Uninstall"
     RMDir "$LOCALAPPDATA\Ecosystem\status"
     RMDir /r "$LOCALAPPDATA\Ecosystem\sandbox-kit"
     RMDir /r "$LOCALAPPDATA\Ecosystem\sandbox-exchange"
+    RMDir /r "$LOCALAPPDATA\Ecosystem\canonical"
+    Delete "$LOCALAPPDATA\Ecosystem\canonical.lock"
   ${EndIf}
   RMDir /r "$INSTDIR\concentrator"
   Delete "$INSTDIR\ecosystem-status.cmd"

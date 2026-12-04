@@ -1,11 +1,12 @@
-"""python -m concentrator status [--json] [--html PATH] | serve [--port N] | stop | shortcuts [--remove] | sandbox | persona"""
+"""python -m concentrator status [--json] [--html PATH] | serve [--port N] | stop | shortcuts [--remove] | sandbox | persona
+| canonical --run DIR --verdict FILE --dett-events FILE [--utc-offset +HH:MM]"""
 import argparse
 import json
 import os
 import sys
 from pathlib import Path
 
-from concentrator import __version__, collectors, config, masking, persona, render, server, shortcuts
+from concentrator import __version__, canonical, collectors, config, masking, persona, render, server, shortcuts
 
 
 def _print(text, out):
@@ -98,6 +99,19 @@ def cmd_persona(args, cfg, note, path, out, run_persona, pause):
     return rc
 
 
+def cmd_canonical(args, path, out):
+    folder = config.canonical_dir(path)
+    try:
+        manifest = canonical.build(args.run, args.verdict, args.dett_events, folder, args.utc_offset)
+    except (canonical.CanonicalError, OSError) as e:
+        _print(f"CanonicalError: {' '.join(str(e).split())}\n", sys.stderr)
+        return 2
+    _print(f"wrote {folder} (capture {manifest['capture']}, UTC{manifest['utcOffset']})\n", out)
+    for entry in manifest["files"]:
+        _print(f"  {entry['name']}  {entry['bytes']} bytes  SHA-256 {entry['sha256']}\n", out)
+    return 0
+
+
 def port_number(text):
     try:
         port = int(text)
@@ -120,10 +134,17 @@ def parser():
     sub.add_parser("stop", help="stop the server this configuration started (the installer and uninstaller run it)")
     h = sub.add_parser("shortcuts", help="write or refresh the Start Menu and Startup entries")
     h.add_argument("--remove", action="store_true",
-                   help="remove the entries, the generated files, the sandbox kit and exchange; keep the configuration and secrets")
+                   help="remove the entries, the generated files, the sandbox kit and exchange and the canonical folder; "
+                        "keep the configuration and secrets")
     sub.add_parser("sandbox", help="write the .wsb and open the workstation's Open WebUI in Windows Sandbox (with the LBA kit if cached)")
     p = sub.add_parser("persona", help="run the Benchmark Actor persona in Windows Sandbox and print its receipts and PASS/FAIL")
     p.add_argument("--no-pause", action="store_true", help="do not wait for Enter at the end")
+    c = sub.add_parser("canonical", help="build the persona's canonical folder from one capture (ecosystem#24)")
+    c.add_argument("--run", required=True, metavar="DIR", help="the capture's run folder (resources.jsonl, gpu.jsonl, NITraces)")
+    c.add_argument("--verdict", required=True, metavar="FILE", help="the capture's stage6-verdict.json")
+    c.add_argument("--dett-events", required=True, metavar="FILE",
+                   help="what the Benchmark Actor's dett-events.mjs printed for the run's NITraces .det")
+    c.add_argument("--utc-offset", metavar="+HH:MM", help="the laptop clock's UTC offset during the capture (default: this PC's)")
     return ap
 
 
@@ -156,4 +177,6 @@ def main(argv=None, out=None, collect_all=collectors.collect_all, ps=shortcuts.d
         return cmd_sandbox(cfg, path, out, sandbox)
     if args.cmd == "persona":
         return cmd_persona(args, cfg, note, path, out, run_persona, pause)
+    if args.cmd == "canonical":
+        return cmd_canonical(args, path, out)
     return cmd_shortcuts(args, cfg, note, path, out, ps)

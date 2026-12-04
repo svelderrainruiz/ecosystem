@@ -3,7 +3,8 @@
 Both sandbox entries open one .wsb, generated when the entry runs. With the kit cached and VS Code and Node found on this machine,
 the sandbox maps the kit cache and those two program folders read-only and only the exchange folder read-write; its LogonCommand
 opens the workstation's Open WebUI in Edge exactly as v0.1.1 did, then starts the kit's logon script. Otherwise the file is the
-v0.1.1 one, with no mapped folder.
+v0.1.1 one, with no mapped folder. With persona_canonical, the canonical folder is mapped read-only as well and the persona run
+asks one more question about it (ecosystem#24; see canonical.py).
 
 The kit (sandbox-kit.json) comes from official GitHub release assets only, pinned by size and SHA-256: a mismatch deletes the file
 and stops (fail closed). Nothing third-party ships in the installer or the repository.
@@ -25,7 +26,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.sax.saxutils import escape
 
-from concentrator import __version__, config, shortcuts
+from concentrator import __version__, canonical, config, shortcuts
 
 MANIFEST = Path(__file__).with_name("sandbox-kit.json")
 SCRIPTS_DIR = Path(__file__).with_name("sandbox")
@@ -38,12 +39,19 @@ KNOWN_HOSTS = "known_hosts.laptop"
 EXCHANGE_FILES = ("ip.txt", "hostkey.pub", "logon.log", "heartbeat.txt", KNOWN_HOSTS)
 SANDBOX_PROCESSES = {"windowssandbox.exe", "windowssandboxclient.exe", "windowssandboxremotesession.exe"}
 SANDBOX_KIT, SANDBOX_CODE, SANDBOX_NODE, SANDBOX_EXCHANGE = r"C:\kit", r"C:\Tools\VSCode", r"C:\Tools\node", r"C:\exchange"
+SANDBOX_CANONICAL = r"C:\canonical"
 LOGON = r'start "" powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\kit\sandbox-logon.ps1'
 LBABUS = r"C:\lba\bin\lbabus.exe"
 NODE = r"C:\Tools\node\node.exe"
 EXTENSIONS = r"C:\lba\extensions"
 EXTENSION_GLOB = "svelderrainruiz.labview-benchmark-actor-*"
 PROMPT = "Show the benchmark series"
+# ecosystem#24: asked with summary.txt appended. It is passed in single quotes, and PowerShell 5.1 passes a native argument's
+# double quotes unescaped, so it holds neither quote nor a backslash.
+CANONICAL_PROMPT = ("The lines below are facts about one LabVIEW benchmark capture; each line names a file and the SHA-256 of its "
+                    "canonical source. Using only these facts, report up to three findings: a disagreement between files, or a value "
+                    "that looks wrong for a benchmark that repeats the same short run. For each finding give the files, their SHA-256, "
+                    "the values and why, in at most 3 lines. Do not call any tool.")
 DEFAULT_MODEL = "qwen3:8b"
 MODEL = re.compile(r"^[A-Za-z0-9._:/-]{1,100}$")
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
@@ -321,13 +329,16 @@ def ensure_key(secrets, env, run=default_run):
 
 # ---- the .wsb ------------------------------------------------------------------------------------------------------------------
 
-def lba_wsb_xml(url, kit, code, node, exchange):
-    """The v0.1.1 file plus four mapped folders (three read-only, the exchange read-write) and the kit's logon script."""
+def lba_wsb_xml(url, kit, code, node, exchange, canonical_folder=None):
+    """The v0.1.1 file plus four mapped folders (three read-only, the exchange read-write) and the kit's logon script; with
+    persona_canonical, a fifth, read-only: the canonical folder (ecosystem#24)."""
     base = shortcuts.wsb_xml(url).rstrip("\r\n").split("\n")
     at = base.index("  <LogonCommand>")
     mapped = ["  <MappedFolders>"]
-    for host, inside, read_only in ((kit, SANDBOX_KIT, True), (code, SANDBOX_CODE, True), (node, SANDBOX_NODE, True),
-                                    (exchange, SANDBOX_EXCHANGE, False)):
+    folders = [(kit, SANDBOX_KIT, True), (code, SANDBOX_CODE, True), (node, SANDBOX_NODE, True), (exchange, SANDBOX_EXCHANGE, False)]
+    if canonical_folder is not None:
+        folders.append((canonical_folder, SANDBOX_CANONICAL, True))
+    for host, inside, read_only in folders:
         mapped += ["    <MappedFolder>", f"      <HostFolder>{escape(str(host))}</HostFolder>",
                    f"      <SandboxFolder>{inside}</SandboxFolder>", f"      <ReadOnly>{'true' if read_only else 'false'}</ReadOnly>",
                    "    </MappedFolder>"]
@@ -376,10 +387,28 @@ def clear_exchange(exchange):
             pass
 
 
+def canonical_folder(cfg, cfg_path, env):
+    """(folder, summary SHA-256) when persona_canonical is true, else (None, None). The folder must be the one `python -m
+    concentrator canonical` built in the data folder: a real folder, not a link, with a readable manifest."""
+    if cfg.get("persona_canonical") is not True:
+        return None, None
+    folder, data = config.canonical_dir(cfg_path), Path(cfg_path).parent
+    manifest = canonical.read_manifest(folder) if folder.is_dir() and not folder.is_symlink() else None
+    sha = canonical.summary_sha256(manifest) if manifest else None
+    if not sha:
+        raise PersonaError(f"persona_canonical is true but {folder} holds no canonical folder; "
+                           "build it with python -m concentrator canonical")
+    if not _within(folder, data) or not mappable(folder, data, env):
+        raise PersonaError(f"{folder} cannot be mapped into the sandbox (it leads outside {data})")
+    return _real(folder), sha
+
+
 def prepare(cfg, cfg_path, env, *, fetch, opener=default_open, run=default_run, which=shutil.which, say=print,
-            manifest=MANIFEST, running=False):
+            manifest=MANIFEST, running=False, canonical_required=True):
     """Writes the one .wsb both entries open. Returns (path, lba, reason): lba is False when the plain v0.1.1 file was written.
-    `running`: a Windows Sandbox is open, so the kit files it maps must not be replaced (see stage)."""
+    `running`: a Windows Sandbox is open, so neither the kit files nor the folders it maps may change (see stage): if they would,
+    this stops and asks for the sandbox to be closed. `canonical_required`: False for the Workstation entry, which then opens the
+    sandbox without the canonical folder when that folder cannot be mapped, instead of failing."""
     url = cfg.get("workstation_owui_url")
     if not shortcuts.safe_url(url):
         raise PersonaError("workstation_owui_url must be a plain http(s) URL")
@@ -400,10 +429,20 @@ def prepare(cfg, cfg_path, env, *, fetch, opener=default_open, run=default_run, 
     if reason:
         write_if_changed(wsb, shortcuts.wsb_xml(url).encode("utf-8"))
         return wsb, False, reason
+    try:
+        folder, _ = canonical_folder(cfg, cfg_path, env)
+    except PersonaError as e:
+        if canonical_required:
+            raise
+        say(f"opening the sandbox without the canonical folder: {' '.join(str(e).split())}")
+        folder = None
     _, pub = ensure_key(config.secrets_dir(cfg_path), env, run)
+    xml = lba_wsb_xml(url, kit, code, node, exchange, folder).encode("utf-8")
+    if running and wsb.is_file() and wsb.read_bytes() != xml:
+        raise PersonaError("close the sandbox and run again; the folders it maps changed, and the open sandbox maps the old ones")
     stage(kit, pub, manifest, running)
     exchange.mkdir(parents=True, exist_ok=True)
-    write_if_changed(wsb, lba_wsb_xml(url, kit, code, node, exchange).encode("utf-8"))
+    write_if_changed(wsb, xml)
     return wsb, True, ""
 
 
@@ -413,11 +452,13 @@ def sandbox_exe(env):
 
 def open_sandbox(cfg, cfg_path, env=None, *, launch=default_launch, processes=None, run=default_run, which=shutil.which,
                  say=print, manifest=MANIFEST):
-    """The "Workstation Open WebUI (Sandbox)" entry: never downloads; without the kit it opens the v0.1.1 sandbox."""
+    """The "Workstation Open WebUI (Sandbox)" entry: never downloads; without the kit it opens the v0.1.1 sandbox, and without a
+    canonical folder it opens the sandbox without that mapping."""
     env = os.environ if env is None else env
     processes = processes or (lambda: default_processes(env))
     running = sandbox_open(processes)
-    wsb, lba, reason = prepare(cfg, cfg_path, env, fetch=False, run=run, which=which, say=say, manifest=manifest, running=running)
+    wsb, lba, reason = prepare(cfg, cfg_path, env, fetch=False, run=run, which=which, say=say, manifest=manifest, running=running,
+                               canonical_required=False)
     say(f"wrote {wsb} ({'with the LBA kit' if lba else 'Open WebUI only: ' + reason})")
     if lba and not running:
         clear_exchange(config.sandbox_exchange_dir(cfg_path))
@@ -526,6 +567,32 @@ def bridge(model, ollama):
     return f"& {NODE} out\\mcp\\ollamaMcpBridge.js --model '{model}' --ollama '{ollama}'"
 
 
+CANONICAL_MATCH = "matches the manifest"
+
+
+def canonical_command(model, ollama, sha):
+    """Checks the mapped summary.txt against the manifest's SHA-256, then asks the persona about it (ecosystem#24)."""
+    summary = f"{SANDBOX_CANONICAL}\\{canonical.SUMMARY}"
+    return (f"$summary = '{summary}'\n"
+            "if (-not (Test-Path -LiteralPath $summary)) { "
+            f"Write-Output 'canonical: {summary} is missing in this sandbox; close the sandbox and run again'; exit 4 }}\n"
+            "$sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $summary).Hash.ToLowerInvariant()\n"
+            f"if ($sha -ne '{sha}') {{ Write-Output \"canonical: summary.txt SHA-256 $sha differs from the manifest; "
+            "close the sandbox and run again\"; exit 3 }\n"
+            f"Write-Output \"canonical: summary.txt SHA-256 $sha {CANONICAL_MATCH}\"\n"
+            f"$prompt = '{CANONICAL_PROMPT}' + [char]10 + [IO.File]::ReadAllText($summary)\n"
+            f"{bridge(model, ollama)} --prompt $prompt")
+
+
+def canonical_answer(text):
+    """The persona's answer: what the bridge printed after the hash line."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith("canonical: summary.txt SHA-256") and line.rstrip().endswith(CANONICAL_MATCH):
+            return "\n".join(lines[i + 1:]).strip()
+    return ""
+
+
 def run_persona(cfg, cfg_path, env=None, *, opener=default_open, run=default_run, launch=default_launch, processes=None,
                 which=shutil.which, clock=time.monotonic, sleep=time.sleep, out=print, manifest=MANIFEST):
     """Fetches and verifies the kit, attaches to our sandbox or starts one, runs the persona over SSH and prints its receipts.
@@ -592,7 +659,16 @@ def run_persona(cfg, cfg_path, env=None, *, opener=default_open, run=default_run
         say(f"seriesHash get_benchmark_series={direct.get('seriesHash')} viewer={probe.get('viewerSourceSha256')} match={match}")
         if not probe:
             out(text3 or err3)
-        if rc1 == 0 and rc2 == 0 and acquired and match:
+        asked = True
+        _, summary_sha = canonical_folder(cfg, cfg_path, env)
+        if summary_sha:
+            say(f"canonical question (summary.txt SHA-256 {summary_sha})")
+            rc4, text4, err4 = remote(run, argv, canonical_command(model, ollama, summary_sha))
+            out(text4 or err4)
+            answered = bool(canonical_answer(text4))
+            say(f"canonical question exit code: {rc4}; answered: {answered}")
+            asked = rc4 == 0 and answered
+        if rc1 == 0 and rc2 == 0 and acquired and match and asked:
             result = "PASS"
     except (PersonaError, KitError, shortcuts.ShortcutError, OSError) as e:
         say(f"error: {' '.join(str(e).split())}")
