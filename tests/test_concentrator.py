@@ -1,6 +1,7 @@
 """ecosystem-control#491: the concentrator's configuration, collectors, rendering and command line. Every outside call is a fake:
 no gh, ssh, docker, network or stub executable is ever started."""
 import base64
+import contextlib
 import json
 import os
 import re
@@ -1101,6 +1102,24 @@ class TestCli(unittest.TestCase):
         _winapi.CreateJunction(str(gone), str(junction))
         gone.rmdir()
         self.assertIn("exists but is not a file", self.refused(junction))
+
+    def test_html_that_fails_to_write_is_refused_before_the_status_files_are_written(self):
+        clean = {k: v for k, v in os.environ.items() if k not in cli.ONEDRIVE_VARS}
+        (self.dir / "existing").mkdir()
+        targets = [str(self.dir / "existing" / "x.html")]
+        if os.name == "nt":
+            targets += [str(self.dir / "existing ") + "\\y.html", "COM9"]
+        for target in targets:
+            with self.subTest(target=target), patch.dict("os.environ", clean, clear=True), patch("sys.stderr", Out()) as err:
+                failing = patch.object(cli.Path, "write_text", side_effect=PermissionError(13, "Access is denied"))
+                with failing if target == targets[0] else contextlib.nullcontext():
+                    rc = cli.main(["status", "--html", target], out=Out(), collect_all=lambda c: sample_doc())
+                self.assertEqual(rc, 2)
+                self.assertEqual(len(err.text.splitlines()), 1, err.text)
+                self.assertIn("could not be written (", err.text)
+                self.assertTrue(err.text.endswith("; nothing was written\n"), err.text)
+                self.assertFalse((self.dir / "status").exists())
+        self.assertEqual(list((self.dir / "existing").iterdir()), [])
 
     def test_html_through_a_symlink_into_a_missing_folder_is_refused(self):
         link = self.dir / "copy.html"

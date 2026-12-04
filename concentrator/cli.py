@@ -158,9 +158,14 @@ def cmd_status(args, cfg, note, path, out, collect_all, visibility):
             return 2
     doc = render.for_display(collect(cfg, note, collect_all), cfg["display"], masking.RepoMask(cfg, visibility))
     page = render.page(doc)
-    folder = collectors.write_files(doc, page, config.status_dir(path))
     if args.html:
-        Path(args.html).write_text(page, encoding="utf-8", newline="\n")
+        try:
+            Path(args.html).write_text(page, encoding="utf-8", newline="\n")
+        except OSError as exc:
+            why = f"--html {collectors.one_line(args.html, SHOWN_PATH)} could not be written ({type(exc).__name__}: {exc.strerror})"
+            _print(f"HtmlPathError: {collectors.one_line(why, 300)}; nothing was written\n", sys.stderr)
+            return 2
+    folder = collectors.write_files(doc, page, config.status_dir(path))
     if args.json:
         _print(json.dumps(doc, indent=2) + "\n", out)
     else:
