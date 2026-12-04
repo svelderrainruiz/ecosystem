@@ -1,8 +1,8 @@
-# Ecosystem: system requirements verification evidence
+# Ecosystem: system requirements verification evidence, batches 1 and 2
 
-This page records the evidence for batch 1 of [ecosystem#33](https://github.com/svelderrainruiz/ecosystem/issues/33): 23 rows of the [SyRS](./syrs.md) (SYS-REQ-004, 005, 020, 021, 046, 047, 048 and 051 to 066), checked against commit `9c772d6` (`9c772d672bbe5eb9a68ffc726dbbc6eb78130ab6`) on 2026-12-04. Each row's fit criterion is split into its conditions, in the criterion's own words. A condition counts as shown only by a test that asserts it (file, class, method and the asserting line at `9c772d6`), by a one-command inspection with its exact output, or by the CI run on `9c772d6`. As #33 requires, a row becomes `Verified` only when every condition has evidence, `Partial` when some do (the missing conditions are listed under "Not shown"), and a row whose check fails stays `specified`. A demonstration (D) counts only when it is recorded on GitHub; it is linked where it is used. Test paths are relative to `tests/`.
+This page records the evidence for batches 1 and 2 of [ecosystem#33](https://github.com/svelderrainruiz/ecosystem/issues/33). Batch 1 is 23 rows of the [SyRS](./syrs.md) (SYS-REQ-004, 005, 020, 021, 046, 047, 048 and 051 to 066), checked against commit `9c772d6` (`9c772d672bbe5eb9a68ffc726dbbc6eb78130ab6`) on 2026-12-04. Batch 2 is SYS-REQ-001, 002, 003, 008, 009 and 022 to 025, checked on 2026-12-04 against the same commit, ecosystem-site `de1f62d` and the reference checker at `946469e`; its sources are listed under "Batch 2 sources". SYS-REQ-007 is not checked here: it is checked after [#41](https://github.com/svelderrainruiz/ecosystem/pull/41) merges and its first publish run on `main` has run. Each row's fit criterion is split into its conditions, in the criterion's own words. A condition counts as shown only by a test that asserts it (file, class, method and the asserting line at `9c772d6`), by a one-command inspection with its exact output, or by the CI run on `9c772d6`. As #33 requires, a row becomes `Verified` only when every condition has evidence, `Partial` when some do (the missing conditions are listed under "Not shown"), and a row whose check fails stays `specified` with a linked issue. A demonstration (D) counts only when it is recorded on GitHub; it is linked where it is used. Test paths are relative to `tests/`.
 
-## Runs
+## Batch 1 runs
 
 All runs use CPython 3.14.4.
 
@@ -161,11 +161,13 @@ Verdict: **fails; stays `specified`**.
 | Condition | Evidence |
 |-----------|----------|
 | The installer requests user level only; its full choice, the default, installs into `%LOCALAPPDATA%\Programs\EcosystemConcentrator`. | `test_concentrator_surfaces.py::TestNsis` (488–490: user level, `InstallDir`, no `HKLM`). |
-| It registers its uninstaller under `HKCU`. | `concentrator/concentrator.nsi` lines 98–105 `WriteRegStr HKCU "${UNINST_KEY}"` (line 16); `TestNsis` (496: `DeleteRegKey HKCU`). No test asserts the `WriteRegStr HKCU` lines. |
+| It registers its uninstaller under `HKCU`. | `concentrator/nsis/concentrator.nsi` lines 98–105 `WriteRegStr HKCU "${UNINST_KEY}"` (line 16); `TestNsis` (496: `DeleteRegKey HKCU`). No test asserts the `WriteRegStr HKCU` lines. |
 | Its uninstaller stops the server the installation started. | `TestNsis` (497–501, 503–508). |
 | … and leaves only the configuration file. | **Fails.** `test_concentrator_surfaces.py` line 455 asserts that `["concentrator.json", "secrets"]` remain and line 456 that the persona's SSH key stays, as SYS-REQ-058 requires. The two rows conflict. |
 | A newer version installed over an older one stops the older server and replaces every file. | `TestNsis` (503–508: the server stops before files change; `RMDir` before reinstall). |
 | `python -m concentrator.kit verify` passes for the released kit. | `TestKit` (559–565). On the workstation, the `concentrator-v0.3.0` assets `concentrator-installer.exe` and `SHA256SUMS` in a folder named `9c772d672bbe`: `python3 -m concentrator.kit verify ../9c772d672bbe` prints `OK`, exit 0. |
+
+[ecosystem#45](https://github.com/svelderrainruiz/ecosystem/issues/45) tracks this failure: the conflict with SYS-REQ-058, CI's NSIS 3.09 and the laptop demonstration.
 
 Not shown either: D, a silent install and uninstall on the laptop. The offline Windows Sandbox run in [#30](https://github.com/svelderrainruiz/ecosystem/issues/30) left only `concentrator.json`, but it is not the laptop. CI builds with `nsis` 3.09 from apt, not the 3.10 that `installer/pins.json` pins.
 
@@ -204,7 +206,7 @@ Verdict: **fails; stays `specified`**.
 | Condition | Evidence |
 |-----------|----------|
 | A private repository's `owner/repo` and bare name (in any case, also inside a dotted or hyphenated identifier) become its alias or `PRIVATE_n`, on the page, in `status.json`, in the status files and on the command line. | `test_concentrator.py::TestPublicAliases` (743–748; 753–768, with a dotted identifier at 762–763; 782–791; 859–875: the command line and both files); `test_concentrator_surfaces.py` (171–183). |
-| Its release shows only as `yes` or `none`. | **Fails.** `concentrator/masking.py` line 27 `KEEP_RELEASE = ("none", "unknown", "yes")` and `render.py` line 120 keep `unknown`. Inspection on the workstation, masking a private row with release `none`, `unknown` and `v1`: `[('PRIVATE_1', 'none'), ('PRIVATE_1', 'unknown'), ('PRIVATE_1', 'yes')]`. No test asserts `none` (line 756 shows `v1` becoming `yes`). |
+| Its release shows only as `yes` or `none`. | **Fails.** `concentrator/masking.py` line 27 `KEEP_RELEASE = ("none", "unknown", "yes")` and `render.py` line 120 keep `unknown`. Inspection on the workstation, masking a private row with release `none`, `unknown` and `v1`: `[('PRIVATE_1', 'none'), ('PRIVATE_1', 'unknown'), ('PRIVATE_1', 'yes')]`. No test asserts `none` (line 756 shows `v1` becoming `yes`). [ecosystem#46](https://github.com/svelderrainruiz/ecosystem/issues/46) tracks this failure. |
 | The handoff heading shows the alias instead of the issue number. | `TestPublicAliases::test_a_hidden_handoff_still_has_no_issue_number_in_its_heading` (775–777). |
 | PR, issue and comment numbers and links are removed. | `TestPublicAliases` (753–768). |
 | Public repositories stay named. | `TestPublicAliases` (782–791; 875). |
@@ -226,7 +228,7 @@ Verdict: **Verified**.
 | It runs `code.cmd --install-extension <file> --force` and checks that `code.cmd --list-extensions --show-versions` lists `svelderrainruiz.labview-benchmark-actor@<pinned version>`. | `test_concentrator_partner.py` (321). |
 | … and deletes the download. | `test_concentrator_partner.py` (317, 323). |
 | CI `makensis -WX concentrator.nsi`. | CI run 47314029684: succeeded. |
-| D: the operator's partner run on the laptop (K6). | [discussion #25, K6](https://github.com/svelderrainruiz/ecosystem/discussions/25#discussioncomment-20130257) and its [result](https://github.com/svelderrainruiz/ecosystem/discussions/25#discussioncomment-20130381): "K6 result … **PASS**"; the extension "now comes from the VSIX", "the pinned file". It ran `concentrator-v0.2.0`; `git diff --stat concentrator-v0.2.0 9c772d6 -- concentrator/partner concentrator/sandbox-kit.json` prints nothing. |
+| D: the operator's partner run on the laptop (K6). | [discussion #25, K6](https://github.com/svelderrainruiz/ecosystem/discussions/25#discussioncomment-20130257) and its [result](https://github.com/svelderrainruiz/ecosystem/discussions/25#discussioncomment-20130381): "K6 result … **PASS**"; the extension "now comes from the VSIX", "the pinned file". It ran `concentrator-v0.2.0`; `git diff --stat concentrator-v0.2.0 9c772d6 -- concentrator/partner concentrator/sandbox-kit.json` prints nothing, and `git diff concentrator-v0.2.0 9c772d6 -- concentrator/nsis/concentrator.nsi` leaves the partner section unchanged: it changes only `VERSION`, the `canonical.py` `File` line and two uninstall lines. |
 
 ## SYS-REQ-062
 
@@ -282,7 +284,7 @@ Verdict: **Verified**.
 
 ## SYS-REQ-066
 
-Verdict: **Verified**.
+Verdict: **Partial**.
 
 | Condition | Evidence |
 |-----------|----------|
@@ -300,4 +302,199 @@ Verdict: **Verified**.
 | The uninstaller removes the folder and its lock. | `test_concentrator_surfaces.py` (444–455, 499–501). |
 | D: the persona run on the laptop over the operator's canonical capture. | [#29](https://github.com/svelderrainruiz/ecosystem/pull/29), "Real persona run on the laptop", with `persona_canonical` on: `seriesHash … match=True`, `canonical: summary.txt SHA-256 e601a2cc…4ca6 matches the manifest`, `canonical question exit code: 0; answered: True`, `RESULT: PASS`. |
 
-The requirement's text (not its fit criterion) asks that findings cite SHA-256; [ecosystem#31](https://github.com/svelderrainruiz/ecosystem/issues/31) is open for that.
+Every condition of the fit criterion is shown.
+
+Not shown: the requirement's statement asks for findings "each citing its source by SHA-256", and the fit criterion does not test it. [ecosystem#31](https://github.com/svelderrainruiz/ecosystem/issues/31) records that in both real persona runs on #29 the model named the files but gave no SHA-256, while the run still printed `answered: True` and `RESULT: PASS`.
+
+## Batch 2 sources
+
+- ecosystem-site `main` at `de1f62d411d7abba89dbbe10c5780267c2fdbbc0` (the merge of ecosystem-site#42). Its latest Pages run on `main`, [47334717086](https://github.com/svelderrainruiz/ecosystem-site/actions/runs/47334717086), ran at `de1f62d` and succeeded.
+- The reference checker `projectbuddy-wiki`: VITechnologies/projectbuddy `tools/wiki` at `946469ee2d6a0d5357b4b50cbed6e3f0d3054162`, built on the workstation. Each wiki was cloned anonymously and checked against its own throwaway PostgreSQL 19 cluster (`initdb`, `migrate --create-database`, `seed --wiki`, `project --commit <head>`).
+- The site commands ran in a throwaway worktree of ecosystem-site under `%TEMP%` after `npm ci --ignore-scripts`, without credentials: `GH_TOKEN` and `GITHUB_TOKEN` unset, `GIT_CONFIG_GLOBAL=NUL`, `GIT_CONFIG_NOSYSTEM=1`.
+- repo-standards-review is private; it is cited by name only.
+
+## SYS-REQ-001
+
+Verdict: **fails; stays `specified`**. [ecosystem#43](https://github.com/svelderrainruiz/ecosystem/issues/43) tracks it.
+
+| Condition | Evidence |
+|-----------|----------|
+| The member list of this SyRS differs from the constellation's source list in 0 entries. | **Fails: 1 difference.** A read-only query of the live registry on the workstation (PostgreSQL 19, port 55432, database `registry_local`, the session forced read-only) at 14:06 Amsterdam on 2026-12-04 (the database's `now()`) listed 8 sources: 7 members (labview-benchmark-actor, lbabus, mprr, projectbuddy, repo-standards-review, repo-standards-review-consumer-kit, vi-history-suite) and a local-only `synthetic-smoke-only`. `ecosystem` is not registered, while the SyRS Members table lists 8 members including `ecosystem`. |
+| The member list of the stakeholder site differs from the constellation's source list in 0 entries. | **Fails: 1 difference.** `src/data/members.json` lists the same 8 members, including `ecosystem`. |
+
+The SyRS Members table and `members.json` agree with each other:
+
+```
+> compare SyRS "Members" table (syrs.md lines 43-50) with git show origin/main:src/data/members.json (id, visibility)
+SyRS: 8
+site: 8 -> repo-standards-review private; projectbuddy public; labview-benchmark-actor public; vi-history-suite public; mprr private; lbabus public; repo-standards-review-consumer-kit public; ecosystem public
+differences: 0
+```
+
+## SYS-REQ-002
+
+Verdict: **fails; stays `specified`**. [ecosystem#47](https://github.com/svelderrainruiz/ecosystem/issues/47) tracks it.
+
+| Condition | Evidence |
+|-----------|----------|
+| `npm run build` in ecosystem-site fails when a private member's entry holds any other field. | **Fails for four fields.** "Other" means other than the statement's "counts, export times and rule names". `scripts/check-site.mjs` lines 116–123 at `de1f62d` fail a private member whose `members.json` entry holds a key outside `id, name, role, visibility, rules, summary`, or whose `status.json` entry holds a key outside `id, exported, scopes, edges, lastExport`. So `name`, `role`, `visibility` and `summary` pass in `members.json`, and the statement does not list them. For other fields the check fails, as the three runs below show. `npm run build` is `astro build && node scripts/render-briefing-pdf.mjs && node scripts/check-site.mjs` (`package.json`). |
+| … and passes on the published site. | The unmutated `npm run build` at `de1f62d` exits 0, and its 14 HTML pages are byte-identical to the published pages (SYS-REQ-022). Pages run 47334717086 logs the same check line. |
+
+```
+$ npm run build            # members.json: mprr + "remote": "https://example.invalid/mprr"
+check-site: 1 finding(s)
+  src/data/members.json: private member mprr carries remote
+EXIT 1
+
+$ npm run check            # members.json: repo-standards-review + "revision": "0000000"
+check-site: 1 finding(s)
+  src/data/members.json: private member repo-standards-review carries revision
+EXIT 1
+
+$ npm run check            # status.json: mprr + "ref": "develop"
+check-site: 1 finding(s)
+  src/data/status.json: private member mprr carries ref
+EXIT 1
+
+$ npm run build            # unmutated, de1f62d
+check-site: 15 pages, links and anchors resolve, no leaks found
+EXIT 0
+```
+
+## SYS-REQ-003
+
+Verdict: **stays `specified`**. [ecosystem#44](https://github.com/svelderrainruiz/ecosystem/issues/44) tracks it.
+
+The statement asks for conformance to `rsr/ecosystem-wiki-standard@8`, but the reference checker at `946469e` implements `rsr/ecosystem-wiki-standard@4`: `tools/wiki/ProjectBuddy.Wiki/Standard.cs` line 9 (`public const string Id = "rsr/ecosystem-wiki-standard@4";`), `tools/wiki/README.md` line 52 and `CHANGELOG.md` line 23. So the runs below show what `@4` accepts, not `@8`.
+
+| Condition | Evidence |
+|-----------|----------|
+| For each public member's wiki head, the reference checker accepts the state in `seed`. | The six public members of the SyRS Members table each have a wiki (`gh api repos/<owner>/<repo> --jq '"\(.full_name) \(.visibility) has_wiki=\(.has_wiki)"'`). `seed` exits 0 with `ingested` for each, in the table below. |
+| `project --commit` reports 0 findings with exit 0. | `project --commit` exits 0 with `problemCount`, `wikiProblemCount` and `architectureProblemCount` 0 for each, and reports `standard: {"id": "rsr/ecosystem-wiki-standard@4", …}`. |
+
+| Member wiki | Head (commit date) | `seed` | `project --commit` exit | Problem counts |
+|---|---|---|---|---|
+| VITechnologies/projectbuddy | `bb6a661` (2026-11-20) | exit 0, `ingested`, 358 files | 0 | 0 / 0 / 0 |
+| svelderrainruiz/labview-benchmark-actor | `dbbf043` (2026-12-04) | exit 0, `ingested`, 429 files | 0 | 0 / 0 / 0 |
+| svelderrainruiz/vi-history-suite | `2b237e0` (2026-11-20) | exit 0, `ingested`, 382 files | 0 | 0 / 0 / 0 |
+| svelderrainruiz/lbabus | `bc555c3` (2026-11-19) | exit 0, `ingested`, 18 files | 0 | 0 / 0 / 0 |
+| svelderrainruiz/repo-standards-review-consumer-kit | `a7df0a0` (2026-11-19) | exit 0, `ingested`, 1 file | 0 | 0 / 0 / 0 |
+| svelderrainruiz/ecosystem | `56b9906` (2026-11-25) | exit 0, `ingested`, 176 files | 0 | 0 / 0 / 0 |
+
+```
+===== projectbuddy
+wiki: https://github.com/VITechnologies/projectbuddy.wiki.git head bb6a661db866eaded1e7de6c10462fc2b0e8020a (2026-11-20T05:02:05-07:00)
+seed exit 0
+{"commit":"bb6a661db866eaded1e7de6c10462fc2b0e8020a",...,"status":"ingested","files":358,...}
+project --commit exit 0
+standard: {"id": "rsr/ecosystem-wiki-standard@4", "rsrRelease": "v0.8.0", "rsrCommit": "d4d022b92f1c5a8bedd4995aab8ca6d65b678e93"}
+problemCount: 0
+wikiProblemCount: 0
+architectureProblemCount: 0
+exportable: true
+```
+
+The other five runs print the same lines with their own head, file count and `problemCount: 0`, `wikiProblemCount: 0`, `architectureProblemCount: 0`.
+
+## SYS-REQ-007
+
+Not checked here: it is checked after [#41](https://github.com/svelderrainruiz/ecosystem/pull/41) merges and its first publish run on `main`.
+
+## SYS-REQ-008
+
+Verdict: **stays `specified`**. [ecosystem#44](https://github.com/svelderrainruiz/ecosystem/issues/44) tracks it, as for SYS-REQ-003: the checker implements `@4`, the statement names `@8`.
+
+| Condition | Evidence |
+|-----------|----------|
+| For the wiki head, the reference checker accepts the state in `seed`. | Ecosystem wiki head `56b9906da641afb40c10df5705c9042ce648706e`: `seed exit 0`, `"status":"ingested","files":176`. |
+| `project --commit` reports 0 findings with exit 0. | `project --commit exit 0`; `problemCount: 0`, `wikiProblemCount: 0`, `architectureProblemCount: 0`. |
+
+The wiki head `56b9906` is from 2026-11-25 and is older than `main`; SYS-REQ-007 covers that.
+
+## SYS-REQ-009
+
+Verdict: **fails; stays `specified`**. The generator cannot write the `system` scope until repo-standards-review#1 ships.
+
+| Condition | Evidence |
+|-----------|----------|
+| The page count in `system-requirements/` equals the `SYS-REQ` row count. | **Fails.** The ecosystem wiki at `56b9906` has 0 files under `system-requirements/`; the SyRS has 66 `SYS-REQ` rows. `.wiki-generator.json` and the wiki's `.wiki-profile.json` declare only the `software` and `test` scopes. |
+| Each page has the ten sections of the standard's `system` scope in order. | No page exists to inspect. |
+
+```
+$ git -c credential.helper= clone https://github.com/svelderrainruiz/ecosystem.wiki.git; git ls-tree -r --name-only HEAD | cut -d/ -f1 | sort | uniq -c
+  ... 102 software-requirements ... 58 tests (and 16 top-level files)
+system-requirements entries: 0
+SYS-REQ rows in syrs.md@9c772d6: 66
+```
+
+Until 2026-12-04 the fit criterion gave the row count as "(50)"; it now says "the `SYS-REQ` row count" without a number.
+
+## SYS-REQ-022
+
+Verdict: **Verified**.
+
+| Condition | Evidence |
+|-----------|----------|
+| The sync clones anonymously with credential helpers disabled. | `scripts/sync-content.mjs` lines 43–46 at `de1f62d`: `execFileSync('git', ['-c', 'credential.helper=', 'clone', '--quiet', '--depth', '1', url, dir], { ..., env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '/bin/false' } })`; all six URLs are `https://github.com/<owner>/<repo>.wiki.git` (lines 13–20). `npm run sync` without credentials (also `GCM_INTERACTIVE=never`) exits 0 and copies all 8 pages. |
+| A build in an environment without credentials produces the published site. | `npm ci --ignore-scripts && npm run build` at `de1f62d` without credentials (`core.autocrlf=false`, as on the Linux runner) exits 0. Each `dist/` file compared by SHA-256 with `https://svelderrainruiz.github.io/ecosystem-site/<path>`: outside `pagefind/`, 90 of 91 files are byte-identical, including all 14 HTML pages, CSS, JS, SVG and the sitemap. The 91st, `briefing/briefing.pdf`, has the same producer (`Skia/PDF m149`), 10 pages and the same 6127 characters, but another `CreationDate` and other page breaks (Windows and Ubuntu font metrics). In `pagefind/` (the search index), 19 of 28 files are identical. The published site itself comes from such a build: Pages run 47334717086 checks out with `persist-credentials: false`, and `pages.yml` passes no secret or token to `npm ci` or `npm run build`. |
+
+```
+$ npm run sync     (no credentials)
+results/north-star-business-case.md <- projectbuddy/North-Star-Business-Case.md@bb6a661
+members/rsr-summary.md <- projectbuddy/RSR-Summary.md@bb6a661
+members/mprr-summary.md <- projectbuddy/mprr-Summary.md@bb6a661
+members/labview-benchmark-actor.md <- lba/Home.md@dbbf043
+members/vi-history-suite.md <- vihs/Home.md@2b237e0
+members/lbabus.md <- lbabus/Home.md@bc555c3
+members/repo-standards-review-consumer-kit.md <- kit/Home.md@a7df0a0
+members/ecosystem.md <- ecosystem/Home.md@56b9906
+EXIT 0
+
+$ npm run build    (no credentials, de1f62d)
+check-site: 15 pages, links and anchors resolve, no leaks found
+EXIT 0
+
+> compare dist/ with the published site (SHA-256 per file)
+files compared (excluding pagefind/): 91; identical: 90
+/briefing/briefing.pdf
+pagefind files: 28 identical: 19
+> briefing.pdf: whole-document character multiset identical: true 6127 6127
+```
+
+## SYS-REQ-023
+
+Verdict: **fails; stays `specified`**. [ecosystem-site#43](https://github.com/svelderrainruiz/ecosystem-site/issues/43) tracks it.
+
+| Condition | Evidence |
+|-----------|----------|
+| A scheduled workflow in ecosystem-site runs once a day. | **Fails.** `.github/workflows/` at `de1f62d` holds `pages.yml` (`push` to `main`, `pull_request`, `workflow_dispatch`) and `judge-down.yml` (`schedule: "*/10 * * * *"`, a watchdog that opens no PR). No workflow runs `npm run sync` or opens a pull request. |
+| On each day when the wiki or the releases changed, it opens one sync PR. | **Fails.** No PR in the repository's history (#2 to #42) was opened by a schedule. The ecosystem wiki changed on 2026-11-25, and ecosystem releases were published on 2026-11-25, 2026-12-01 and 2026-12-04; the only PR on those days that copies wiki content is #14 (2026-11-25), opened by hand. |
+| … that changes only wiki-page content and release data. | **Fails.** `scripts/sync-content.mjs` copies wiki pages only; no script in `scripts/` refers to releases. |
+
+```
+$ gh api repos/svelderrainruiz/ecosystem-site/actions/workflows --jq '.workflows[] | "\(.path) \(.state)"'
+.github/workflows/judge-down-test.yml active
+.github/workflows/judge-down.yml active
+.github/workflows/pages.yml active
+dynamic/agents/copilot-pull-request-reviewer active
+```
+
+## SYS-REQ-024
+
+Verdict: **stays `specified`**, blocked on [ecosystem-site#43](https://github.com/svelderrainruiz/ecosystem-site/issues/43): no scheduled sync PR exists to inspect.
+
+| Condition | Evidence |
+|-----------|----------|
+| 100 % of sync PR bodies name `npm run status` and `status.json`. | No sync PR opened by a schedule exists (SYS-REQ-023). The only PR whose title says "sync", the manual #14 ("Re-sync the ecosystem member page"), names neither: `14  sync-in-title=true   npm-run-status=false  status.json=false`. |
+
+Not shown: any scheduled sync PR body. Inspecting the PRs that the workflow of ecosystem-site#43 opens would show it.
+
+## SYS-REQ-025
+
+Verdict: **stays `specified`**, blocked on [ecosystem-site#43](https://github.com/svelderrainruiz/ecosystem-site/issues/43): no scheduled sync PR exists to inspect.
+
+| Condition | Evidence |
+|-----------|----------|
+| 0 sync PRs are merged with a failing or pending check. | No sync PR opened by a schedule exists. The manual #14 was merged on 2026-11-25 with `Build and leak check=SUCCESS` and `Deploy to GitHub Pages=SKIPPED` (the deploy skips pull requests). |
+
+Not shown: the merged scheduled sync PRs and their check runs, once the workflow of ecosystem-site#43 exists.
