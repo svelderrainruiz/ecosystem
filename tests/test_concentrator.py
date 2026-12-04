@@ -1120,12 +1120,12 @@ class TestCli(unittest.TestCase):
             with self.subTest(target=target.name), patch.dict("os.environ", clean, clear=True), \
                     patch.object(cli, "drive_type", lambda root: 3), patch("sys.stderr", Out()) as err, context:
                 rc = cli.main(["status", "--html", str(target)], out=Out(), collect_all=lambda c: sample_doc())
-            self.assertEqual(rc, 2)
-            self.assertEqual(len(err.text.splitlines()), 1, err.text)
-            self.assertIn("could not be written (PermissionError: ", err.text)
-            self.assertTrue(err.text.endswith("; nothing was written\n"), err.text)
-            self.assertFalse((self.dir / "status").exists())
-            self.assertEqual(target.read_text(encoding="utf-8"), "old page")
+                self.assertEqual(rc, 2)
+                self.assertEqual(len(err.text.splitlines()), 1, err.text)
+                self.assertIn("could not be written (PermissionError: ", err.text)
+                self.assertTrue(err.text.endswith("; nothing was written\n"), err.text)
+                self.assertFalse((self.dir / "status").exists())
+                self.assertEqual(target.read_text(encoding="utf-8"), "old page")
         self.assertEqual(sorted(p.name for p in (self.dir / "existing").iterdir()), [p.name for p, _ in sorted(cases)])
 
     def test_html_through_a_symlink_to_a_file_replaces_the_file_and_keeps_the_link(self):
