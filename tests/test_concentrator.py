@@ -1004,6 +1004,67 @@ class TestCli(unittest.TestCase):
         self.assertTrue((self.dir / "copy.html").is_file())
         self.assertEqual(sorted(p.name for p in (self.dir / "status").iterdir()), ["status.html", "status.json"])
 
+    def refused(self, target, **env):
+        """Runs `status --html target`; returns its one stderr line after checking that nothing was collected or written."""
+        clean = {k: v for k, v in os.environ.items() if k not in cli.ONEDRIVE_VARS}
+        calls = []
+        with patch.dict("os.environ", {**clean, **env}, clear=True), patch("sys.stderr", Out()) as err:
+            rc = cli.main(["status", "--html", str(target)], out=Out(), collect_all=lambda c: calls.append(c) or sample_doc())
+        self.assertEqual((rc, calls), (2, []))
+        self.assertFalse((self.dir / "status").exists())
+        self.assertEqual(len(err.text.splitlines()), 1, err.text)
+        self.assertTrue(err.text.startswith("HtmlPathError: --html ") and err.text.endswith("; nothing was written\n"), err.text)
+        return err.text
+
+    def test_html_on_a_unc_path_is_refused_and_nothing_is_written(self):
+        for target in ("\\\\server\\share\\status.html", "//server/share/status.html", "\\\\?\\UNC\\server\\share\\s.html"):
+            self.assertIn("is a UNC path", self.refused(target))
+        local = self.dir / "linked" / "copy.html"
+        real = os.path.realpath
+        unc = lambda path, *a, **k: "\\\\server\\share\\copy.html" if path == os.path.abspath(local) else real(path, *a, **k)
+        with patch.object(cli.os.path, "realpath", unc):
+            self.assertIn("resolves to a UNC path", self.refused(local))
+        self.assertFalse(local.exists())
+
+    def test_html_on_a_network_drive_is_refused_and_nothing_is_written(self):
+        roots = []
+        remote = lambda root: roots.append(root) or (cli.DRIVE_REMOTE if root == "Z:\\" else 3)
+        with patch.object(cli, "drive_type", remote):
+            self.assertIn("is on Z:, a network drive", self.refused("Z:\\reports\\status.html"))
+            self.assertIn("is on Z:, a network drive", self.refused("z:/reports/status.html"))
+            local = self.dir / "mapped" / "copy.html"
+            real = os.path.realpath
+            mapped = lambda path, *a, **k: "Z:\\reports\\copy.html" if path == os.path.abspath(local) else real(path, *a, **k)
+            with patch.object(cli.os.path, "realpath", mapped):
+                self.assertIn("resolves to Z:, a network drive", self.refused(local))
+            self.assertIsNone(cli.html_refusal("C:\\reports\\status.html", env={}))
+        self.assertIn("Z:\\", roots)
+        self.assertIn("C:\\", roots)
+        self.assertFalse(local.exists())
+
+    def test_html_inside_a_onedrive_folder_is_refused_and_nothing_is_written(self):
+        for name in cli.ONEDRIVE_VARS:
+            synced = self.dir / f"Sync {name}"
+            target = synced / "Documents" / "status.html"
+            target.parent.mkdir(parents=True)
+            self.assertIn(f"inside the OneDrive folder of %{name}%", self.refused(target, **{name: str(synced)}))
+            self.assertIn(f"%{name}%", self.refused(synced / "x" / ".." / "status.html", **{name: str(synced) + os.sep}))
+            self.assertEqual([p.name for p in synced.rglob("*")], ["Documents"])
+
+    def test_html_on_a_local_drive_outside_onedrive_is_written(self):
+        clean = {k: v for k, v in os.environ.items() if k not in cli.ONEDRIVE_VARS}
+        roots = []
+        (self.dir / "OneDrive-not").mkdir()
+        with patch.dict("os.environ", {**clean, "OneDrive": str(self.dir / "OneDrive")}, clear=True), \
+             patch.object(cli, "drive_type", lambda root: roots.append(root) or 3):
+            rc = cli.main(["status", "--html", str(self.dir / "OneDrive-not" / ".." / "copy.html")], out=Out(),
+                          collect_all=lambda c: sample_doc())
+        self.assertEqual(rc, 0)
+        self.assertIn("refresh", (self.dir / "copy.html").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(p.name for p in (self.dir / "status").iterdir()), ["status.html", "status.json"])
+        if os.name == "nt":
+            self.assertEqual(set(roots), {str(self.dir)[:2].upper() + "\\"})
+
     def test_a_public_display_reaches_the_output_and_both_files(self):
         self.cfg.write_text(json.dumps({"serve_port": 8799, "display": "public"}), encoding="utf-8")
         out = Out()

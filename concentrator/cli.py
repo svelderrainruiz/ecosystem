@@ -24,7 +24,68 @@ def collect(cfg, note, collect_all=collectors.collect_all):
     return doc
 
 
+DRIVE_REMOTE = 4
+ONEDRIVE_VARS = ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
+
+
+def drive_type(root):
+    """Windows' GetDriveTypeW of a drive root such as `Z:\\`; elsewhere every drive counts as local (0)."""
+    if os.name != "nt":
+        return 0
+    import ctypes
+    return ctypes.windll.kernel32.GetDriveTypeW(root)
+
+
+def _unc(text):
+    text = text.replace("/", "\\")
+    if text.upper().startswith(("\\\\?\\UNC\\", "\\\\.\\UNC\\")):
+        return True
+    return text.startswith("\\\\") and not text.startswith(("\\\\?\\", "\\\\.\\"))
+
+
+def _drive(text):
+    text = text.replace("/", "\\")
+    if text.startswith(("\\\\?\\", "\\\\.\\")):
+        text = text[4:]
+    return text[:2].upper() if len(text) >= 2 and text[1] == ":" and text[0].isalpha() else ""
+
+
+def _inside(child, root):
+    child, root = os.path.normcase(child), os.path.normcase(root)
+    try:
+        return os.path.commonpath([child, root]) == root
+    except ValueError:
+        return False
+
+
+def html_refusal(target, env=None):
+    """Why `status --html` may not write `target`, or None: a UNC path, a network drive or a OneDrive folder would take the
+    page off the laptop (SYS-REQ-056)."""
+    env = os.environ if env is None else env
+    if _unc(target):
+        return f"--html {target} is a UNC path (\\\\server\\share), so the page would leave the laptop"
+    drive = _drive(target)
+    if drive and drive_type(drive + "\\") == DRIVE_REMOTE:
+        return f"--html {target} is on {drive}, a network drive, so the page would leave the laptop"
+    resolved = os.path.realpath(os.path.abspath(target))
+    if _unc(resolved):
+        return f"--html {target} resolves to a UNC path (\\\\server\\share), so the page would leave the laptop"
+    drive = _drive(resolved)
+    if drive and drive_type(drive + "\\") == DRIVE_REMOTE:
+        return f"--html {target} resolves to {drive}, a network drive, so the page would leave the laptop"
+    for name in ONEDRIVE_VARS:
+        root = env.get(name)
+        if root and _inside(resolved, os.path.realpath(os.path.abspath(root))):
+            return f"--html {target} is inside the OneDrive folder of %{name}%, which syncs it off the laptop"
+    return None
+
+
 def cmd_status(args, cfg, note, path, out, collect_all, visibility):
+    if args.html:
+        why = html_refusal(args.html)
+        if why:
+            _print(f"HtmlPathError: {collectors.one_line(why, 300)}; nothing was written\n", sys.stderr)
+            return 2
     doc = render.for_display(collect(cfg, note, collect_all), cfg["display"], masking.RepoMask(cfg, visibility))
     page = render.page(doc)
     folder = collectors.write_files(doc, page, config.status_dir(path))
@@ -128,7 +189,9 @@ def parser():
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("status", help="collect the status, print a summary, write status.json and status.html")
     s.add_argument("--json", action="store_true", help="print the status document as JSON")
-    s.add_argument("--html", metavar="PATH", help="also write the HTML page to PATH")
+    s.add_argument("--html", metavar="PATH",
+                   help="also write the HTML page to PATH, on a local drive only: a UNC path, a network drive or a OneDrive "
+                        "folder is refused")
     v = sub.add_parser("serve", help="serve the page, /status.json and /openapi.json on 127.0.0.1")
     v.add_argument("--port", type=port_number, metavar="N", help="the port (default: serve_port)")
     sub.add_parser("stop", help="stop the server this configuration started (the installer and uninstaller run it)")
