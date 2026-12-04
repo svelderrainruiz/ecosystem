@@ -36,18 +36,38 @@ def drive_type(root):
     return ctypes.windll.kernel32.GetDriveTypeW(root)
 
 
-def _unc(text):
+DEVICE_PREFIXES = ("\\\\?\\", "\\\\.\\", "\\??\\")
+
+
+def _device_rest(text):
+    """What follows a `\\\\?\\`, `\\\\.\\` or `\\??\\` prefix, or None when `text` has none of them."""
     text = text.replace("/", "\\")
-    if text.upper().startswith(("\\\\?\\UNC\\", "\\\\.\\UNC\\")):
-        return True
-    return text.startswith("\\\\") and not text.startswith(("\\\\?\\", "\\\\.\\"))
+    for prefix in DEVICE_PREFIXES:
+        if text.startswith(prefix):
+            return text[len(prefix):]
+    return None
+
+
+def _letter(text):
+    return text[:2].upper() if len(text) >= 2 and text[1] == ":" and text[0].isalpha() else ""
+
+
+def _unc(text):
+    rest = _device_rest(text)
+    if rest is None:
+        return text.replace("/", "\\").startswith("\\\\")
+    return rest.upper().startswith("UNC\\")
+
+
+def _device(text):
+    """A `\\\\?\\`, `\\\\.\\` or `\\??\\` path that does not name a drive letter, such as `\\??\\GLOBALROOT\\Device\\Mup\\…`."""
+    rest = _device_rest(text)
+    return rest is not None and not _letter(rest)
 
 
 def _drive(text):
-    text = text.replace("/", "\\")
-    if text.startswith(("\\\\?\\", "\\\\.\\")):
-        text = text[4:]
-    return text[:2].upper() if len(text) >= 2 and text[1] == ":" and text[0].isalpha() else ""
+    rest = _device_rest(text)
+    return _letter(text.replace("/", "\\") if rest is None else rest)
 
 
 def _inside(child, root):
@@ -64,18 +84,31 @@ def html_refusal(target, env=None):
     env = os.environ if env is None else env
     if _unc(target):
         return f"--html {target} is a UNC path (\\\\server\\share), so the page would leave the laptop"
+    if _device(target):
+        return f"--html {target} is a device path that names no drive letter, so it may reach a network share"
     drive = _drive(target)
     if drive and drive_type(drive + "\\") == DRIVE_REMOTE:
         return f"--html {target} is on {drive}, a network drive, so the page would leave the laptop"
-    resolved = os.path.realpath(os.path.abspath(target))
+    try:
+        resolved = os.path.realpath(os.path.abspath(target))
+    except (OSError, ValueError) as exc:
+        return f"--html {target} cannot be resolved ({type(exc).__name__}), so where it would go is unknown"
     if _unc(resolved):
         return f"--html {target} resolves to a UNC path (\\\\server\\share), so the page would leave the laptop"
+    if _device(resolved):
+        return f"--html {target} resolves to a device path that names no drive letter, so it may reach a network share"
     drive = _drive(resolved)
     if drive and drive_type(drive + "\\") == DRIVE_REMOTE:
         return f"--html {target} resolves to {drive}, a network drive, so the page would leave the laptop"
     for name in ONEDRIVE_VARS:
         root = env.get(name)
-        if root and _inside(resolved, os.path.realpath(os.path.abspath(root))):
+        if not root:
+            continue
+        try:
+            root = os.path.realpath(os.path.abspath(root))
+        except (OSError, ValueError):
+            continue
+        if _inside(resolved, root):
             return f"--html {target} is inside the OneDrive folder of %{name}%, which syncs it off the laptop"
     return None
 

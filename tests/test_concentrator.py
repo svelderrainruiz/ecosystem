@@ -1026,6 +1026,25 @@ class TestCli(unittest.TestCase):
             self.assertIn("resolves to a UNC path", self.refused(local))
         self.assertFalse(local.exists())
 
+    def test_html_on_a_device_path_is_refused_and_nothing_is_written(self):
+        for target in ("\\??\\UNC\\server\\share\\s.html", "\\\\.\\UNC\\server\\share\\s.html"):
+            self.assertIn("is a UNC path", self.refused(target))
+        for target in ("\\??\\GLOBALROOT\\Device\\Mup\\server\\share\\s.html",
+                       "\\\\?\\GLOBALROOT\\Device\\Mup\\server\\share\\s.html", "//./GLOBALROOT/Device/Mup/server/share/s.html"):
+            self.assertIn("is a device path that names no drive letter", self.refused(target))
+        with patch.object(cli, "drive_type", lambda root: cli.DRIVE_REMOTE if root == "Z:\\" else 3):
+            self.assertIn("is on Z:, a network drive", self.refused("\\??\\Z:\\reports\\status.html"))
+            self.assertIn("is on Z:, a network drive", self.refused("\\\\.\\z:\\reports\\status.html"))
+
+    def test_html_that_cannot_be_resolved_is_refused_with_one_line(self):
+        local = self.dir / "unresolvable" / "copy.html"
+
+        def broken(path, *a, **k):
+            raise OSError(6, "The handle is invalid")
+        with patch.object(cli.os.path, "realpath", broken):
+            self.assertIn("cannot be resolved (OSError)", self.refused(local))
+        self.assertFalse(local.exists())
+
     def test_html_on_a_network_drive_is_refused_and_nothing_is_written(self):
         roots = []
         remote = lambda root: roots.append(root) or (cli.DRIVE_REMOTE if root == "Z:\\" else 3)
