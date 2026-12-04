@@ -19,20 +19,22 @@ Each inspection is linked to its complete script, command and output under [Insp
 
 ## Re-check runs
 
-The re-check ran on 2026-12-04 on three commits on top of `main` `56e53ee`:
+The re-check ran on 2026-12-04 on these commits on top of `main` `56e53ee`; the others on the branch change only the documents:
 
 - `d5f48e5`: SYS-REQ-060's fit criterion says a private release shows only as `yes`, `none` or `unknown`; the docstring of `concentrator/render.py` (line 112) says the same, and the new test `test_concentrator.py::TestPublicAliases::test_a_masked_release_shows_only_as_yes_none_or_unknown` (770–780) asserts it ([#46](https://github.com/svelderrainruiz/ecosystem/issues/46)).
 - `321cac3`: a masked `unknown` release drops its `release_reason`, which can name the private repository's tag (`render.py` line 122); the test now gives the `unknown` row a real reason and asserts that neither the page nor `status.json` shows it (770–786).
 - `7f239d3`: SYS-REQ-057's uninstaller leaves the configuration file and the `secrets` folder with the persona's SSH key ([#45](https://github.com/svelderrainruiz/ecosystem/issues/45), part 1).
 - `30d0d00`: SYS-REQ-002 names the fields a private member shows, and its fit criterion the two allowlists of ecosystem-site's `scripts/check-site.mjs` ([#47](https://github.com/svelderrainruiz/ecosystem/issues/47)).
 
-From `9c772d6` to `30d0d00`, `concentrator/` changed only in that docstring, `test_concentrator_surfaces.py` and `test_concentrator_persona.py` did not change, and `test_concentrator.py` changed only by the new test, so its lines after 768 moved down by 12.
+From `9c772d6` to `30d0d00`, `concentrator/` changed only in that docstring, `test_concentrator_surfaces.py` and `test_concentrator_persona.py` did not change, and `test_concentrator.py` changed only by the new test, so its lines after 768 moved down by 12. `321cac3` changed only `render.py` (line 122 and the docstring) and that test, which moved the lines after 780 down by 6 more.
 
 | Where | Command | Result lines |
 |-------|---------|--------------|
 | The workstation, a fresh clone of `main` with the three commits applied (`30d0d00`) | `PYTHONWARNINGS=error::ResourceWarning python3 -m unittest discover -s tests -t . -v` (CI's command) | `Ran 1788 tests in 101.559s`, `OK` (no skip: `makensis` v3.10-2 and `pwsh` 7.6.1 are present); `test_a_masked_release_shows_only_as_yes_none_or_unknown … ok` |
 | The laptop, the new test against three changes of `render.py` line 120 (`unknown` becomes `yes`; `unknown` becomes `none`; `none` becomes `yes`), each restored afterwards | `python -m unittest tests.test_concentrator.TestPublicAliases.test_a_masked_release_shows_only_as_yes_none_or_unknown` | `FAILED (failures=1)` for each of the three |
 | The laptop, the same test at `321cac3` with `render.py` line 122 (`row.pop("release_reason", None)`) removed, then restored | `python -m unittest tests.test_concentrator.TestPublicAliases.test_a_masked_release_shows_only_as_yes_none_or_unknown` | `FAILED (failures=1)`, `AssertionError: True is not false` |
+| The laptop, at `321cac3` with line 122 in place | `python -m unittest tests.test_concentrator` | `Ran 58 tests in 3.418s`, `OK` |
+| The workstation, a fresh clone of `main` with the branch's six commits up to `e908c07` applied (`e908c07`, whose code is that of `321cac3`) | `PYTHONWARNINGS=error::ResourceWarning python3 -m unittest discover -s tests -t .` (CI's command, without `-v`) | `Ran 1788 tests in 99.196s`, `OK` |
 | The laptop, a fresh clone of ecosystem-site | `git -c core.autocrlf=false clone -q https://github.com/svelderrainruiz/ecosystem-site.git <temp>`, then `git log -1 --format='%H %ci %s'` | `de1f62d411d7abba89dbbe10c5780267c2fdbbc0 2026-12-04 05:29:26 -0700 Merge pull request #42 from svelderrainruiz/agent/41-member-note-refresh`: `main` has not moved since batch 2, and its latest `pages` run on `main` is still [47334717086](https://github.com/svelderrainruiz/ecosystem-site/actions/runs/47334717086) (`de1f62d`, success) |
 | The operator's laptop, [K18](https://github.com/svelderrainruiz/ecosystem/discussions/25#discussioncomment-20134581) on discussion #25 | the five steps of K18, ticked by the operator | see below |
 
@@ -249,7 +251,7 @@ Verdict: **Verified** at `321cac3` ([Re-check runs](https://github.com/svelderra
 | The full view is unchanged. | `TestPublicAliases::test_the_full_view_is_unchanged` (869–875). |
 | No alias or abstract is committed. | Inspection [I-060b](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-060b-the-committed-aliases) (`git grep` at `9c772d6`): the only committed alias is the placeholder `example-owner/member-example` → `PROJECT_EXAMPLE` (`concentrator.example.json` lines 15–16, `concentrator/README.md` lines 272–273); the default is `{}` (`concentrator/config.py` line 27). Re-run at `d5f48e5` with `':!docs'` added, because this page quotes I-060b's output: `git grep -n '"public_aliases"' d5f48e5 -- ':!tests' ':!docs'` prints the same five lines, prefixed `d5f48e5:`; `321cac3` changes only `render.py` and the test. |
 
-The workstation run at `30d0d00` passed every one of these tests ([Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs)).
+The workstation run at `e908c07`, whose code is that of `321cac3`, passed every one of these tests ([Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs)).
 
 ## SYS-REQ-061
 
