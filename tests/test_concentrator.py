@@ -1128,6 +1128,22 @@ class TestCli(unittest.TestCase):
                 self.assertEqual(target.read_text(encoding="utf-8"), "old page")
         self.assertEqual(sorted(p.name for p in (self.dir / "existing").iterdir()), [p.name for p, _ in sorted(cases)])
 
+    @unittest.skipUnless(os.name == "nt", "a name:stream target and the 255-character name limit are Windows behaviour")
+    def test_html_staging_name_does_not_borrow_the_target_name(self):
+        clean = {k: v for k, v in os.environ.items() if k not in cli.ONEDRIVE_VARS}
+        (self.dir / "out").mkdir()
+        long_name = "x" * 239 + ".html"
+        for name in (long_name, "ads.html:s"):
+            with self.subTest(name=name[:12]), patch.dict("os.environ", clean, clear=True), \
+                    patch.object(cli, "drive_type", lambda root: 3), patch("sys.stderr", Out()) as err:
+                rc = cli.main(["status", "--html", str(self.dir / "out" / name)], out=Out(), collect_all=lambda c: sample_doc())
+                listing = sorted(p.name for p in (self.dir / "out").iterdir())
+                if name == long_name:
+                    self.assertEqual((rc, listing), (0, [long_name]), err.text)
+                else:
+                    self.assertEqual((rc, listing), (2, [long_name]), err.text)
+                    self.assertIn("could not be written (OSError: ", err.text)
+
     def test_html_through_a_symlink_to_a_file_replaces_the_file_and_keeps_the_link(self):
         clean = {k: v for k, v in os.environ.items() if k not in cli.ONEDRIVE_VARS}
         real = self.dir / "real.html"
