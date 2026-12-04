@@ -109,6 +109,16 @@ commit of a partner's pull request may change a path outside `partners/<login>/`
 changes under `partners/` may hold a URL, an access token, a private key, an e-mail address or an IP address, and a
 pull request holds no merge commit ([`PARTNERS.md`](PARTNERS.md)).
 
+The repository carries the repo-standards-review (RSR) consumer kit `v0.15.0`, baked with cruft (`.cruft.json`,
+`.repo-standards-review/`, the kit's block of `.gitattributes`). Its workflow
+(`.github/workflows/repo-standards-review.yml`, check `consumer-check`) runs `.repo-standards-review/check_consumer.py`
+on every pull request and push to `main`: the pin in `.repo-standards-review.json` must match the published release,
+and every executable script must check out with LF.
+The wiki workflow (`.github/workflows/wiki.yml`) runs `wiki_generate.py` on every pull request and push to `main`
+(check `wiki-validate`) and fails on any problem. After each push to `main` its `wiki-publish` job writes the generated
+pages into the wiki, pushes them, and then runs `wiki_generate.py --check` on a fresh clone of the wiki, which fails on
+any drift (SYS-REQ-007).
+
 ## How a kit is built
 
 On Linux, from a clean checkout of this repository, with Git, a container engine (`docker` or `podman`), `makensis`
