@@ -1076,6 +1076,16 @@ class TestCli(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual([p.name for p in (self.dir / "out").iterdir()], ["nt.html"])
 
+    @unittest.skipUnless(os.name == "nt", "a junction exists only on Windows")
+    def test_html_naming_a_junction_to_a_missing_folder_is_refused(self):
+        import _winapi
+        gone = self.dir / "gone"
+        gone.mkdir()
+        junction = self.dir / "junction"
+        _winapi.CreateJunction(str(gone), str(junction))
+        gone.rmdir()
+        self.assertIn("exists but is not a file", self.refused(junction))
+
     def test_html_through_a_symlink_into_a_missing_folder_is_refused(self):
         link = self.dir / "copy.html"
         try:

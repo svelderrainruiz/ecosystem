@@ -71,14 +71,16 @@ def _drive(text):
     return _letter(text.replace("/", "\\") if rest is None else rest)
 
 
+def _plain(path):
+    rest = _device_rest(path)
+    return rest if rest is not None and _letter(rest) else path
+
+
 def _resolve(text):
     """`text` resolved as a plain path: a `\\\\?\\C:\\…`, `\\\\.\\C:\\…` or `\\??\\C:\\…` path becomes `C:\\…` before and after
     `realpath`, so that it compares with a OneDrive root. A missing file is allowed; a symlink loop or another resolution
     error raises."""
-    def plain(path):
-        rest = _device_rest(path)
-        return rest if rest is not None and _letter(rest) else path
-    return plain(os.path.realpath(os.path.abspath(plain(text)), strict=os.path.ALLOW_MISSING))
+    return _plain(os.path.realpath(os.path.abspath(_plain(text)), strict=os.path.ALLOW_MISSING))
 
 
 def _inside(child, root):
@@ -127,13 +129,16 @@ def html_refusal(target, env=None):
 
 def html_destination_problem(target):
     """Why the page cannot be written at `target` once `html_refusal` passed it, or None: the resolved destination is a
-    folder, or its folder does not exist. Asked before anything is collected, so a refusal leaves nothing written."""
+    folder, its folder does not exist, or the target exists but is not a file (a junction to a folder that is gone). Asked
+    before anything is collected, so a refusal leaves nothing written."""
     shown = collectors.one_line(target, SHOWN_PATH)
     resolved = _resolve(target)
     if os.path.isdir(resolved):
         return f"--html {shown} is a folder, not a file"
     if not os.path.isdir(os.path.dirname(resolved)):
         return f"--html {shown} is in a folder that does not exist"
+    if os.path.lexists(os.path.abspath(_plain(target))) and not os.path.isfile(resolved):
+        return f"--html {shown} exists but is not a file, such as a link to a folder that is gone"
     return None
 
 
