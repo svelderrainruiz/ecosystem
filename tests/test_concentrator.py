@@ -1070,6 +1070,17 @@ class TestCli(unittest.TestCase):
             self.assertIn(f"%{name}%", self.refused(synced / "x" / ".." / "status.html", **{name: str(synced) + os.sep}))
             self.assertEqual([p.name for p in synced.rglob("*")], ["Documents"])
 
+    @unittest.skipUnless(os.name == "nt", "the \\\\?\\ and \\??\\ forms of a drive path exist only on Windows")
+    def test_html_into_a_onedrive_folder_through_a_device_path_is_refused(self):
+        synced = self.dir / "Sync device"
+        synced.mkdir()
+        plain = str(synced.resolve())
+        for target in ("\\\\?\\" + plain + "\\long.html", "\\??\\" + plain + "\\nt.html",
+                       "//?/" + plain.replace("\\", "/") + "/slash.html"):
+            self.assertIn("inside the OneDrive folder of %OneDrive%", self.refused(target, OneDrive=plain))
+        self.assertIn("%OneDrive%", self.refused(os.path.join(plain, "root.html"), OneDrive="\\\\?\\" + plain))
+        self.assertEqual(list(synced.iterdir()), [])
+
     def test_html_on_a_local_drive_outside_onedrive_is_written(self):
         clean = {k: v for k, v in os.environ.items() if k not in cli.ONEDRIVE_VARS}
         roots = []

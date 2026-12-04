@@ -70,6 +70,15 @@ def _drive(text):
     return _letter(text.replace("/", "\\") if rest is None else rest)
 
 
+def _resolve(text):
+    """`text` resolved as a plain path: a `\\\\?\\C:\\…`, `\\\\.\\C:\\…` or `\\??\\C:\\…` path becomes `C:\\…` before and after
+    `realpath`, so that it compares with a OneDrive root."""
+    def plain(path):
+        rest = _device_rest(path)
+        return rest if rest is not None and _letter(rest) else path
+    return plain(os.path.realpath(os.path.abspath(plain(text))))
+
+
 def _inside(child, root):
     child, root = os.path.normcase(child), os.path.normcase(root)
     try:
@@ -90,7 +99,7 @@ def html_refusal(target, env=None):
     if drive and drive_type(drive + "\\") == DRIVE_REMOTE:
         return f"--html {target} is on {drive}, a network drive, so the page would leave the laptop"
     try:
-        resolved = os.path.realpath(os.path.abspath(target))
+        resolved = _resolve(target)
     except (OSError, ValueError) as exc:
         return f"--html {target} cannot be resolved ({type(exc).__name__}), so where it would go is unknown"
     if _unc(resolved):
@@ -105,7 +114,7 @@ def html_refusal(target, env=None):
         if not root:
             continue
         try:
-            root = os.path.realpath(os.path.abspath(root))
+            root = _resolve(root)
         except (OSError, ValueError):
             continue
         if _inside(resolved, root):
