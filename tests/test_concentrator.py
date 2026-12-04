@@ -1119,6 +1119,20 @@ class TestCli(unittest.TestCase):
             self.assertIn(f"%{name}%", self.refused(synced / "x" / ".." / "status.html", **{name: str(synced) + os.sep}))
             self.assertEqual([p.name for p in synced.rglob("*")], ["Documents"])
 
+    @unittest.skipIf(os.name == "nt", "Windows applies `..` before following links, so the write stays beside the link")
+    def test_html_through_a_symlink_then_parent_into_a_onedrive_folder_is_refused(self):
+        synced = self.dir / "Sync link"
+        (synced / "nested").mkdir(parents=True)
+        (self.dir / "local").mkdir()
+        try:
+            os.symlink(synced / "nested", self.dir / "local" / "link", target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"cannot create a symlink here: {exc}")
+        target = str(self.dir / "local" / "link") + os.sep + ".." + os.sep + "copy.html"
+        self.assertIn("%OneDrive%", self.refused(target, OneDrive=str(synced)))
+        self.assertEqual(sorted(p.name for p in synced.iterdir()), ["nested"])
+        self.assertEqual([p.name for p in (self.dir / "local").iterdir()], ["link"])
+
     @unittest.skipUnless(os.name == "nt", "the \\\\?\\ and \\??\\ forms of a drive path exist only on Windows")
     def test_html_into_a_onedrive_folder_through_a_device_path_is_refused(self):
         synced = self.dir / "Sync device"

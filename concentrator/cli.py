@@ -78,9 +78,10 @@ def _plain(path):
 
 def _resolve(text):
     """`text` resolved as a plain path: a `\\\\?\\C:\\…`, `\\\\.\\C:\\…` or `\\??\\C:\\…` path becomes `C:\\…` before and after
-    `realpath`, so that it compares with a OneDrive root. A missing file is allowed; a symlink loop or another resolution
-    error raises."""
-    return _plain(os.path.realpath(os.path.abspath(_plain(text)), strict=os.path.ALLOW_MISSING))
+    `realpath`, so that it compares with a OneDrive root. `realpath` gets the path as given, not `abspath` of it, so that
+    on POSIX a `..` after a symlink climbs from the link's target, as the write will. A missing file is allowed; a symlink
+    loop or another resolution error raises."""
+    return _plain(os.path.realpath(_plain(text), strict=os.path.ALLOW_MISSING))
 
 
 def _inside(child, root):
@@ -137,7 +138,7 @@ def html_destination_problem(target):
         return f"--html {shown} is a folder, not a file"
     if not os.path.isdir(os.path.dirname(resolved)):
         return f"--html {shown} is in a folder that does not exist"
-    if os.path.lexists(os.path.abspath(_plain(target))) and not os.path.isfile(resolved):
+    if os.path.lexists(_plain(target)) and not os.path.isfile(resolved):
         return f"--html {shown} exists but is not a file, such as a link to a folder that is gone"
     return None
 
