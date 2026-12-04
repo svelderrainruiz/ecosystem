@@ -1080,6 +1080,15 @@ class TestCli(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual([p.name for p in (self.dir / "out").iterdir()], ["nt.html"])
 
+    @unittest.skipUnless(os.name == "nt", "a drive-letter device path exists only on Windows")
+    def test_html_device_path_with_a_dot_part_is_refused_before_anything_is_written(self):
+        (self.dir / "existing").mkdir()
+        plain = str(self.dir.resolve())
+        for target in ("\\\\?\\" + plain + "\\nosuch\\..\\a.html", "\\??\\" + plain + "\\existing\\..\\b.html",
+                       "\\\\?\\" + plain + "\\.\\c.html"):
+            self.assertIn("a device path with a . or .. part", self.refused(target))
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["concentrator.json", "existing"])
+
     @unittest.skipUnless(os.name == "nt", "a junction exists only on Windows")
     def test_html_naming_a_junction_to_a_missing_folder_is_refused(self):
         import _winapi

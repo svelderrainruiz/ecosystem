@@ -132,8 +132,12 @@ def html_destination_problem(target):
     """Why the page cannot be written at `target` once `html_refusal` passed it, or None: the resolved destination is a
     folder, its folder does not exist, or the target exists but is not a file (a junction to a folder that is gone). The
     folder is also checked as given, because on POSIX `realpath` drops `missing/..` as text while opening the file fails.
+    A `\\\\?\\` or `\\??\\` path with a `.` or `..` part is refused: the check drops it, but Windows opens it as written.
     Asked before anything is collected, so a refusal leaves nothing written."""
     shown = collectors.one_line(target, SHOWN_PATH)
+    rest = _device_rest(target)
+    if rest is not None and any(part in (".", "..") for part in rest.split("\\")):
+        return f"--html {shown} is a device path with a . or .. part, which Windows does not remove in that form"
     resolved = _resolve(target)
     if os.path.isdir(resolved):
         return f"--html {shown} is a folder, not a file"
