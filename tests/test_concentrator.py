@@ -1053,6 +1053,17 @@ class TestCli(unittest.TestCase):
             self.skipTest(f"cannot create a symlink here: {exc}")
         self.assertIn("cannot be resolved", self.refused(loop / "copy.html"))
 
+    def test_html_refusal_keeps_its_reason_for_a_long_path(self):
+        target = "\\\\?\\UNC\\server\\share\\" + "\\".join(["deep" * 8] * 10) + "\\s.html"
+        self.assertGreater(len(target), 300)
+        line = self.refused(target)
+        self.assertIn("is a UNC path", line)
+        self.assertIn("\u2026", line)
+
+    def test_html_into_a_missing_folder_is_refused_before_anything_is_written(self):
+        self.assertIn("is in a folder that does not exist", self.refused(self.dir / "missing" / "copy.html"))
+        self.assertFalse((self.dir / "missing").exists())
+
     def test_html_on_a_network_drive_is_refused_and_nothing_is_written(self):
         roots = []
         remote = lambda root: roots.append(root) or (cli.DRIVE_REMOTE if root == "Z:\\" else 3)

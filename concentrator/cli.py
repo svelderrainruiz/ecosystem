@@ -25,6 +25,7 @@ def collect(cfg, note, collect_all=collectors.collect_all):
 
 
 DRIVE_REMOTE = 4
+SHOWN_PATH = 120
 ONEDRIVE_VARS = ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
 
 
@@ -92,24 +93,25 @@ def html_refusal(target, env=None):
     """Why `status --html` may not write `target`, or None: a UNC path, a network drive or a OneDrive folder would take the
     page off the laptop (SYS-REQ-056)."""
     env = os.environ if env is None else env
+    shown = collectors.one_line(target, SHOWN_PATH)
     if _unc(target):
-        return f"--html {target} is a UNC path (\\\\server\\share), so the page would leave the laptop"
+        return f"--html {shown} is a UNC path (\\\\server\\share), so the page would leave the laptop"
     if _device(target):
-        return f"--html {target} is a device path that names no drive letter, so it may reach a network share"
+        return f"--html {shown} is a device path that names no drive letter, so it may reach a network share"
     drive = _drive(target)
     if drive and drive_type(drive + "\\") == DRIVE_REMOTE:
-        return f"--html {target} is on {drive}, a network drive, so the page would leave the laptop"
+        return f"--html {shown} is on {drive}, a network drive, so the page would leave the laptop"
     try:
         resolved = _resolve(target)
     except (OSError, ValueError) as exc:
-        return f"--html {target} cannot be resolved ({type(exc).__name__}), so where it would go is unknown"
+        return f"--html {shown} cannot be resolved ({type(exc).__name__}), so where it would go is unknown"
     if _unc(resolved):
-        return f"--html {target} resolves to a UNC path (\\\\server\\share), so the page would leave the laptop"
+        return f"--html {shown} resolves to a UNC path (\\\\server\\share), so the page would leave the laptop"
     if _device(resolved):
-        return f"--html {target} resolves to a device path that names no drive letter, so it may reach a network share"
+        return f"--html {shown} resolves to a device path that names no drive letter, so it may reach a network share"
     drive = _drive(resolved)
     if drive and drive_type(drive + "\\") == DRIVE_REMOTE:
-        return f"--html {target} resolves to {drive}, a network drive, so the page would leave the laptop"
+        return f"--html {shown} resolves to {drive}, a network drive, so the page would leave the laptop"
     for name in ONEDRIVE_VARS:
         root = env.get(name)
         if not root:
@@ -119,13 +121,15 @@ def html_refusal(target, env=None):
         except (OSError, ValueError):
             continue
         if _inside(resolved, root):
-            return f"--html {target} is inside the OneDrive folder of %{name}%, which syncs it off the laptop"
+            return f"--html {shown} is inside the OneDrive folder of %{name}%, which syncs it off the laptop"
     return None
 
 
 def cmd_status(args, cfg, note, path, out, collect_all, visibility):
     if args.html:
         why = html_refusal(args.html)
+        if not why and not os.path.isdir(os.path.dirname(os.path.abspath(args.html))):
+            why = f"--html {collectors.one_line(args.html, SHOWN_PATH)} is in a folder that does not exist"
         if why:
             _print(f"HtmlPathError: {collectors.one_line(why, 300)}; nothing was written\n", sys.stderr)
             return 2
