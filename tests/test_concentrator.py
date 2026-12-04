@@ -1159,6 +1159,30 @@ class TestCli(unittest.TestCase):
         self.assertTrue(link.is_symlink())
         self.assertIn("refresh", real.read_text(encoding="utf-8"))
 
+    def test_html_link_retargeted_into_onedrive_during_collection_still_writes_where_it_was_checked(self):
+        clean = {k: v for k, v in os.environ.items() if k not in cli.ONEDRIVE_VARS}
+        synced = self.dir / "Sync retarget"
+        synced.mkdir()
+        (synced / "copy.html").write_text("synced page", encoding="utf-8")
+        local = self.dir / "local.html"
+        local.write_text("old page", encoding="utf-8")
+        link = self.dir / "link.html"
+        try:
+            os.symlink(local, link)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"cannot create a symlink here: {exc}")
+
+        def retarget(c):
+            link.unlink()
+            os.symlink(synced / "copy.html", link)
+            return sample_doc()
+        with patch.dict("os.environ", {**clean, "OneDrive": str(synced)}, clear=True), \
+                patch.object(cli, "drive_type", lambda root: 3):
+            rc = cli.main(["status", "--html", str(link)], out=Out(), collect_all=retarget)
+        self.assertEqual(rc, 0)
+        self.assertEqual((synced / "copy.html").read_text(encoding="utf-8"), "synced page")
+        self.assertIn("refresh", local.read_text(encoding="utf-8"))
+
     def test_html_through_a_symlink_into_a_missing_folder_is_refused(self):
         link = self.dir / "copy.html"
         try:
