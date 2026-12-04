@@ -1,0 +1,108 @@
+# SYS-REQ-007: docs/ is the single source of the wiki. Every pull request and push validates the generated wiki
+# (wiki-validate). Every push to main publishes it to <repo>.wiki.git, then re-clones the published wiki and compares it
+# with the generator (--check), so the wiki cannot drift from main. Modelled on diadem-reviewer-station's wiki.yml.
+name: wiki
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time per ref, in push order: on main, an older commit's publish can never land after a newer one's.
+# A newer pending run replaces an older pending one, and the newest commit is always the last to publish. A re-run of
+# an older run would still publish its old commit, so wiki-publish first checks that its commit is main's head.
+concurrency:
+  group: wiki-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: wiki-validate
+    runs-on: ubuntu-24.04 # 3.14.4 has no setup-python build for 26.04 (ubuntu-latest)
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version-file: .python-version
+      - name: The interpreter is the pinned patch version
+        run: test "$(python3 --version)" = "Python $(cat .python-version)"
+      - name: Generate the wiki in memory and validate it
+        run: python3 .repo-standards-review/wiki_generate.py
+
+  publish:
+    name: wiki-publish
+    needs: validate
+    if: github.repository == 'svelderrainruiz/ecosystem' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write  # push the generated pages to the wiki repository
+    steps:
+      - name: Publish only main's current head
+        id: head
+        env:
+          REPO_URL: https://github.com/${{ github.repository }}.git
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          current="$(git ls-remote "$REPO_URL" refs/heads/main | cut -f1)"
+          if [ -z "$current" ]; then
+            echo "::error::cannot read the head of main"
+            exit 1
+          fi
+          if [ "$current" = "$SOURCE_SHA" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::main is at ${current}, not ${SOURCE_SHA}: the run for ${current} publishes, this one does not"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.head.outputs.publish == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - if: steps.head.outputs.publish == 'true'
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version-file: .python-version
+      - name: The interpreter is the pinned patch version
+        if: steps.head.outputs.publish == 'true'
+        run: test "$(python3 --version)" = "Python $(cat .python-version)"
+      # git clone detects the wiki's object format (SHA-1 today); actions/checkout cannot detect it for a .wiki
+      # repository and would fail on a SHA-256 one.
+      - name: Clone the wiki
+        if: steps.head.outputs.publish == 'true'
+        env:
+          WIKI_URL: https://github.com/${{ github.repository }}.wiki.git
+        run: git clone --quiet "$WIKI_URL" .wiki
+      - name: Publish the wiki
+        if: steps.head.outputs.publish == 'true'
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .repo-standards-review/wiki_generate.py --out .wiki
+          cd .wiki || exit 1
+          git add -A
+          if git diff --cached --quiet; then
+            echo "wiki is already current"
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --quiet -m "Generate from docs/ at ${SOURCE_SHA}"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" push --quiet origin HEAD
+      - name: Verify the published wiki (drift check)
+        if: steps.head.outputs.publish == 'true'
+        env:
+          WIKI_URL: https://github.com/${{ github.repository }}.wiki.git
+        run: |
+          git clone --quiet "$WIKI_URL" "$RUNNER_TEMP/wiki-verify"
+          python3 .repo-standards-review/wiki_generate.py --check "$RUNNER_TEMP/wiki-verify"
+          echo "published wiki: $(git -C "$RUNNER_TEMP/wiki-verify" rev-parse HEAD)"
