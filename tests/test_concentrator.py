@@ -303,8 +303,9 @@ class TestWorkstation(unittest.TestCase):
         http = FakeHttp({"http://workstation.example:8080/api/version": (200, b'{"version":"0.13.4"}')})
         s = collectors.collect_workstation(cfg(**WS), run, http)
         self.assertEqual((s["state"], s["owui_unit"], s["ollama"], s["disk_root"]["use"], s["owui_http"]["version"]),
-                         ("ok", "active", {"state": "ok", "version": "0.12.3"}, "40%", "0.13.4"))
-        self.assertEqual([p["active"] for p in s["postgres"]], ["active", "active"])
+                         ("ok", {"state": "ok", "status": "active"}, {"state": "ok", "version": "0.12.3"}, "40%", "0.13.4"))
+        self.assertEqual([(p["state"], p["active"]) for p in s["postgres"]], [("ok", "active"), ("ok", "active")])
+        self.assertEqual(s["disk_root"], {"state": "ok", "size": "1.8T", "used": "700G", "avail": "1.1T", "use": "40%"})
         argv = run.calls[0][0]
         self.assertEqual(argv[:6], ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "ws"])
         self.assertEqual(http.calls, [("http://workstation.example:8080/api/version", True)])
@@ -328,10 +329,32 @@ class TestWorkstation(unittest.TestCase):
             s = collectors.collect_workstation(cfg(**WS, workstation_ollama_port=11435), FakeRun(("ssh", (0, remote, ""))), FakeHttp({}))
             self.assertEqual((s["state"], s["ollama"]), ("ok", {"state": "unknown", "reason": reason}))
         self.assertEqual(s["disk_root"], {"state": "unknown", "reason": "df -h / printed no usable line"})
-        self.assertEqual(s["owui_unit"], "no answer from systemctl is-active")
+        self.assertEqual(s["owui_unit"], {"state": "unknown", "reason": "no answer from systemctl is-active"})
         s = collectors.collect_workstation(cfg(**WS), FakeRun(("ssh", (0, "@@owui\nactive\n", ""))), FakeHttp({}))
         self.assertEqual(s["ollama"]["reason"], "the workstation's answer has no Ollama part")
         self.assertIn("ollama unknown (the workstation's answer has no Ollama part)", render.summary(s, "workstation"))
+
+    def test_an_inactive_unit_and_a_missing_postgresql_are_unknown_with_a_reason(self):
+        remote = ("@@owui\ninactive\n@@pg\npostgresql.service loaded active exited PostgreSQL RDBMS\n"
+                  "postgresql@16-main.service loaded failed failed PostgreSQL Cluster 16-main\n@@ollama\n{\"version\":\"0.12.3\"}\n@@df\n")
+        s = collectors.collect_workstation(cfg(**WS), FakeRun(("ssh", (0, remote, ""))), FakeHttp({}))
+        self.assertEqual(s["owui_unit"], {"state": "unknown", "reason": "systemctl is-active printed inactive, not active",
+                                          "status": "inactive"})
+        self.assertEqual(s["postgres"], [{"state": "ok", "unit": "postgresql.service", "active": "active"},
+                                         {"state": "unknown", "reason": "postgresql@16-main.service is failed, not active",
+                                          "unit": "postgresql@16-main.service", "active": "failed"}])
+        text, page = render.summary(s, "workstation"), render.page({**sample_doc(), "sections": {"workstation": s}})
+        self.assertIn("open-webui unknown (systemctl is-active printed inactive, not active), postgres 1/2 active "
+                      "(unknown: postgresql@16-main.service is failed, not active)", text)
+        self.assertIn('<td>owui unit</td><td class="unknown">unknown (systemctl is-active printed inactive, not active)</td>', page)
+        self.assertIn('<td class="unknown">postgresql.service active, unknown: postgresql@16-main.service is failed, not active</td>', page)
+        self.assertEqual([(i["name"], i["state"]) for i in render.public({"sections": {"workstation": s}})["sections"]["workstation"]
+                          ["components"]], [("Open WebUI", "down"), ("PostgreSQL", "down"), ("Ollama", "up")])
+        s = collectors.collect_workstation(cfg(**WS), FakeRun(("ssh", (0, "@@owui\nactive\n@@pg\n", ""))), FakeHttp({}))
+        self.assertEqual(s["postgres"], {"state": "unknown", "reason": "no postgresql unit"})
+        self.assertIn("postgres unknown (no postgresql unit)", render.summary(s, "workstation"))
+        self.assertIn('<td>postgres</td><td class="unknown">unknown (no postgresql unit)</td>',
+                      render.page({**sample_doc(), "sections": {"workstation": s}}))
 
     def test_ssh_failure_is_unknown_but_keeps_the_web_check(self):
         run = FakeRun(("ssh", (255, "", "ssh: connect to host ws port 22: Connection timed out\n")))
@@ -357,14 +380,15 @@ class TestLaptop(unittest.TestCase):
         http = FakeHttp({"http://127.0.0.1:11434/api/version": (200, b'{"version":"0.40.16"}'), "https://chat.example": (200, b"")})
         s = collectors.collect_laptop(cfg(thirdparty_owui_url="https://chat.example"), run, http, self.ENV, lambda p: True)
         self.assertEqual((s["sandbox"], s["docker"]["status"], s["ollama"]["version"], s["thirdparty_owui"]["http"]),
-                         ("present", "running", "0.40.16", 200))
-        self.assertRegex(s["python"], r"^\d+\.\d+\.\d+")
+                         ({"state": "ok", "status": "present"}, "running", "0.40.16", 200))
+        self.assertEqual(s["python"]["state"], "ok")
+        self.assertRegex(s["python"]["version"], r"^\d+\.\d+\.\d+")
         self.assertIn(("https://chat.example", False), http.calls)
 
     def test_docker_not_running_is_a_state_and_never_a_start(self):
         run = FakeRun(("docker desktop status", (1, "", "Could not retrieve status. Is Docker Desktop running?\n")))
         s = collectors.collect_laptop(cfg(), run, FakeHttp({}), self.ENV, lambda p: False)
-        self.assertEqual((s["sandbox"], s["docker"]["status"]), ("absent", "not running"))
+        self.assertEqual((s["sandbox"], s["docker"]["status"]), ({"state": "ok", "status": "absent"}, "not running"))
         self.assertEqual([c[0] for c in run.calls], [["docker", "desktop", "status"]])
 
     def test_failures_are_unknown(self):
@@ -554,6 +578,62 @@ class TestCollectAll(unittest.TestCase):
         self.assertNotIn("unknown ()", render.text(doc))
         self.assertNotIn("unknown: <", render.page(doc))
 
+    def test_every_value_of_every_section_is_ok_or_unknown_with_a_one_line_reason(self):
+        figures = {"billing": {"period", "items", "credits", "gross", "net", "included_credits", "credits_left"},
+                   "handoff": {"source", "columns", "rows"}}
+
+        def stated(value, where):
+            self.assertIsInstance(value, dict, where)
+            self.assertIn(value.get("state"), ("ok", "unknown"), where)
+            if value["state"] == "unknown":
+                self.assertRegex(value.get("reason", ""), r"^\S[^\r\n]*$", where)
+            for k, v in value.items():
+                if v == "unknown" and k != "state":
+                    self.assertRegex(value.get(f"{k}_reason", ""), r"^\S[^\r\n]*$", f"{where}.{k}")
+
+        def walk(doc):
+            self.assertEqual(list(doc["sections"]), list(collectors.COLLECTORS))
+            for name, section in doc["sections"].items():
+                stated(section, name)
+                values = {k: v for k, v in section.items() if k not in ("state", "reason", "took_ms")}
+                if name in figures:
+                    # Read from the section's one answer, so they are there only when the section is ok.
+                    self.assertEqual(set(values), figures[name] if section["state"] == "ok" else set(), name)
+                    continue
+                if section["state"] == "ok":
+                    self.assertTrue(values, name)
+                for key, value in values.items():
+                    for i, item in enumerate(value if isinstance(value, list) else [value]):
+                        stated(item, f"{name}.{key}[{i}]")
+                    if isinstance(value, list):
+                        self.assertTrue(value, f"{name}.{key}")
+
+        http = {"http://workstation.example:8080/api/version": (200, b'{"version":"0.13.4"}'),
+                "http://127.0.0.1:11434/api/version": (200, b'{"version":"0.12.3"}'), "https://chat.example": (200, b"")}
+        c = cfg(**WS, members=["o/r"], handoff={"repo": "o/c", "issue": 372, "comment_id": 7}, thirdparty_owui_url="https://chat.example",
+                billing={"user": "someone", "included_credits": 300}, requirement_sources=[{"repo": "o/r", "path": "docs/srs.md"}])
+        up = FakeRun(("graphql", ok(MEMBER)), ("actions/runs", ok(RUNS)), ("issues/comments", ok({"body": HANDOFF_372})),
+                     ("billing/usage", ok(USAGE)), ("ssh", (0, REMOTE, "")), ("docker desktop status", (0, "Status running\n", "")),
+                     ("contents", contents(SRS)))
+        doc = collectors.collect_all(c, run=up, http=FakeHttp(http), now=NOW, env={"windir": "W"}, exists=lambda p: True)
+        self.assertEqual({n: s["state"] for n, s in doc["sections"].items()}, dict.fromkeys(collectors.COLLECTORS, "ok"))
+        walk(doc)
+        remotes = ("@@owui\ninactive\n@@pg\npostgresql.service loaded failed failed x\n@@ollama\ncurl exit 7\n@@df\n",
+                   "@@owui\n@@pg\n@@ollama\n{\"version\":\"0.9\"}\n@@df\nFilesystem Size Used Avail Use% Mounted\n"
+                   "/dev/sda1 100G 50G 50G 50% /\n")
+        for remote in remotes:
+            down = FakeRun(("graphql", gh_fail()), ("issues/comments", gh_fail()), ("billing/usage", gh_fail("HTTP 403")),
+                           ("ssh", (0, remote, "")), ("docker", (3, "", "boom")), ("contents", gh_fail()))
+            doc = collectors.collect_all(c, run=down, http=FakeHttp({}), now=NOW, env={}, exists=lambda p: False)
+            ws = doc["sections"]["workstation"]
+            self.assertEqual((ws["state"], ws["owui_unit"]["state"], ws["postgres"]["state"] if remote.startswith("@@owui\n@@")
+                              else ws["postgres"][0]["state"]), ("ok", "unknown", "unknown"))
+            walk(doc)
+        doc = collectors.collect_all(c, run=FakeRun(("ssh", (255, "", "ssh: timed out\n")), ("docker", (3, "", "boom")),
+                                                    ("", gh_fail())), http=FakeHttp({}), now=NOW, env={}, exists=lambda p: False)
+        self.assertEqual(doc["sections"]["workstation"]["state"], "unknown")
+        walk(doc)
+
     def test_times_are_local_hh_mm_ss_without_z_or_utc(self):
         doc = collectors.collect_all(cfg(), run=FakeRun(("docker", (1, "", "Is Docker Desktop running?"))), http=FakeHttp({}),
                                      env={}, exists=lambda p: False)
@@ -575,8 +655,8 @@ def sample_doc():
         "billing": {"state": "ok", "period": "2026-12", "items": 2, "credits": 130.5, "gross": 5.22, "net": 0.4,
                     "included_credits": 300, "credits_left": 169.5},
         "workstation": {"state": "unknown", "reason": "ssh: timed out", "owui_http": {"state": "ok", "version": "0.13.4"}},
-        "laptop": {"state": "ok", "sandbox": "present", "docker": {"state": "ok", "status": "not running"},
-                   "ollama": {"state": "unknown", "reason": "refused"}, "python": "3.14.4",
+        "laptop": {"state": "ok", "sandbox": {"state": "ok", "status": "present"}, "docker": {"state": "ok", "status": "not running"},
+                   "ollama": {"state": "unknown", "reason": "refused"}, "python": {"state": "ok", "version": "3.14.4"},
                    "thirdparty_owui": {"state": "ok", "http": 200}},
         "requirements": {"state": "unknown", "reason": "no requirement_sources in the configuration"}}}
 

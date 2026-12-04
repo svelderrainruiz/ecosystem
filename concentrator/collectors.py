@@ -333,16 +333,27 @@ def parse_remote(out, ollama_port=11434):
     for line in parts.get("pg", []):
         cols = line.split()
         if len(cols) >= 3 and cols[0].startswith("postgresql"):
-            pg.append({"unit": cols[0], "active": cols[2]})
+            unit, active = cols[0], cols[2]
+            pg.append({"state": "ok", "unit": unit, "active": active} if active == "active"
+                      else unknown(f"{unit} is {active}, not active", unit=unit, active=active))
     ollama = ollama_answer(parts.get("ollama"), ollama_port)
     disk = unknown("df -h / printed no usable line")
     df = parts.get("df", [])
     if len(df) >= 2:
         cols = df[-1].split()
         if len(cols) >= 5:
-            disk = {"size": cols[1], "used": cols[2], "avail": cols[3], "use": cols[4]}
-    owui = parts["owui"][0] if parts["owui"] else "no answer from systemctl is-active"
-    return {"owui_unit": owui, "postgres": pg, "ollama": ollama, "disk_root": disk}
+            disk = {"state": "ok", "size": cols[1], "used": cols[2], "avail": cols[3], "use": cols[4]}
+    return {"owui_unit": unit_answer(parts["owui"]), "postgres": pg or unknown("no postgresql unit"), "ollama": ollama,
+            "disk_root": disk}
+
+
+def unit_answer(lines):
+    """The Open WebUI unit is `ok` only when `systemctl is-active` printed `active`."""
+    if not lines:
+        return unknown("no answer from systemctl is-active")
+    if lines[0] == "active":
+        return {"state": "ok", "status": "active"}
+    return unknown(f"systemctl is-active printed {lines[0]}, not active", status=one_line(lines[0], 60))
 
 
 def owui_version(http, url, direct):
@@ -401,7 +412,8 @@ def collect_laptop(cfg, run, http, env=None, exists=os.path.exists):
     env = os.environ if env is None else env
     windir = env.get("windir") or env.get("SystemRoot")
     if windir:
-        sandbox = "present" if exists(os.path.join(windir, "System32", "WindowsSandbox.exe")) else "absent"
+        found = exists(os.path.join(windir, "System32", "WindowsSandbox.exe"))
+        sandbox = {"state": "ok", "status": "present" if found else "absent"}
     else:
         sandbox = unknown("neither windir nor SystemRoot is set, so WindowsSandbox.exe cannot be looked up")
     try:
@@ -429,7 +441,7 @@ def collect_laptop(cfg, run, http, env=None, exists=os.path.exists):
         except ToolError as e:
             third = unknown(e)
     return {"state": "ok", "sandbox": sandbox, "docker": docker, "ollama": ollama,
-            "python": sys.version.split()[0], "thirdparty_owui": third}
+            "python": {"state": "ok", "version": sys.version.split()[0]}, "thirdparty_owui": third}
 
 
 def requirement_state(cell):

@@ -232,7 +232,9 @@ time.
   `Verification` column with cells like `Verified: ...` or `Planned: ...`. A file where no table has such a column is `unknown` with
   that reason, not 0 rows. The page shows which column was counted.
 
-In the full view, every `unknown`, whether a whole section or a single value inside one, carries a one-line reason.
+In the full view, every `unknown`, whether a whole section or a single value inside one, carries a one-line reason. Each workstation
+and laptop value has its own `ok` or `unknown` state: the Open WebUI unit is `ok` only when `systemctl is-active` prints `active`, each
+PostgreSQL unit only when it is `active`, and no PostgreSQL unit at all is `unknown` ("no postgresql unit").
 
 ## Public view
 
