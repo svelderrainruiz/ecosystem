@@ -2,7 +2,7 @@
 
 This page records the evidence for batches 1 and 2 of [ecosystem#33](https://github.com/svelderrainruiz/ecosystem/issues/33). Batch 1 is 23 rows of the [SyRS](./syrs.md) (SYS-REQ-004, 005, 020, 021, 046, 047, 048 and 051 to 066), checked against commit `9c772d6` (`9c772d672bbe5eb9a68ffc726dbbc6eb78130ab6`) on 2026-12-04. Batch 2 is SYS-REQ-001, 002, 003, 008, 009 and 022 to 025, checked on 2026-12-04 against the same commit, ecosystem-site `de1f62d` and the reference checker at `946469e`; its sources are listed under "Batch 2 sources". SYS-REQ-007 is checked on the first push to `main` after [#41](https://github.com/svelderrainruiz/ecosystem/pull/41) merged (`c4dfe8d`). Each row's fit criterion is split into its conditions, in the criterion's own words. A condition counts as shown only by a test that asserts it (file, class, method and the asserting line at `9c772d6`), by a one-command inspection with its exact output, or by the CI run on `9c772d6`. As #33 requires, a row becomes `Verified` only when every condition has evidence, `Partial` when some do (the missing conditions are listed under "Not shown"), and a row whose check fails stays `specified` with a linked issue. A demonstration (D) counts only when it is recorded on GitHub; it is linked where it is used. Test paths are relative to `tests/`.
 
-A re-check on 2026-12-04 covers SYS-REQ-002, 051, 057, 058 and 060, after the text fixes of [#46](https://github.com/svelderrainruiz/ecosystem/issues/46), [#45](https://github.com/svelderrainruiz/ecosystem/issues/45) (part 1) and [#47](https://github.com/svelderrainruiz/ecosystem/issues/47) and the operator's persona run K18; its commits and runs are listed under [Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs). Those five sections cite the line numbers of the commit they name. A second re-check on 2026-12-04 covers SYS-REQ-053 and 056 at `aa95153`, after the code fixes of [#49](https://github.com/svelderrainruiz/ecosystem/issues/49) and [#50](https://github.com/svelderrainruiz/ecosystem/issues/50); it is listed under the same heading, and those two sections cite the lines of `aa95153`. After the re-checks, of the SyRS's 66 rows 21 are `Verified`, 3 are `Partial` and 42 are `specified`.
+A re-check on 2026-12-04 covers SYS-REQ-002, 051, 057, 058 and 060, after the text fixes of [#46](https://github.com/svelderrainruiz/ecosystem/issues/46), [#45](https://github.com/svelderrainruiz/ecosystem/issues/45) (part 1) and [#47](https://github.com/svelderrainruiz/ecosystem/issues/47) and the operator's persona run K18; its commits and runs are listed under [Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs). Those five sections cite the line numbers of the commit they name. A second re-check on 2026-12-04 covers SYS-REQ-053 at `aa95153` and SYS-REQ-056 at `9b9f042`, after the code fixes of [#49](https://github.com/svelderrainruiz/ecosystem/issues/49) and [#50](https://github.com/svelderrainruiz/ecosystem/issues/50); it is listed under the same heading. The SYS-REQ-053 section cites the lines of `aa95153`, and the SYS-REQ-056 section those of `9b9f042`. After the re-checks, of the SyRS's 66 rows 21 are `Verified`, 3 are `Partial` and 42 are `specified`.
 
 ## Batch 1 runs
 
@@ -47,10 +47,11 @@ $ gh api graphql -f query='query{repository(owner:"svelderrainruiz",name:"ecosys
 
 The tick records the result of step 5 only: it quotes no other console line, and K18 neither opens the *Workstation Open WebUI (Sandbox)* entry nor uninstalls.
 
-The second re-check ran on 2026-12-04 on these commits on top of `main` `7413821`; the commit after them changes only the documents:
+The second re-check ran on 2026-12-04 on these commits on top of `main` `7413821`; the other commits on the branch change only the documents:
 
 - `b12cc68`: each value inside a section has its own state ([#49](https://github.com/svelderrainruiz/ecosystem/issues/49)). In `concentrator/collectors.py`, `parse_remote` (322–347) makes each PostgreSQL unit `ok` only when it is `active` and otherwise `unknown` with a reason, makes an empty list `unknown` ("no postgresql unit"), and gives `disk_root` the state `ok` with its figures; `unit_answer` (350–356) makes `owui_unit` `ok` only when `systemctl is-active` printed `active`. The laptop's `sandbox` and `python` values, bare strings before, become `{"state": "ok", …}` too. `concentrator/render.py` shows the new shapes: an inactive unit or a failed PostgreSQL unit shows as `unknown` with its reason on the page and the command line, and as `down` in the public view. New tests: `TestWorkstation::test_an_inactive_unit_and_a_missing_postgresql_are_unknown_with_a_reason` and `TestCollectAll::test_every_value_of_every_section_is_ok_or_unknown_with_a_one_line_reason`.
-- `aa95153`: `status --html PATH` refuses a path that would take the page off the laptop ([#50](https://github.com/svelderrainruiz/ecosystem/issues/50)). In `concentrator/cli.py`, `html_refusal` (61–80) refuses a UNC path, a path on a drive whose Windows `GetDriveTypeW` is `DRIVE_REMOTE` (4) (`drive_type`, 31–36, which counts every drive as local off Windows), the same two after the path is resolved, and a path inside the folder that `%OneDrive%`, `%OneDriveCommercial%` or `%OneDriveConsumer%` names; `cmd_status` (83–88) asks it before it collects, prints one `HtmlPathError: …; nothing was written` line and returns 2. Four new `TestCli` tests; `concentrator/README.md` line 10 documents the restriction.
+- `aa95153`: `status --html PATH` refuses a path that would take the page off the laptop ([#50](https://github.com/svelderrainruiz/ecosystem/issues/50)). In `concentrator/cli.py` (line numbers as at `9b9f042`), `html_refusal` (81–113) refuses a UNC path, a path on a drive whose Windows `GetDriveTypeW` is `DRIVE_REMOTE` (4) (`drive_type`, 31–36, which counts every drive as local off Windows), the same two after the path is resolved, and a path inside the folder that `%OneDrive%`, `%OneDriveCommercial%` or `%OneDriveConsumer%` names; `cmd_status` (116) asks it before it collects (117–121), prints one `HtmlPathError: …; nothing was written` line and returns 2. Four new `TestCli` tests; `concentrator/README.md` line 10 documents the restriction.
+- `9b9f042`: the independent review of `aa95153` found two holes, fixed here ([#50](https://github.com/svelderrainruiz/ecosystem/issues/50)). First, `\??\UNC\host\share\x.html` and `\??\GLOBALROOT\Device\Mup\…` passed `html_refusal` and wrote to a share through the SMB redirector. Now `_device_rest` (42–48), `_letter` (51–52), `_unc` (55–59), `_device` (62–65) and `_drive` (68–70) treat the prefixes `\\?\`, `\\.\` and `\??\` alike (`DEVICE_PREFIXES`, 39): `\??\UNC\…` counts as UNC (86), `\??\Z:\…` goes through the drive-type check (89–91), and a device path that names no drive letter is refused (87–88, and 98–99 after resolving). Second, when `os.path.realpath` raised `OSError` (for example on `\\?\GLOBALROOT\Device\Mup\server\share\s.html`), the command printed a traceback and exited 1; now it refuses in one line, "cannot be resolved (OSError), so where it would go is unknown" (92–95), and a OneDrive root that cannot be resolved is skipped (107–110). New tests: `TestCli::test_html_on_a_device_path_is_refused_and_nothing_is_written` (1029–1037) and `TestCli::test_html_that_cannot_be_resolved_is_refused_with_one_line` (1039–1046); they move the later `TestCli` tests down by 19 lines. `9b9f042` changes only `concentrator/cli.py` and `tests/test_concentrator.py`.
 
 | Where | Command | Result lines |
 |-------|---------|--------------|
@@ -58,12 +59,18 @@ The second re-check ran on 2026-12-04 on these commits on top of `main` `7413821
 | The workstation, a fresh clone of `main` with the two commits applied (`aa95153`) | `PYTHONWARNINGS=error::ResourceWarning python3 -m unittest discover -s tests -t .` (CI's command) | `Ran 1794 tests in 99.470s`, `OK` |
 | The laptop, at `aa95153` with `concentrator/collectors.py` and `concentrator/render.py` as at `7413821` (`git show 7413821:<file>`), then restored | `python -m unittest tests.test_concentrator.TestCollectAll.test_every_value_of_every_section_is_ok_or_unknown_with_a_one_line_reason` | `AssertionError: 'active' is not an instance of <class 'dict'> : workstation.owui_unit[0]`, `FAILED (failures=1)` |
 | The same | `python -m unittest tests.test_concentrator.TestWorkstation.test_an_inactive_unit_and_a_missing_postgresql_are_unknown_with_a_reason` | `AssertionError: 'inactive' != {'state': 'unknown', 'reason': 'systemctl[58 chars]ive'}`, `FAILED (failures=1)` |
-| The laptop, at `aa95153` with the refusal (`concentrator/cli.py` 84–88) removed from `cmd_status`, then restored | `python -m unittest tests.test_concentrator.TestCli.test_html_on_a_unc_path_is_refused_and_nothing_is_written` | `FileNotFoundError: [Errno 2] No such file or directory: '\\\\server\\share\\status.html'`, `FAILED (errors=1)`: the page is written instead of refused |
+| The laptop (Windows, Python 3.14.4), the branch at `9b9f042` | `python -m unittest tests.test_concentrator tests.test_concentrator_surfaces` | `Ran 102 tests in 13.605s`, `OK` |
+| The workstation, a fresh clone of `main` with the branch's commits up to the docs commit after `9b9f042` applied (its code is that of `9b9f042`; its tree differs from this page only in this cell) | `PYTHONWARNINGS=error::ResourceWarning python3 -m unittest discover -s tests -t .` (CI's command) | `Ran 1796 tests in 103.085s`, `OK` |
+| The laptop, at `9b9f042` with `concentrator/cli.py` as at `b999c95` (`git show b999c95:concentrator/cli.py`, whose code is that of `aa95153`), then restored | `python -m unittest tests.test_concentrator.TestCli.test_html_on_a_device_path_is_refused_and_nothing_is_written` | `FileNotFoundError: [Errno 2] No such file or directory: '\\??\\UNC\\server\\share\\s.html'`, `FAILED (errors=1)`: the device path is not refused |
+| The same | `python -m unittest tests.test_concentrator.TestCli.test_html_that_cannot_be_resolved_is_refused_with_one_line` | `OSError: [Errno 6] The handle is invalid`, `FAILED (errors=1)`: the error escapes as a traceback |
+| The laptop, at `9b9f042` with the refusal (`concentrator/cli.py` 117–121) removed from `cmd_status`, then restored | `python -m unittest tests.test_concentrator.TestCli.test_html_on_a_unc_path_is_refused_and_nothing_is_written` | `FileNotFoundError: [Errno 2] No such file or directory: '\\\\server\\share\\status.html'`, `FAILED (errors=1)`: the page is written instead of refused |
+| The same | `python -m unittest tests.test_concentrator.TestCli.test_html_on_a_device_path_is_refused_and_nothing_is_written` | `FileNotFoundError: [Errno 2] No such file or directory: '\\??\\UNC\\server\\share\\s.html'`, `FAILED (errors=1)` |
+| The same | `python -m unittest tests.test_concentrator.TestCli.test_html_that_cannot_be_resolved_is_refused_with_one_line` | `FileNotFoundError: [Errno 2] No such file or directory: '<temp>\\unresolvable\\copy.html'`, `FAILED (errors=1)` (`<temp>` is the test's temporary folder) |
 | The same | `python -m unittest tests.test_concentrator.TestCli.test_html_on_a_network_drive_is_refused_and_nothing_is_written` | `FileNotFoundError: [Errno 2] No such file or directory: 'Z:\\reports\\status.html'`, `FAILED (errors=1)` |
 | The same | `python -m unittest tests.test_concentrator.TestCli.test_html_inside_a_onedrive_folder_is_refused_and_nothing_is_written` | `AssertionError: Tuples differ: (0, [{'workstation_ssh_alias': '', 'workst[459 chars]se}]) != (2, [])`, `FAILED (failures=1)` |
 | The same | `python -m unittest tests.test_concentrator.TestCli.test_html_on_a_local_drive_outside_onedrive_is_written` | `AssertionError: Items in the second set but not the first:`, `FAILED (failures=1)`: no drive type was looked up |
 
-The inspections of this re-check are I-053 and I-056 re-run at `aa95153` on the workstation, [I-053b](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-053b-each-value-of-the-workstation-section-has-its-own-state) on the workstation, and [I-056b](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056b-the-sensitive-string-scan) and [I-056c](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056c-the-html-copy-refused-on-a-real-network-drive-a-unc-path-and-onedrive) on the laptop.
+The inspections of this re-check are I-053 and I-056 re-run at `aa95153` on the workstation (`9b9f042` does not change `concentrator/collectors.py`, so I-056's output stands at `9b9f042`), [I-053b](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-053b-each-value-of-the-workstation-section-has-its-own-state) on the workstation, and [I-056b](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056b-the-sensitive-string-scan) and [I-056c](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056c-the-html-copy-refused-on-a-real-network-drive-a-unc-path-and-onedrive) on the laptop, both re-run at `9b9f042`.
 
 ## SYS-REQ-004
 
@@ -203,19 +210,19 @@ Verdict: **Verified**.
 
 ## SYS-REQ-056
 
-Verdict: **Verified** at `aa95153` ([Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs)). At `9c772d6` it failed, because `status --html PATH` wrote the page to any path given, a network share included ([ecosystem#50](https://github.com/svelderrainruiz/ecosystem/issues/50)). Since `aa95153` the concentrator refuses a path that would take the page off the laptop, and the fit criterion names the one extra copy that `--html` writes. Line numbers are those of `aa95153`; `b12cc68` and `aa95153` do not change `remote_script` or `concentrator.example.json`.
+Verdict: **Verified** at `9b9f042` ([Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs)). At `9c772d6` it failed, because `status --html PATH` wrote the page to any path given, a network share included ([ecosystem#50](https://github.com/svelderrainruiz/ecosystem/issues/50)). `aa95153` made the concentrator refuse a path that would take the page off the laptop, and the fit criterion names the one extra copy that `--html` writes. The independent review of `aa95153` then found that a `\??\UNC\…` or `\??\GLOBALROOT\Device\Mup\…` path still reached a share, and that a path whose resolution failed gave a traceback; `9b9f042` refuses both. Line numbers are those of `9b9f042`; `b12cc68`, `aa95153` and `9b9f042` do not change `remote_script` or `concentrator.example.json`.
 
 | Condition | Evidence |
 |-----------|----------|
-| The workstation command runs only `systemctl is-active`, `systemctl list-units`, one loopback GET and `df`, and never restarts a service or connects to PostgreSQL. | `test_concentrator.py::TestWorkstation::test_the_remote_command_only_reads` (315: no `55432`; 316–317: no `restart`, `start`, `stop`, `enable`, `disable`, `rm`, `>`, `psql`, `tee`, `kill`, `sudo` or `-X POST`; 318–320: the `is-active`, loopback `curl` and `df -h /` parts). Inspection [I-056](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056-the-command-run-on-the-workstation), re-run at `aa95153` with the same output: `collectors.remote_script("open-webui.service", 11434)` prints `echo @@owui; systemctl is-active open-webui.service; echo @@pg; systemctl list-units --type=service --all --no-legend --plain 'postgresql*'; echo @@ollama; curl -s --max-time 5 http://127.0.0.1:11434/api/version \|\| echo curl exit $?; echo; echo @@df; df -h /`. |
+| The workstation command runs only `systemctl is-active`, `systemctl list-units`, one loopback GET and `df`, and never restarts a service or connects to PostgreSQL. | `test_concentrator.py::TestWorkstation::test_the_remote_command_only_reads` (315: no `55432`; 316–317: no `restart`, `start`, `stop`, `enable`, `disable`, `rm`, `>`, `psql`, `tee`, `kill`, `sudo` or `-X POST`; 318–320: the `is-active`, loopback `curl` and `df -h /` parts). Inspection [I-056](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056-the-command-run-on-the-workstation), re-run at `aa95153` with the same output (`9b9f042` changes only `concentrator/cli.py` and `tests/test_concentrator.py`): `collectors.remote_script("open-webui.service", 11434)` prints `echo @@owui; systemctl is-active open-webui.service; echo @@pg; systemctl list-units --type=service --all --no-legend --plain 'postgresql*'; echo @@ollama; curl -s --max-time 5 http://127.0.0.1:11434/api/version \|\| echo curl exit $?; echo; echo @@df; df -h /`. |
 | The status files are written beside the local configuration. | `test_concentrator.py::TestConfig::test_paths_are_absolute_and_follow_localappdata_and_the_override` (101–102: the `status` folder beside `concentrator.json`); `TestCli::test_status_json_writes_both_files` (1002–1003: `status.json` and `status.html` in that folder; 1005: nothing else in it). |
-| `status --html PATH` writes one extra copy of the page, only where the operator names it. | `TestCli::test_status_json_writes_both_files` (999: `--html <folder>/copy.html`; 1004: the copy is there; 1005: the status folder holds only its two files); `TestCli::test_html_on_a_local_drive_outside_onedrive_is_written` (1058–1061: `--html <folder>/OneDrive-not/../copy.html` with `%OneDrive%` set to `<folder>/OneDrive`; 1062–1064: exit 0, the page at `<folder>/copy.html`, the two status files). `concentrator/cli.py` line 93 is the only write to the `--html` path, under `if args.html:` (92). |
-| … and is refused, with nothing written, on a UNC path. | `TestCli::test_html_on_a_unc_path_is_refused_and_nothing_is_written` (1020–1021: `\\server\share\status.html`, `//server/share/status.html` and `\\?\UNC\server\share\s.html`; 1022–1026: a local path that resolves to a UNC path; 1027: nothing at that path). Each goes through `refused` (1013: exit code 2 and nothing collected; 1014: no status folder; 1015–1016: one line, `HtmlPathError: --html … ; nothing was written`). Inspection [I-056c](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056c-the-html-copy-refused-on-a-real-network-drive-a-unc-path-and-onedrive) on the laptop: `--html \\127.0.0.1\<share>\status.html` exits 2 with "is a UNC path", and neither the page nor the status folder exists. |
-| … on a network drive. | `TestCli::test_html_on_a_network_drive_is_refused_and_nothing_is_written`, with `drive_type` replaced so that `Z:\` is `DRIVE_REMOTE` (1031–1032): `Z:\reports\status.html` and `z:/reports/status.html` (1033–1034), and a local path that resolves to `Z:` (1035–1039), each through `refused`; 1040–1042: `C:\` is not refused, and both roots were looked up; 1043: nothing at the local path. Inspection I-056c with Windows' own `GetDriveTypeW`: a share of the laptop mapped as `Y:` is drive type 4 and `C:\` is 3; `--html Y:\status.html` exits 2 with "is on Y:, a network drive", and neither the page nor the status folder exists. |
-| … or inside a OneDrive folder. | `TestCli::test_html_inside_a_onedrive_folder_is_refused_and_nothing_is_written` (1046–1051: for each of `%OneDrive%`, `%OneDriveCommercial%` and `%OneDriveConsumer%`, a path in its folder, and one that reaches it through `x/..` with the variable ending in a separator, each through `refused`; 1052: nothing but the test's own `Documents` folder is in it). Inspection I-056c: a path in the laptop's real `%OneDrive%` folder exits 2 with "is inside the OneDrive folder of %OneDrive%", and nothing is written. |
-| The committed example configuration holds no host name, address, user name or local path. | `TestConfig::test_example_config_has_every_key_and_no_real_host` (125–128: every URL host ends in `.example` or is `127.0.0.1`; 129: no IPv4 address; 130: no `@`; 131: no backslash; 132: every member under `example-owner/`). Inspection [I-056b](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056b-the-sensitive-string-scan) over the 20 lines of `concentrator.example.json` at `aa95153`: no hit for any of its five checks. |
+| `status --html PATH` writes one extra copy of the page, only where the operator names it. | `TestCli::test_status_json_writes_both_files` (999: `--html <folder>/copy.html`; 1004: the copy is there; 1005: the status folder holds only its two files); `TestCli::test_html_on_a_local_drive_outside_onedrive_is_written` (1077–1080: `--html <folder>/OneDrive-not/../copy.html` with `%OneDrive%` set to `<folder>/OneDrive`; 1081–1083: exit 0, the page at `<folder>/copy.html`, the two status files). `concentrator/cli.py` line 126 is the only write to the `--html` path, under `if args.html:` (125). Inspection I-056c: through the real command, `--html \\?\C:\<temp>\y.html` exits 0 and writes the page there and the two status files. |
+| … and is refused, with nothing written, on a UNC path. | `TestCli::test_html_on_a_unc_path_is_refused_and_nothing_is_written` (1020–1021: `\\server\share\status.html`, `//server/share/status.html` and `\\?\UNC\server\share\s.html`; 1022–1026: a local path that resolves to a UNC path; 1027: nothing at that path). Each goes through `refused` (1013: exit code 2 and nothing collected; 1014: no status folder; 1015–1016: one line, `HtmlPathError: --html … ; nothing was written`). `TestCli::test_html_on_a_device_path_is_refused_and_nothing_is_written` (1030–1031: `\??\UNC\server\share\s.html` and `\\.\UNC\server\share\s.html`, each through `refused`). `TestCli::test_html_that_cannot_be_resolved_is_refused_with_one_line` (1039–1046: with `os.path.realpath` raising `OSError(6)`, the path is refused through `refused` with "cannot be resolved" (1045), so a path whose target is unknown is not written either; 1046: nothing at the path). Inspection [I-056c](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056c-the-html-copy-refused-on-a-real-network-drive-a-unc-path-and-onedrive) on the laptop, through the real command: `--html \\127.0.0.1\<share>\status.html` and `--html \??\UNC\localhost\C$\<temp>\y.html` each exit 2 with "is a UNC path", and neither the page nor the status folder exists. |
+| … on a network drive. | `TestCli::test_html_on_a_network_drive_is_refused_and_nothing_is_written`, with `drive_type` replaced so that `Z:\` is `DRIVE_REMOTE` (1050–1051): `Z:\reports\status.html` and `z:/reports/status.html` (1052–1053), and a local path that resolves to `Z:` (1054–1058), each through `refused`; 1059–1061: `C:\` is not refused, and both roots were looked up; 1062: nothing at the local path. `TestCli::test_html_on_a_device_path_is_refused_and_nothing_is_written`: `\??\GLOBALROOT\Device\Mup\server\share\s.html`, `\\?\GLOBALROOT\Device\Mup\server\share\s.html` and `//./GLOBALROOT/Device/Mup/server/share/s.html`, device paths that name no drive letter and so may reach a share (1032–1034), and, with `Z:\` `DRIVE_REMOTE`, `\??\Z:\reports\s.html` and `\\.\z:\reports\s.html` (1035–1037), each through `refused`. Inspection I-056c with Windows' own `GetDriveTypeW`, through the real command: a share of the laptop mapped as `Y:` is drive type 4 and `C:\` is 3; `--html Y:\status.html` exits 2 with "is on Y:, a network drive"; `--html \??\GLOBALROOT\Device\Mup\localhost\C$\<temp>\y.html` and `--html \\?\GLOBALROOT\Device\Mup\server\share\s.html` exit 2 with "is a device path that names no drive letter"; each time neither the page nor the status folder exists. |
+| … or inside a OneDrive folder. | `TestCli::test_html_inside_a_onedrive_folder_is_refused_and_nothing_is_written` (1065–1070: for each of `%OneDrive%`, `%OneDriveCommercial%` and `%OneDriveConsumer%`, a path in its folder, and one that reaches it through `x/..` with the variable ending in a separator, each through `refused`; 1071: nothing but the test's own `Documents` folder is in it). Inspection I-056c: a path in the laptop's real `%OneDrive%` folder exits 2 with "is inside the OneDrive folder of %OneDrive%", and nothing is written. |
+| The committed example configuration holds no host name, address, user name or local path. | `TestConfig::test_example_config_has_every_key_and_no_real_host` (125–128: every URL host ends in `.example` or is `127.0.0.1`; 129: no IPv4 address; 130: no `@`; 131: no backslash; 132: every member under `example-owner/`). Inspection [I-056b](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056b-the-sensitive-string-scan) over the 20 lines of `concentrator.example.json` at `9b9f042`: no hit for any of its five checks. |
 
-The verification method's inspection, the sensitive-string scan, is [I-056b](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056b-the-sensitive-string-scan): over the 258 lines that `7413821..aa95153` adds, it finds none of the operator's host names, user names or addresses, no IPv4 address other than `127.0.0.1`, no e-mail address, no profile or home path and no URL host outside `.example`. `drive_type` counts every drive as local off Windows, so on the workstation the network-drive test runs with its replacement only. The workstation run at `aa95153` passed every one of these tests ([Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs)).
+The verification method's inspection, the sensitive-string scan, is [I-056b](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056b-the-sensitive-string-scan): over the 514 lines that `7413821..9b9f042` adds, it finds none of the operator's host names, user names or addresses, no IPv4 address other than `127.0.0.1`, no e-mail address and no URL host outside `.example`; its two profile-or-home-path hits are `/home/` and `/Users/` in its own pattern, which the range adds where this page records the script. `drive_type` counts every drive as local off Windows, so on the workstation the network-drive test runs with its replacement only. The workstation run at `9b9f042` passed every one of these tests ([Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs)).
 
 ## SYS-REQ-057
 
@@ -773,10 +780,10 @@ echo @@owui; systemctl is-active open-webui.service; echo @@pg; systemctl list-u
 
 ### I-056b: the sensitive-string scan
 
-Row: [SYS-REQ-056](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-056). Ran on the laptop in the branch's checkout; exit code 0. `SCAN_WORDS` held nine words: the laptop's host name, a part of the workstation's host name, the operator's user names on both hosts, the workstation's four IPv4 addresses (its SSH address among them) and one organisation name.
+Row: [SYS-REQ-056](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-056). Ran on the laptop in the branch's checkout at `9b9f042`; exit code 0. `SCAN_WORDS` held nine words: the laptop's host name, a part of the workstation's host name, the operator's user names on both hosts, the workstation's four IPv4 addresses (its SSH address among them) and one organisation name.
 
 ```
-> $env:SCAN_WORDS='<the nine words>'; python -B ..\inspect\i-056b.py 7413821 aa95153
+> $env:SCAN_WORDS='<the nine words>'; python -B ..\inspect\i-056b.py 7413821 9b9f042
 ```
 
 `i-056b.py`:
@@ -820,37 +827,41 @@ for what, find in CHECKS.items():
 Output:
 
 ```
-9 operator words; 258 added lines in 7413821..aa95153; 20 lines in concentrator.example.json
+9 operator words; 514 added lines in 7413821..9b9f042; 20 lines in concentrator.example.json
 added: an operator word from SCAN_WORDS: 0
 example: an operator word from SCAN_WORDS: 0
 added: an IPv4 address other than 127.0.0.1: 0
 example: an IPv4 address other than 127.0.0.1: 0
 added: an e-mail address (systemd unit names such as postgresql@16-main.service excluded): 0
 example: an e-mail address (systemd unit names such as postgresql@16-main.service excluded): 0
-added: a profile or home path: 0
+  added: a profile or home path: /home/
+  added: a profile or home path: /Users/
+added: a profile or home path: 2
 example: a profile or home path: 0
 added: a URL host outside .example: 0
 example: a URL host outside .example: 0
 ```
 
-Without the exclusion, the e-mail check finds `postgresql@16-main.service` five times in the added test lines, a systemd unit name.
+The two profile-or-home-path hits come from one added line, the check's own pattern `/home/|/Users/` in the copy of this script on this page (`b999c95`); `git diff --unified=0 7413821..9b9f042` has no other added line with `/home/` or `/Users/`. Without the exclusion, the e-mail check finds `postgresql@16-main.service` five times in the added test lines, a systemd unit name.
 
 ### I-056c: the html copy refused on a real network drive, a UNC path and OneDrive
 
-Row: [SYS-REQ-056](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-056). Ran on the laptop (Windows, Python 3.14.4) at `aa95153`; exit code 0. `Y:` was mapped before it and removed after it with `net use Y: /delete`. The name of the laptop's share is replaced by `<share>` here, in the command, the script and the output; nothing else was changed.
+Row: [SYS-REQ-056](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-056). Ran on the laptop (Windows, Python 3.14.4) at `9b9f042`, from the branch's checkout; exit code 0. `Y:` was mapped before it and removed after it with `net use Y: /delete`. It runs `status --html` through `cli.main`, the command's own entry point, with a fresh configuration in a temporary folder on `C:`. The name of the laptop's share is replaced by `<share>` here, in the command and the output, and the script itself prints the temporary folder as `<temp>` and the OneDrive folder as `%OneDrive%`; nothing else was changed.
 
 ```
 > net use Y: \\127.0.0.1\<share> /persistent:no
-> $env:PYTHONPATH='.'; python -B ..\inspect\i-056c.py
+> $env:SHARE='<share>'; $env:PYTHONPATH='.'; python -B ..\inspect\i-056c.py
+> net use Y: /delete
 ```
 
 `i-056c.py`:
 
 ```python
-r"""SYS-REQ-056: `status --html` with Windows' real drive types, on the laptop.
+r"""SYS-REQ-056: `status --html` through the real command, with Windows' real drive types and paths, on the laptop.
 
-Before it: `net use Y: \\127.0.0.1\<share> /persistent:no` maps a share of the laptop itself as the network drive Y:.
-The configuration is a fresh one in a temporary folder; the OneDrive folder is shown as %OneDrive%."""
+Before it: `net use Y: \\127.0.0.1\%SHARE% /persistent:no` maps a share of the laptop itself as the network drive Y:.
+SHARE holds that share's name. The output shows it as <share>, the temporary folder (on C:) as <temp> and the OneDrive
+folder as %OneDrive%. Each refused path must exit 2 with nothing written; `\\?\C:\<temp>\y.html` must be written."""
 import contextlib
 import io
 import json
@@ -859,24 +870,43 @@ import pathlib
 import tempfile
 
 from concentrator import cli, config
+from tests.test_concentrator import sample_doc
 
+share = os.environ["SHARE"]
+onedrive = os.environ.get("OneDrive", "")
 for root in ("C:\\", "Y:\\"):
     print(f"drive_type({root!r}) = {cli.drive_type(root)}")
-onedrive = os.environ.get("OneDrive", "")
-targets = ["Y:\\status.html", "\\\\127.0.0.1\\<share>\\status.html", os.path.join(onedrive, "status.html")]
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory() as made:
+    tmp = os.path.realpath(made)
+    assert tmp[:3].upper() == "C:\\", "the temporary folder must be on C:"
+    hidden = {tmp[3:]: "<temp>", made[3:]: "<temp>", share: "<share>"}
+    if onedrive:
+        hidden[onedrive] = "%OneDrive%"
+
+    def show(text):
+        for real, shown in hidden.items():
+            text = text.replace(real, shown)
+        return text
+
     cfg = pathlib.Path(tmp) / "concentrator.json"
     cfg.write_text(json.dumps({"serve_port": 8799}), encoding="utf-8")
     os.environ[config.CONFIG_ENV] = str(cfg)
-    for target in targets:
+    status, local = pathlib.Path(tmp) / "status", pathlib.Path(tmp) / "y.html"
+    refused = ["Y:\\status.html", f"\\\\127.0.0.1\\{share}\\status.html", os.path.join(onedrive, "status.html"),
+               f"\\??\\UNC\\localhost\\C$\\{tmp[3:]}\\y.html", f"\\??\\GLOBALROOT\\Device\\Mup\\localhost\\C$\\{tmp[3:]}\\y.html",
+               "\\\\?\\GLOBALROOT\\Device\\Mup\\server\\share\\s.html"]
+    for target in refused:
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             rc = cli.main(["status", "--html", target], out=io.StringIO(), collect_all=lambda c: 1 / 0)
-        shown = err.getvalue().replace(onedrive, "%OneDrive%").rstrip("\n")
-        print(f"exit {rc}: {shown}")
-        print(f"  target exists: {os.path.exists(target)}; status folder exists: {(pathlib.Path(tmp) / 'status').exists()}")
-    local = os.path.join(tmp, "copy.html")
-    print(f"html_refusal(<temporary folder>\\copy.html) = {cli.html_refusal(local)}")
+        print(f"exit {rc}: {show(err.getvalue()).rstrip()}")
+        print(f"  <temp>\\y.html exists: {local.exists()}; status folder exists: {status.exists()}")
+    target = f"\\\\?\\{tmp}\\y.html"
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        rc = cli.main(["status", "--html", target], out=io.StringIO(), collect_all=lambda c: sample_doc())
+    print(f"exit {rc}: --html {show(target)} {show(err.getvalue()).rstrip() or '(nothing on stderr)'}")
+    print(f"  <temp>\\y.html exists: {local.exists()}; status folder holds: {sorted(p.name for p in status.iterdir())}")
 ```
 
 Output:
@@ -885,13 +915,22 @@ Output:
 drive_type('C:\\') = 3
 drive_type('Y:\\') = 4
 exit 2: HtmlPathError: --html Y:\status.html is on Y:, a network drive, so the page would leave the laptop; nothing was written
-  target exists: False; status folder exists: False
+  <temp>\y.html exists: False; status folder exists: False
 exit 2: HtmlPathError: --html \\127.0.0.1\<share>\status.html is a UNC path (\\server\share), so the page would leave the laptop; nothing was written
-  target exists: False; status folder exists: False
+  <temp>\y.html exists: False; status folder exists: False
 exit 2: HtmlPathError: --html %OneDrive%\status.html is inside the OneDrive folder of %OneDrive%, which syncs it off the laptop; nothing was written
-  target exists: False; status folder exists: False
-html_refusal(<temporary folder>\copy.html) = None
+  <temp>\y.html exists: False; status folder exists: False
+exit 2: HtmlPathError: --html \??\UNC\localhost\C$\<temp>\y.html is a UNC path (\\server\share), so the page would leave the laptop; nothing was written
+  <temp>\y.html exists: False; status folder exists: False
+exit 2: HtmlPathError: --html \??\GLOBALROOT\Device\Mup\localhost\C$\<temp>\y.html is a device path that names no drive letter, so it may reach a network share; nothing was written
+  <temp>\y.html exists: False; status folder exists: False
+exit 2: HtmlPathError: --html \\?\GLOBALROOT\Device\Mup\server\share\s.html is a device path that names no drive letter, so it may reach a network share; nothing was written
+  <temp>\y.html exists: False; status folder exists: False
+exit 0: --html \\?\C:\<temp>\y.html (nothing on stderr)
+  <temp>\y.html exists: True; status folder holds: ['status.html', 'status.json']
 ```
+
+The two `\??\…\localhost\C$\<temp>\y.html` paths name the inspection's own temporary folder through the administrative share of `C:`, so a write through either would have created `<temp>\y.html`; it does not exist after either.
 
 ### I-057: kit verify on the released kit
 
