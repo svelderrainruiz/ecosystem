@@ -767,6 +767,18 @@ class TestPublicAliases(unittest.TestCase):
         self.assertIn("PROJECT_0 (A benchmark example for the audience) docs/req.md: 3 Verified, 1 Planned", text)
         self.assertIn("3 rows from PROJECT_3 (Coordination example)", text)
 
+    def test_a_masked_release_shows_only_as_yes_none_or_unknown(self):
+        """ecosystem#46: `none` and `unknown` stay as they are; any tag becomes `yes` and its prerelease flag goes."""
+        c, doc = masked_doc()
+        releases = ["none", "unknown", "v1", "v2.3.0-rc.1"]
+        doc["sections"]["members"]["rows"] = [
+            {"repo": "acme/secret-two", "state": "ok", "release": r, "prerelease": r.endswith("rc.1")} for r in releases]
+        rows = render.public(doc, masking.RepoMask(c, masking.Visibility(visibility_run())))["sections"]["members"]["rows"]
+        self.assertEqual([(r["repo"], r["release"]) for r in rows], [("PRIVATE_1", "none"), ("PRIVATE_1", "unknown"),
+                                                                    ("PRIVATE_1", "yes"), ("PRIVATE_1", "yes")])
+        self.assertFalse(any("prerelease" in r for r in rows))
+        self.assertEqual([r["release"] for r in doc["sections"]["members"]["rows"]], releases)
+
     def test_a_hidden_handoff_still_has_no_issue_number_in_its_heading(self):
         c, doc = masked_doc()
         doc["sections"]["handoff"] = {"state": "unknown", "reason": "gh api repos/acme/secret-control/issues/372: HTTP 502"}
