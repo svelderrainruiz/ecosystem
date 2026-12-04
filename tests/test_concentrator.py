@@ -767,6 +767,24 @@ class TestPublicAliases(unittest.TestCase):
         self.assertIn("PROJECT_0 (A benchmark example for the audience) docs/req.md: 3 Verified, 1 Planned", text)
         self.assertIn("3 rows from PROJECT_3 (Coordination example)", text)
 
+    def test_a_masked_release_shows_only_as_yes_none_or_unknown(self):
+        """ecosystem#46: `none` and `unknown` stay as they are, `unknown` without its reason; any tag becomes `yes`."""
+        c, doc = masked_doc()
+        releases = ["none", "unknown", "v1", "v2.3.0-rc.1"]
+        reason = "gh api repos/acme/secret-two/releases/latest: HTTP 502 tag secret-two-v9.1"
+        doc["sections"]["members"]["rows"] = [
+            {"repo": "acme/secret-two", "state": "ok", "release": r, "prerelease": r.endswith("rc.1"),
+             **({"release_reason": reason} if r == "unknown" else {})} for r in releases]
+        shown = render.public(doc, masking.RepoMask(c, masking.Visibility(visibility_run())))
+        rows = shown["sections"]["members"]["rows"]
+        self.assertEqual([(r["repo"], r["release"]) for r in rows], [("PRIVATE_1", "none"), ("PRIVATE_1", "unknown"),
+                                                                    ("PRIVATE_1", "yes"), ("PRIVATE_1", "yes")])
+        self.assertFalse(any("prerelease" in r or "release_reason" in r for r in rows))
+        self.assertEqual([render.release_label(r) for r in rows], ["none", "unknown", "yes", "yes"])
+        self.assertNotIn("502", render.page(shown) + json.dumps(shown))
+        self.assertEqual([r["release"] for r in doc["sections"]["members"]["rows"]], releases)
+        self.assertEqual(doc["sections"]["members"]["rows"][1]["release_reason"], reason)
+
     def test_a_hidden_handoff_still_has_no_issue_number_in_its_heading(self):
         c, doc = masked_doc()
         doc["sections"]["handoff"] = {"state": "unknown", "reason": "gh api repos/acme/secret-control/issues/372: HTTP 502"}

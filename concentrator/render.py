@@ -109,7 +109,7 @@ PUBLIC = {"billing": _public_billing, "handoff": _public_handoff, "workstation":
 
 
 def _label_rows(section, masker):
-    """A masked repository keeps its counts and states; its release shows only as `yes` or `none`."""
+    """A masked repository keeps its counts and states; its release shows only as `yes`, `none` or `unknown`, without a reason."""
     rows = []
     for row in section.get("rows") or []:
         if isinstance(row, dict) and "repo" in row:
@@ -119,6 +119,7 @@ def _label_rows(section, masker):
             if masked and "release" in row:
                 row["release"] = row["release"] if row["release"] in ("none", "unknown") else "yes"
                 row.pop("prerelease", None)
+                row.pop("release_reason", None)
         rows.append(row)
     return {**section, "rows": rows}
 

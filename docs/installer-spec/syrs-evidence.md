@@ -2,6 +2,8 @@
 
 This page records the evidence for batches 1 and 2 of [ecosystem#33](https://github.com/svelderrainruiz/ecosystem/issues/33). Batch 1 is 23 rows of the [SyRS](./syrs.md) (SYS-REQ-004, 005, 020, 021, 046, 047, 048 and 051 to 066), checked against commit `9c772d6` (`9c772d672bbe5eb9a68ffc726dbbc6eb78130ab6`) on 2026-12-04. Batch 2 is SYS-REQ-001, 002, 003, 008, 009 and 022 to 025, checked on 2026-12-04 against the same commit, ecosystem-site `de1f62d` and the reference checker at `946469e`; its sources are listed under "Batch 2 sources". SYS-REQ-007 is checked on the first push to `main` after [#41](https://github.com/svelderrainruiz/ecosystem/pull/41) merged (`c4dfe8d`). Each row's fit criterion is split into its conditions, in the criterion's own words. A condition counts as shown only by a test that asserts it (file, class, method and the asserting line at `9c772d6`), by a one-command inspection with its exact output, or by the CI run on `9c772d6`. As #33 requires, a row becomes `Verified` only when every condition has evidence, `Partial` when some do (the missing conditions are listed under "Not shown"), and a row whose check fails stays `specified` with a linked issue. A demonstration (D) counts only when it is recorded on GitHub; it is linked where it is used. Test paths are relative to `tests/`.
 
+A re-check on 2026-12-04 covers SYS-REQ-002, 051, 057, 058 and 060, after the text fixes of [#46](https://github.com/svelderrainruiz/ecosystem/issues/46), [#45](https://github.com/svelderrainruiz/ecosystem/issues/45) (part 1) and [#47](https://github.com/svelderrainruiz/ecosystem/issues/47) and the operator's persona run K18; its commits and runs are listed under [Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs). Those five sections cite the line numbers of the commit they name.
+
 ## Batch 1 runs
 
 All runs use CPython 3.14.4.
@@ -14,6 +16,36 @@ All runs use CPython 3.14.4.
 | CI run [47310725675](https://github.com/svelderrainruiz/ecosystem/actions/runs/47310725675), job `partner files`, on the head of [#29](https://github.com/svelderrainruiz/ecosystem/pull/29) (`b928f2b2`, the tree of `9c772d6`) | the workflow's partner check | `Successfully set up CPython (3.14.4)`; the step "The interpreter is the pinned patch version" succeeded |
 
 Each inspection is linked to its complete script, command and output under [Inspection scripts](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#inspection-scripts). They were re-run on 2026-12-04 in a fresh clone of the repository at `9c772d6` on the workstation (Python 3.14.4, PowerShell 7.6.1), from the clone's root with the scripts in `../inspect/`; I-002 and I-022 ran on the laptop, where the site commands of batch 2 ran.
+
+## Re-check runs
+
+The re-check ran on 2026-12-04 on these commits on top of `main` `56e53ee`; the others on the branch change only the documents:
+
+- `d5f48e5`: SYS-REQ-060's fit criterion says a private release shows only as `yes`, `none` or `unknown`; the docstring of `concentrator/render.py` (line 112) says the same, and the new test `test_concentrator.py::TestPublicAliases::test_a_masked_release_shows_only_as_yes_none_or_unknown` (770–780) asserts it ([#46](https://github.com/svelderrainruiz/ecosystem/issues/46)).
+- `321cac3`: a masked `unknown` release drops its `release_reason`, which can name the private repository's tag (`render.py` line 122); the test now gives the `unknown` row a real reason and asserts that neither the page nor `status.json` shows it (770–786).
+- `7f239d3`: SYS-REQ-057's uninstaller leaves the configuration file and the `secrets` folder with the persona's SSH key ([#45](https://github.com/svelderrainruiz/ecosystem/issues/45), part 1).
+- `30d0d00`: SYS-REQ-002 names the fields a private member shows, and its fit criterion the two allowlists of ecosystem-site's `scripts/check-site.mjs` ([#47](https://github.com/svelderrainruiz/ecosystem/issues/47)).
+
+From `9c772d6` to `30d0d00`, `concentrator/` changed only in that docstring, `test_concentrator_surfaces.py` and `test_concentrator_persona.py` did not change, and `test_concentrator.py` changed only by the new test, so its lines after 768 moved down by 12. `321cac3` changed only `render.py` (line 122 and the docstring) and that test, which moved the lines after 780 down by 6 more.
+
+| Where | Command | Result lines |
+|-------|---------|--------------|
+| The workstation, a fresh clone of `main` with the three commits applied (`30d0d00`) | `PYTHONWARNINGS=error::ResourceWarning python3 -m unittest discover -s tests -t . -v` (CI's command) | `Ran 1788 tests in 101.559s`, `OK` (no skip: `makensis` v3.10-2 and `pwsh` 7.6.1 are present); `test_a_masked_release_shows_only_as_yes_none_or_unknown … ok` |
+| The laptop, the new test against three changes of `render.py` line 120 (`unknown` becomes `yes`; `unknown` becomes `none`; `none` becomes `yes`), each restored afterwards | `python -m unittest tests.test_concentrator.TestPublicAliases.test_a_masked_release_shows_only_as_yes_none_or_unknown` | `FAILED (failures=1)` for each of the three |
+| The laptop, the same test at `321cac3` with `render.py` line 122 (`row.pop("release_reason", None)`) removed, then restored | `python -m unittest tests.test_concentrator.TestPublicAliases.test_a_masked_release_shows_only_as_yes_none_or_unknown` | `FAILED (failures=1)`, `AssertionError: True is not false` |
+| The laptop, at `321cac3` with line 122 in place | `python -m unittest tests.test_concentrator` | `Ran 58 tests in 3.418s`, `OK` |
+| The workstation, a fresh clone of `main` with the branch's six commits up to `e908c07` applied (`e908c07`, whose code is that of `321cac3`) | `PYTHONWARNINGS=error::ResourceWarning python3 -m unittest discover -s tests -t .` (CI's command, without `-v`) | `Ran 1788 tests in 99.196s`, `OK` |
+| The laptop, a fresh clone of ecosystem-site | `git -c core.autocrlf=false clone -q https://github.com/svelderrainruiz/ecosystem-site.git <temp>`, then `git log -1 --format='%H %ci %s'` | `de1f62d411d7abba89dbbe10c5780267c2fdbbc0 2026-12-04 05:29:26 -0700 Merge pull request #42 from svelderrainruiz/agent/41-member-note-refresh`: `main` has not moved since batch 2, and its latest `pages` run on `main` is still [47334717086](https://github.com/svelderrainruiz/ecosystem-site/actions/runs/47334717086) (`de1f62d`, success) |
+| The operator's laptop, [K18](https://github.com/svelderrainruiz/ecosystem/discussions/25#discussioncomment-20134581) on discussion #25 | the five steps of K18, ticked by the operator | see below |
+
+K18 ([#30](https://github.com/svelderrainruiz/ecosystem/issues/30) step 4) asked the operator to: (1) download `concentrator-installer.exe` from [concentrator-v0.3.0](https://github.com/svelderrainruiz/ecosystem/releases/tag/concentrator-v0.3.0), whose tag is commit `9c772d6`, and check that its SHA-256 is `2CFFF1EBD32B4FDC3F022E7B275F5628E87EF708C05EE4BF74697DA2BA7FED16`; (2) run it with the first choice, *Ecosystem Concentrator*, over the laptop's 0.1.4, and check that `ecosystem-status.cmd --version` prints `concentrator 0.3.0`; (3) set `"persona_canonical": true` in `concentrator.json`; (4) close any open persona Sandbox and build the canonical folder, whose last line must read `summary.txt  2856 bytes  SHA-256 e601a2cc24c59a0df5993a67507bfebde42cfc86411523afe752cfb2dffa4ca6`; (5) open Start Menu → *Ecosystem* → *Benchmark Actor Persona (Sandbox)*, whose console must show `canonical: summary.txt SHA-256 e601a2cc24c59a0df5993a67507bfebde42cfc86411523afe752cfb2dffa4ca6 matches the manifest` and end with `RESULT: PASS`. The operator ticked its box "**Done:** the persona run ended with `RESULT: PASS`, and its canonical line says "matches the manifest"." at 15:19:49 Amsterdam:
+
+```
+$ gh api graphql -f query='query{repository(owner:"svelderrainruiz",name:"ecosystem"){discussion(number:25){comments(last:60){nodes{databaseId lastEditedAt editor{login} userContentEdits(first:10){nodes{editedAt editor{login}}}}}}}}' --jq '.data.repository.discussion.comments.nodes[] | select(.databaseId==20134581)'
+{"databaseId":20134581,"editor":{"login":"svelderrainruiz"},"lastEditedAt":"2026-12-04T14:19:49Z","userContentEdits":{"nodes":[{"editedAt":"2026-12-04T14:19:49Z","editor":{"login":"svelderrainruiz"}},{"editedAt":"2026-12-04T10:46:17Z","editor":{"login":"ecosystem-laptop-commander"}}]}}
+```
+
+The tick records the result of step 5 only: it quotes no other console line, and K18 neither opens the *Workstation Open WebUI (Sandbox)* entry nor uninstalls.
 
 ## SYS-REQ-004
 
@@ -100,6 +132,8 @@ Verdict: **Partial**.
 
 Not shown: D, the Workstation entry opened on the laptop from this build. A recorded run that opens the entry and shows the session's settings would show it.
 
+Re-checked on 2026-12-04 against [K18](https://github.com/svelderrainruiz/ecosystem/discussions/25#discussioncomment-20134581) ([Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs)); it stays **Partial**. K18 shows, on the laptop with the `concentrator-v0.3.0` build and `persona_canonical` true, that the persona entry started the sandbox of this row with the canonical folder mapped: the line "matches the manifest" comes only after `summary.txt` is checked inside the sandbox against the manifest (`test_concentrator_persona.py` 407–421), and the run reached the sandbox over SSH. It does not open the *Workstation Open WebUI (Sandbox)* entry or Microsoft Edge at the workstation URL, and it records none of the session's settings: `Networking`, the five redirections off, `ProtectedClient`, the memory, or which folders are mapped read-only. Those stay open.
+
 ## SYS-REQ-052
 
 Verdict: **Partial**.
@@ -160,24 +194,23 @@ The first and third conditions are shown below, but "the status files are writte
 
 ## SYS-REQ-057
 
-Verdict: **fails; stays `specified`**.
+Verdict: **stays `specified`**. Re-checked on 2026-12-04 at `7f239d3` ([Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs)): the fit criterion no longer conflicts with SYS-REQ-058, but CI's compile check does not use the pinned NSIS 3.10, and the laptop demonstration is not recorded. [ecosystem#45](https://github.com/svelderrainruiz/ecosystem/issues/45) tracks both.
 
 | Condition | Evidence |
 |-----------|----------|
 | The installer requests user level only; its full choice, the default, installs into `%LOCALAPPDATA%\Programs\EcosystemConcentrator`. | `test_concentrator_surfaces.py::TestNsis` (488–490: user level, `InstallDir`, no `HKLM`). |
 | It registers its uninstaller under `HKCU`. | `concentrator/nsis/concentrator.nsi` lines 98–105 `WriteRegStr HKCU "${UNINST_KEY}"` (line 16); `TestNsis` (496: `DeleteRegKey HKCU`). No test asserts the `WriteRegStr HKCU` lines. |
 | Its uninstaller stops the server the installation started. | `TestNsis` (497–501, 503–508). |
-| … and leaves only the configuration file. | **Fails.** `test_concentrator_surfaces.py` line 455 asserts that `["concentrator.json", "secrets"]` remain and line 456 that the persona's SSH key stays, as SYS-REQ-058 requires. The two rows conflict. |
+| … and leaves only the configuration file and the `secrets` folder with the persona's SSH key (SYS-REQ-058). | At `7f239d3`: `test_concentrator_surfaces.py::TestShortcuts::test_remove_keeps_the_configuration` (455: only `concentrator.json` and `secrets` remain; 456: the key file in `secrets` stays); the uninstaller runs `shortcuts --remove` and deletes neither the configuration nor `secrets` (`TestNsis` 495, 497–498). Until `7f239d3` the criterion said "leaves only the configuration file", which conflicted with SYS-REQ-058. |
+| CI `makensis -WX concentrator.nsi`, with the NSIS 3.10 that the statement pins. | **Fails.** CI run 47314029684 compiled it with the `nsis` 3.09 that apt installs (`.github/workflows/ci.yml` lines 46–62), not 3.10; the workstation has `makensis` v3.10-2, but its test run is not the CI compile check. ecosystem#45, part 2. |
 | A newer version installed over an older one stops the older server and replaces every file. | `TestNsis` (503–508: the server stops before files change; `RMDir` before reinstall). |
 | `python -m concentrator.kit verify` passes for the released kit. | `TestKit` (559–565). Inspection [I-057](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-057-kit-verify-on-the-released-kit) on the workstation: the `concentrator-v0.3.0` assets `concentrator-installer.exe` and `SHA256SUMS` in a folder named `9c772d672bbe`: `python3 -m concentrator.kit verify ../9c772d672bbe` prints `OK`, exit 0. |
 
-[ecosystem#45](https://github.com/svelderrainruiz/ecosystem/issues/45) tracks this failure: the conflict with SYS-REQ-058, CI's NSIS 3.09 and the laptop demonstration.
-
-Not shown either: D, a silent install and uninstall on the laptop. The offline Windows Sandbox run in [#30](https://github.com/svelderrainruiz/ecosystem/issues/30) left only `concentrator.json`, but it is not the laptop. CI builds with `nsis` 3.09 from apt, not the 3.10 that `installer/pins.json` pins.
+Still open, in [ecosystem#45](https://github.com/svelderrainruiz/ecosystem/issues/45): CI compiles `concentrator.nsi` with NSIS 3.09, not the 3.10 that `installer/pins.json` pins (part 2), and D, a silent install and uninstall on the laptop, is not recorded. The offline Windows Sandbox run in [#30](https://github.com/svelderrainruiz/ecosystem/issues/30) left only `concentrator.json`, but it is not the laptop. [K18](https://github.com/svelderrainruiz/ecosystem/discussions/25#discussioncomment-20134581) installed 0.3.0 over 0.1.4 on the laptop, but with the installer's window, not `/S`, and it did not uninstall.
 
 ## SYS-REQ-058
 
-Verdict: **Partial**.
+Verdict: **Verified**. Re-checked on 2026-12-04 with the operator's run [K18](https://github.com/svelderrainruiz/ecosystem/discussions/25#discussioncomment-20134581) ([Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs)); it was `Partial` for want of that demonstration.
 
 | Condition | Evidence |
 |-----------|----------|
@@ -187,8 +220,9 @@ Verdict: **Partial**.
 | A sandbox it did not start makes it fail within 90 s. | `TestPersonaRun` (494–500). |
 | It creates the per-user SSH key only when it is missing. | `test_concentrator_persona.py` (276–284). |
 | The uninstaller keeps that key. | `test_concentrator_surfaces.py` (455–456). |
+| D: one end-to-end run on the laptop from the built kit. | [K18](https://github.com/svelderrainruiz/ecosystem/discussions/25#discussioncomment-20134581): on the laptop, the `concentrator-v0.3.0` installer (SHA-256 `2CFFF1EB…7FED16`, commit `9c772d6`) installed, then the *Benchmark Actor Persona (Sandbox)* entry run with no persona Sandbox open, so the entry started one; the operator's tick: "the persona run ended with `RESULT: PASS`". `concentrator/` and `test_concentrator_persona.py` are the same at `9c772d6` and `30d0d00` except the `render.py` docstring. |
 
-Not shown: D, one end-to-end run on the laptop from the built kit (the `concentrator-v0.3.0` installer).
+The tests show the conditions; K18 is the demonstration the verification method asks for. It does not uninstall, and it does not need to: the key's keeping is shown by the test above.
 
 ## SYS-REQ-059
 
@@ -205,17 +239,19 @@ Verdict: **Verified**.
 
 ## SYS-REQ-060
 
-Verdict: **fails; stays `specified`**.
+Verdict: **Verified** at `321cac3` ([Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs)). At `9c772d6` it failed, because its fit criterion allowed only `yes` or `none` ([ecosystem#46](https://github.com/svelderrainruiz/ecosystem/issues/46)); at `d5f48e5` a masked `unknown` release still showed its reason. Line numbers are those of `321cac3`.
 
 | Condition | Evidence |
 |-----------|----------|
-| A private repository's `owner/repo` and bare name (in any case, also inside a dotted or hyphenated identifier) become its alias or `PRIVATE_n`, on the page, in `status.json`, in the status files and on the command line. | `test_concentrator.py::TestPublicAliases` (743–748; 753–768, with a dotted identifier at 762–763; 782–791; 859–875: the command line and both files); `test_concentrator_surfaces.py` (171–183). |
-| Its release shows only as `yes` or `none`. | **Fails.** `concentrator/masking.py` line 27 `KEEP_RELEASE = ("none", "unknown", "yes")` and `render.py` line 120 keep `unknown`. Inspection [I-060a](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-060a-the-public-view-of-a-private-release), masking a private row with release `none`, `unknown` and `v1`: `[('PRIVATE_1', 'none'), ('PRIVATE_1', 'unknown'), ('PRIVATE_1', 'yes')]`. No test asserts `none` (line 756 shows `v1` becoming `yes`). [ecosystem#46](https://github.com/svelderrainruiz/ecosystem/issues/46) tracks this failure. |
-| The handoff heading shows the alias instead of the issue number. | `TestPublicAliases::test_a_hidden_handoff_still_has_no_issue_number_in_its_heading` (775–777). |
+| A private repository's `owner/repo` and bare name (in any case, also inside a dotted or hyphenated identifier) become its alias or `PRIVATE_n`, on the page, in `status.json`, in the status files and on the command line. | `test_concentrator.py::TestPublicAliases` (743–748; 753–768, with `Secret-Two.Data` becoming `PRIVATE_1.Data` at 762–763; 800–809; 877–893: the command line and both files); `test_concentrator_surfaces.py::TestServerViews::test_the_public_query_masks_a_private_repository` (171–183). |
+| Its release shows only as `yes`, `none` or `unknown`. | `TestPublicAliases::test_a_masked_release_shows_only_as_yes_none_or_unknown` (780–781: `none` and `unknown` stay, `v1` and `v2.3.0-rc.1` become `yes`; 782: no `prerelease` and no `release_reason` is left; 783: the shown labels are exactly `none`, `unknown`, `yes`, `yes`; 784: the reason's `502` is in neither the page nor `status.json`); it fails when `render.py` line 120 turns `unknown` into `yes` or `none`, or `none` into `yes`, and when line 122 no longer drops `release_reason` (Re-check runs). `render.py` line 120 keeps `none` and `unknown` and turns any other value into `yes`, and line 122 drops the reason, as its docstring (line 112) and `masking.py` line 27 `KEEP_RELEASE = ("none", "unknown", "yes")` say. Inspection [I-060a](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-060a-the-public-view-of-a-private-release), run on the laptop at `321cac3` with a real reason on the `unknown` row: each shown row has only `release`, `repo` and `state`, and the labels are `none`, `unknown` and `yes`. |
+| The handoff heading shows the alias instead of the issue number. | `TestPublicAliases::test_a_hidden_handoff_still_has_no_issue_number_in_its_heading` (793–795). |
 | PR, issue and comment numbers and links are removed. | `TestPublicAliases` (753–768). |
-| Public repositories stay named. | `TestPublicAliases` (782–791; 875). |
-| The full view is unchanged. | `TestPublicAliases::test_the_full_view_is_unchanged` (851–857). |
-| No alias or abstract is committed. | Inspection [I-060b](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-060b-the-committed-aliases) (`git grep` at `9c772d6`): the only committed alias is the placeholder `example-owner/member-example` → `PROJECT_EXAMPLE` (`concentrator.example.json` lines 15–16, `concentrator/README.md` lines 272–273); the default is `{}` (`concentrator/config.py` line 27). |
+| Public repositories stay named. | `TestPublicAliases` (800–809; 893). |
+| The full view is unchanged. | `TestPublicAliases::test_the_full_view_is_unchanged` (869–875). |
+| No alias or abstract is committed. | Inspection [I-060b](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-060b-the-committed-aliases) (`git grep` at `9c772d6`): the only committed alias is the placeholder `example-owner/member-example` → `PROJECT_EXAMPLE` (`concentrator.example.json` lines 15–16, `concentrator/README.md` lines 272–273); the default is `{}` (`concentrator/config.py` line 27). Re-run at `d5f48e5` with `':!docs'` added, because this page quotes I-060b's output: `git grep -n '"public_aliases"' d5f48e5 -- ':!tests' ':!docs'` prints the same five lines, prefixed `d5f48e5:`; `321cac3` changes only `render.py` and the test. |
+
+The workstation run at `e908c07`, whose code is that of `321cac3`, passed every one of these tests ([Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs)).
 
 ## SYS-REQ-061
 
@@ -335,7 +371,26 @@ differences: 0
 
 ## SYS-REQ-002
 
-Verdict: **fails; stays `specified`**. [ecosystem#47](https://github.com/svelderrainruiz/ecosystem/issues/47) tracks it.
+Verdict: **Verified** at ecosystem `30d0d00` and ecosystem-site `de1f62d` ([Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs)). At `9c772d6` it failed, because its statement listed only counts, export times and rule names ([ecosystem#47](https://github.com/svelderrainruiz/ecosystem/issues/47)). Since `30d0d00` the statement names what a private member shows, and the fit criterion names the two allowlists of `scripts/check-site.mjs`. A fresh clone of ecosystem-site's `main` is still at `de1f62d`, so batch 2's runs below are at the same commit.
+
+| Condition | Evidence |
+|-----------|----------|
+| `npm run build` in ecosystem-site fails when a private member's `src/data/members.json` entry holds a key outside `id, name, role, visibility, rules, summary`. | `scripts/check-site.mjs` at `de1f62d`, line 117 `for (const m of members.filter((x) => x.visibility === 'private'))`, line 121 `const extraMember = Object.keys(m).filter((k) => !['id', 'name', 'role', 'visibility', 'rules', 'summary'].includes(k));` and line 122, which fails on any such key. Inspection [I-002](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-002-the-site-check-on-a-private-member-with-another-field): `remote` on `mprr` and `revision` on `repo-standards-review` each give `EXIT 1`. `npm run build` ends with `node scripts/check-site.mjs`, which `npm run check` runs alone (`package.json` lines 14–15). |
+| … or its `src/data/status.json` entry a key outside `id, exported, scopes, edges, lastExport`. | Lines 118–120: `const extra = Object.keys(s ?? {}).filter((k) => !['id', 'exported', 'scopes', 'edges', 'lastExport'].includes(k));` fails on any such key. I-002: `ref` on `mprr` gives `EXIT 1`. |
+| … and passes on the published site. | The unmutated `npm run build` at `de1f62d` exits 0, and its 15 HTML pages are byte-identical to the published pages (SYS-REQ-022). Pages run 47334717086 logs the same check line. |
+
+The allowed keys are the statement's fields: `id` its identifier, `name` its name, `role` a one-line role, `visibility`, `rules` its rule names, `summary` the link to its public summary page, `scopes` and `edges` its counts, `exported` whether it is exported, and `lastExport` its export time. The two private members at `de1f62d` hold exactly these keys (each `members.json` entry, then its `status.json` entry, printed with Python's `json.dumps` from the fresh clone):
+
+```
+{"id": "repo-standards-review", "name": "repo-standards-review (RSR)", "role": "The standard every member is assessed against", "visibility": "private", "rules": ["rsr/ecosystem-wiki-standard@8", "rsr/registry-snapshot@1"], "summary": "/members/rsr-summary/"}
+[{"id": "repo-standards-review", "exported": true, "scopes": {"software": 76, "system": 26, "test": 83}, "edges": 116, "lastExport": "2026-11-19T19:11:47Z"}]
+{"id": "mprr", "name": "mprr", "role": "The manual procedure record/replay transport, aligned to LBA's shared contract", "visibility": "private", "rules": ["rsr/ecosystem-wiki-standard", "rsr/wiki-profile@2", "observation check"], "summary": "/members/mprr-summary/"}
+[{"id": "mprr", "exported": true, "scopes": {"software": 184, "test": 148}, "edges": 382, "lastExport": "2026-11-19T18:34:48Z"}]
+```
+
+ecosystem-site's README line 45 and the comment at `check-site.mjs` line 116 still say "counts, export times and rule names"; #47 asks for the README to follow the statement.
+
+At `9c772d6` the evidence was:
 
 | Condition | Evidence |
 |-----------|----------|
@@ -771,16 +826,16 @@ openssh.bin missing: exit 1: ERROR: kit file openssh.bin is missing
 
 ### I-060a: the public view of a private release
 
-Row: [SYS-REQ-060](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-060). Ran on the workstation; exit code 0.
+Row: [SYS-REQ-060](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-060). Ran on the laptop at `321cac3`; exit code 0.
 
 ```
-$ PYTHONPATH=. python3 -B ../inspect/i-060a.py
+$ PYTHONPATH=. python -B ../inspect/i-060a.py
 ```
 
 `i-060a.py`:
 
 ```python
-"""SYS-REQ-060: the public view of a private repository's release `none`, `unknown` and `v1`.
+"""SYS-REQ-060: the public view of a private repository's release `none`, `unknown` (with a reason) and `v1`.
 
 With no visibility lookup every repository is private (masking.RepoMask fails closed)."""
 from concentrator import masking, render
@@ -788,16 +843,19 @@ from concentrator import masking, render
 CFG = {"members": ["acme/secret"]}
 shown = []
 for release in ("none", "unknown", "v1"):
-    doc = {"sections": {"members": {"state": "ok", "rows": [{"repo": "acme/secret", "state": "ok", "release": release}]}}}
+    row = {"repo": "acme/secret", "state": "ok", "release": release}
+    if release == "unknown":
+        row["release_reason"] = "gh api repos/acme/secret/releases/latest: HTTP 502 tag secret-v9.1"
+    doc = {"sections": {"members": {"state": "ok", "rows": [row]}}}
     row = render.public(doc, masking.RepoMask(CFG))["sections"]["members"]["rows"][0]
-    shown.append((row["repo"], row["release"]))
+    shown.append((row["repo"], render.release_label(row), sorted(row)))
 print(shown)
 ```
 
 Output:
 
 ```
-[('PRIVATE_1', 'none'), ('PRIVATE_1', 'unknown'), ('PRIVATE_1', 'yes')]
+[('PRIVATE_1', 'none', ['release', 'repo', 'state']), ('PRIVATE_1', 'unknown', ['release', 'repo', 'state']), ('PRIVATE_1', 'yes', ['release', 'repo', 'state'])]
 ```
 
 ### I-060b: the committed aliases
