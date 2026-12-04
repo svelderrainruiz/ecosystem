@@ -13,6 +13,12 @@ on:
 permissions:
   contents: read
 
+# One run at a time per ref, in push order: on main, an older commit's publish can never land after a newer one's.
+# A newer pending run replaces an older pending one, and the newest commit is always the last to publish.
+concurrency:
+  group: wiki-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   validate:
     name: wiki-validate
@@ -36,9 +42,6 @@ jobs:
     if: github.repository == 'svelderrainruiz/ecosystem' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    concurrency:
-      group: wiki-publish
-      cancel-in-progress: false
     permissions:
       contents: write  # push the generated pages to the wiki repository
     steps:
