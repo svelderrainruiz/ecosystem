@@ -24,12 +24,154 @@ def collect(cfg, note, collect_all=collectors.collect_all):
     return doc
 
 
+DRIVE_REMOTE = 4
+SHOWN_PATH = 120
+ONEDRIVE_VARS = ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
+
+
+def drive_type(root):
+    """Windows' GetDriveTypeW of a drive root such as `Z:\\`; elsewhere every drive counts as local (0)."""
+    if os.name != "nt":
+        return 0
+    import ctypes
+    return ctypes.windll.kernel32.GetDriveTypeW(root)
+
+
+DEVICE_PREFIXES = ("\\\\?\\", "\\\\.\\", "\\??\\")
+
+
+def _device_rest(text):
+    """What follows a `\\\\?\\`, `\\\\.\\` or `\\??\\` prefix, or None when `text` has none of them."""
+    text = text.replace("/", "\\")
+    for prefix in DEVICE_PREFIXES:
+        if text.startswith(prefix):
+            return text[len(prefix):]
+    return None
+
+
+def _letter(text):
+    return text[:2].upper() if len(text) >= 2 and text[1] == ":" and text[0].isalpha() else ""
+
+
+def _unc(text):
+    rest = _device_rest(text)
+    if rest is None:
+        return text.replace("/", "\\").startswith("\\\\")
+    return rest.upper().startswith("UNC\\")
+
+
+def _device(text):
+    """A `\\\\?\\`, `\\\\.\\` or `\\??\\` path that does not name a drive letter, such as `\\??\\GLOBALROOT\\Device\\Mup\\…`."""
+    rest = _device_rest(text)
+    return rest is not None and not _letter(rest)
+
+
+def _drive(text):
+    rest = _device_rest(text)
+    return _letter(text.replace("/", "\\") if rest is None else rest)
+
+
+def _plain(path):
+    rest = _device_rest(path)
+    return rest if rest is not None and _letter(rest) else path
+
+
+def _resolve(text):
+    """`text` resolved as a plain path: a `\\\\?\\C:\\…`, `\\\\.\\C:\\…` or `\\??\\C:\\…` path becomes `C:\\…` before and after
+    `realpath`, so that it compares with a OneDrive root. `realpath` gets the path as given, not `abspath` of it, so that
+    on POSIX a `..` after a symlink climbs from the link's target, as the write will. A missing file is allowed; a symlink
+    loop or another resolution error raises."""
+    return _plain(os.path.realpath(_plain(text), strict=os.path.ALLOW_MISSING))
+
+
+def _inside(child, root):
+    child, root = os.path.normcase(child), os.path.normcase(root)
+    try:
+        return os.path.commonpath([child, root]) == root
+    except ValueError:
+        return False
+
+
+def html_refusal(target, env=None):
+    """Why `status --html` may not write `target`, or None: a UNC path, a network drive or a OneDrive folder would take the
+    page off the laptop (SYS-REQ-056)."""
+    return html_destination(target, env)[0]
+
+
+def html_destination(target, env=None):
+    """`(why, None)` as `html_refusal` explains it, or `(None, resolved)`: `target` resolved once, so that the write goes to
+    the destination these checks passed even if a link on the way is retargeted while the status is collected."""
+    env = os.environ if env is None else env
+    shown = collectors.one_line(target, SHOWN_PATH)
+    if _unc(target):
+        return f"--html {shown} is a UNC path (\\\\server\\share), so the page would leave the laptop", None
+    if _device(target):
+        return f"--html {shown} is a device path that names no drive letter, so it may reach a network share", None
+    drive = _drive(target)
+    if drive and drive_type(drive + "\\") == DRIVE_REMOTE:
+        return f"--html {shown} is on {drive}, a network drive, so the page would leave the laptop", None
+    try:
+        resolved = _resolve(target)
+    except (OSError, ValueError) as exc:
+        return f"--html {shown} cannot be resolved ({type(exc).__name__}), so where it would go is unknown", None
+    if _unc(resolved):
+        return f"--html {shown} resolves to a UNC path (\\\\server\\share), so the page would leave the laptop", None
+    if _device(resolved):
+        return f"--html {shown} resolves to a device path that names no drive letter, so it may reach a network share", None
+    drive = _drive(resolved)
+    if drive and drive_type(drive + "\\") == DRIVE_REMOTE:
+        return f"--html {shown} resolves to {drive}, a network drive, so the page would leave the laptop", None
+    for name in ONEDRIVE_VARS:
+        root = env.get(name)
+        if not root:
+            continue
+        try:
+            root = _resolve(root)
+        except (OSError, ValueError):
+            continue
+        if _inside(resolved, root):
+            return f"--html {shown} is inside the OneDrive folder of %{name}%, which syncs it off the laptop", None
+    return None, resolved
+
+
+def html_destination_problem(target, resolved=None):
+    """Why the page cannot be written at `target` once `html_refusal` passed it, or None: the resolved destination is a
+    folder, its folder does not exist, or the target exists but is not a file (a junction to a folder that is gone). The
+    folder is also checked exactly as the write will open it, prefix included, because `realpath` drops `missing/..` on
+    POSIX, and `..` or a trailing dot or space on Windows, as text, while opening the path as given fails.
+    A `\\\\?\\` or `\\??\\` path with a `.` or `..` part is refused: the check drops it, but Windows opens it as written.
+    Asked before anything is collected, so a refusal leaves nothing written."""
+    shown = collectors.one_line(target, SHOWN_PATH)
+    rest = _device_rest(target)
+    if rest is not None and any(part in (".", "..") for part in rest.split("\\")):
+        return f"--html {shown} is a device path with a . or .. part, which Windows does not remove in that form"
+    resolved = _resolve(target) if resolved is None else resolved
+    if os.path.isdir(resolved):
+        return f"--html {shown} is a folder, not a file"
+    if not os.path.isdir(os.path.dirname(resolved)) or not os.path.isdir(os.path.dirname(target) or os.curdir):
+        return f"--html {shown} is in a folder that does not exist"
+    if os.path.lexists(_plain(target)) and not os.path.isfile(resolved):
+        return f"--html {shown} exists but is not a file, such as a link to a folder that is gone"
+    return None
+
+
 def cmd_status(args, cfg, note, path, out, collect_all, visibility):
+    if args.html:
+        why, destination = html_destination(args.html)
+        why = why or html_destination_problem(args.html, destination)
+        if why:
+            _print(f"HtmlPathError: {collectors.one_line(why, 300)}; nothing was written\n", sys.stderr)
+            return 2
     doc = render.for_display(collect(cfg, note, collect_all), cfg["display"], masking.RepoMask(cfg, visibility))
     page = render.page(doc)
-    folder = collectors.write_files(doc, page, config.status_dir(path))
     if args.html:
-        Path(args.html).write_text(page, encoding="utf-8", newline="\n")
+        try:
+            config.write_atomic(destination, page.encode("utf-8"))
+        except (OSError, ValueError) as exc:
+            why = f"--html {collectors.one_line(args.html, SHOWN_PATH)} could not be written ({type(exc).__name__}: {getattr(exc, 'strerror', None) or 'invalid path'})"
+            _print(f"HtmlPathError: {collectors.one_line(why, 300)}; nothing was written\n", sys.stderr)
+            return 2
+    folder = collectors.write_files(doc, page, config.status_dir(path))
     if args.json:
         _print(json.dumps(doc, indent=2) + "\n", out)
     else:
@@ -128,7 +270,9 @@ def parser():
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("status", help="collect the status, print a summary, write status.json and status.html")
     s.add_argument("--json", action="store_true", help="print the status document as JSON")
-    s.add_argument("--html", metavar="PATH", help="also write the HTML page to PATH")
+    s.add_argument("--html", metavar="PATH",
+                   help="also write the HTML page to PATH, on a local drive only: a UNC path, a network drive or a OneDrive "
+                        "folder is refused")
     v = sub.add_parser("serve", help="serve the page, /status.json and /openapi.json on 127.0.0.1")
     v.add_argument("--port", type=port_number, metavar="N", help="the port (default: serve_port)")
     sub.add_parser("stop", help="stop the server this configuration started (the installer and uninstaller run it)")

@@ -1,6 +1,7 @@
 """ecosystem-control#491: the concentrator's configuration, collectors, rendering and command line. Every outside call is a fake:
 no gh, ssh, docker, network or stub executable is ever started."""
 import base64
+import contextlib
 import json
 import os
 import re
@@ -303,8 +304,9 @@ class TestWorkstation(unittest.TestCase):
         http = FakeHttp({"http://workstation.example:8080/api/version": (200, b'{"version":"0.13.4"}')})
         s = collectors.collect_workstation(cfg(**WS), run, http)
         self.assertEqual((s["state"], s["owui_unit"], s["ollama"], s["disk_root"]["use"], s["owui_http"]["version"]),
-                         ("ok", "active", {"state": "ok", "version": "0.12.3"}, "40%", "0.13.4"))
-        self.assertEqual([p["active"] for p in s["postgres"]], ["active", "active"])
+                         ("ok", {"state": "ok", "status": "active"}, {"state": "ok", "version": "0.12.3"}, "40%", "0.13.4"))
+        self.assertEqual([(p["state"], p["active"]) for p in s["postgres"]], [("ok", "active"), ("ok", "active")])
+        self.assertEqual(s["disk_root"], {"state": "ok", "size": "1.8T", "used": "700G", "avail": "1.1T", "use": "40%"})
         argv = run.calls[0][0]
         self.assertEqual(argv[:6], ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "ws"])
         self.assertEqual(http.calls, [("http://workstation.example:8080/api/version", True)])
@@ -328,10 +330,32 @@ class TestWorkstation(unittest.TestCase):
             s = collectors.collect_workstation(cfg(**WS, workstation_ollama_port=11435), FakeRun(("ssh", (0, remote, ""))), FakeHttp({}))
             self.assertEqual((s["state"], s["ollama"]), ("ok", {"state": "unknown", "reason": reason}))
         self.assertEqual(s["disk_root"], {"state": "unknown", "reason": "df -h / printed no usable line"})
-        self.assertEqual(s["owui_unit"], "no answer from systemctl is-active")
+        self.assertEqual(s["owui_unit"], {"state": "unknown", "reason": "no answer from systemctl is-active"})
         s = collectors.collect_workstation(cfg(**WS), FakeRun(("ssh", (0, "@@owui\nactive\n", ""))), FakeHttp({}))
         self.assertEqual(s["ollama"]["reason"], "the workstation's answer has no Ollama part")
         self.assertIn("ollama unknown (the workstation's answer has no Ollama part)", render.summary(s, "workstation"))
+
+    def test_an_inactive_unit_and_a_missing_postgresql_are_unknown_with_a_reason(self):
+        remote = ("@@owui\ninactive\n@@pg\npostgresql.service loaded active exited PostgreSQL RDBMS\n"
+                  "postgresql@16-main.service loaded failed failed PostgreSQL Cluster 16-main\n@@ollama\n{\"version\":\"0.12.3\"}\n@@df\n")
+        s = collectors.collect_workstation(cfg(**WS), FakeRun(("ssh", (0, remote, ""))), FakeHttp({}))
+        self.assertEqual(s["owui_unit"], {"state": "unknown", "reason": "systemctl is-active printed inactive, not active",
+                                          "status": "inactive"})
+        self.assertEqual(s["postgres"], [{"state": "ok", "unit": "postgresql.service", "active": "active"},
+                                         {"state": "unknown", "reason": "postgresql@16-main.service is failed, not active",
+                                          "unit": "postgresql@16-main.service", "active": "failed"}])
+        text, page = render.summary(s, "workstation"), render.page({**sample_doc(), "sections": {"workstation": s}})
+        self.assertIn("open-webui unknown (systemctl is-active printed inactive, not active), postgres 1/2 active "
+                      "(unknown: postgresql@16-main.service is failed, not active)", text)
+        self.assertIn('<td>owui unit</td><td class="unknown">unknown (systemctl is-active printed inactive, not active)</td>', page)
+        self.assertIn('<td class="unknown">postgresql.service active, unknown: postgresql@16-main.service is failed, not active</td>', page)
+        self.assertEqual([(i["name"], i["state"]) for i in render.public({"sections": {"workstation": s}})["sections"]["workstation"]
+                          ["components"]], [("Open WebUI", "down"), ("PostgreSQL", "down"), ("Ollama", "up")])
+        s = collectors.collect_workstation(cfg(**WS), FakeRun(("ssh", (0, "@@owui\nactive\n@@pg\n", ""))), FakeHttp({}))
+        self.assertEqual(s["postgres"], {"state": "unknown", "reason": "no postgresql unit"})
+        self.assertIn("postgres unknown (no postgresql unit)", render.summary(s, "workstation"))
+        self.assertIn('<td>postgres</td><td class="unknown">unknown (no postgresql unit)</td>',
+                      render.page({**sample_doc(), "sections": {"workstation": s}}))
 
     def test_ssh_failure_is_unknown_but_keeps_the_web_check(self):
         run = FakeRun(("ssh", (255, "", "ssh: connect to host ws port 22: Connection timed out\n")))
@@ -357,14 +381,15 @@ class TestLaptop(unittest.TestCase):
         http = FakeHttp({"http://127.0.0.1:11434/api/version": (200, b'{"version":"0.40.16"}'), "https://chat.example": (200, b"")})
         s = collectors.collect_laptop(cfg(thirdparty_owui_url="https://chat.example"), run, http, self.ENV, lambda p: True)
         self.assertEqual((s["sandbox"], s["docker"]["status"], s["ollama"]["version"], s["thirdparty_owui"]["http"]),
-                         ("present", "running", "0.40.16", 200))
-        self.assertRegex(s["python"], r"^\d+\.\d+\.\d+")
+                         ({"state": "ok", "status": "present"}, "running", "0.40.16", 200))
+        self.assertEqual(s["python"]["state"], "ok")
+        self.assertRegex(s["python"]["version"], r"^\d+\.\d+\.\d+")
         self.assertIn(("https://chat.example", False), http.calls)
 
     def test_docker_not_running_is_a_state_and_never_a_start(self):
         run = FakeRun(("docker desktop status", (1, "", "Could not retrieve status. Is Docker Desktop running?\n")))
         s = collectors.collect_laptop(cfg(), run, FakeHttp({}), self.ENV, lambda p: False)
-        self.assertEqual((s["sandbox"], s["docker"]["status"]), ("absent", "not running"))
+        self.assertEqual((s["sandbox"], s["docker"]["status"]), ({"state": "ok", "status": "absent"}, "not running"))
         self.assertEqual([c[0] for c in run.calls], [["docker", "desktop", "status"]])
 
     def test_failures_are_unknown(self):
@@ -554,6 +579,62 @@ class TestCollectAll(unittest.TestCase):
         self.assertNotIn("unknown ()", render.text(doc))
         self.assertNotIn("unknown: <", render.page(doc))
 
+    def test_every_value_of_every_section_is_ok_or_unknown_with_a_one_line_reason(self):
+        figures = {"billing": {"period", "items", "credits", "gross", "net", "included_credits", "credits_left"},
+                   "handoff": {"source", "columns", "rows"}}
+
+        def stated(value, where):
+            self.assertIsInstance(value, dict, where)
+            self.assertIn(value.get("state"), ("ok", "unknown"), where)
+            if value["state"] == "unknown":
+                self.assertRegex(value.get("reason", ""), r"^\S[^\r\n]*$", where)
+            for k, v in value.items():
+                if v == "unknown" and k != "state":
+                    self.assertRegex(value.get(f"{k}_reason", ""), r"^\S[^\r\n]*$", f"{where}.{k}")
+
+        def walk(doc):
+            self.assertEqual(list(doc["sections"]), list(collectors.COLLECTORS))
+            for name, section in doc["sections"].items():
+                stated(section, name)
+                values = {k: v for k, v in section.items() if k not in ("state", "reason", "took_ms")}
+                if name in figures:
+                    # Read from the section's one answer, so they are there only when the section is ok.
+                    self.assertEqual(set(values), figures[name] if section["state"] == "ok" else set(), name)
+                    continue
+                if section["state"] == "ok":
+                    self.assertTrue(values, name)
+                for key, value in values.items():
+                    for i, item in enumerate(value if isinstance(value, list) else [value]):
+                        stated(item, f"{name}.{key}[{i}]")
+                    if isinstance(value, list):
+                        self.assertTrue(value, f"{name}.{key}")
+
+        http = {"http://workstation.example:8080/api/version": (200, b'{"version":"0.13.4"}'),
+                "http://127.0.0.1:11434/api/version": (200, b'{"version":"0.12.3"}'), "https://chat.example": (200, b"")}
+        c = cfg(**WS, members=["o/r"], handoff={"repo": "o/c", "issue": 372, "comment_id": 7}, thirdparty_owui_url="https://chat.example",
+                billing={"user": "someone", "included_credits": 300}, requirement_sources=[{"repo": "o/r", "path": "docs/srs.md"}])
+        up = FakeRun(("graphql", ok(MEMBER)), ("actions/runs", ok(RUNS)), ("issues/comments", ok({"body": HANDOFF_372})),
+                     ("billing/usage", ok(USAGE)), ("ssh", (0, REMOTE, "")), ("docker desktop status", (0, "Status running\n", "")),
+                     ("contents", contents(SRS)))
+        doc = collectors.collect_all(c, run=up, http=FakeHttp(http), now=NOW, env={"windir": "W"}, exists=lambda p: True)
+        self.assertEqual({n: s["state"] for n, s in doc["sections"].items()}, dict.fromkeys(collectors.COLLECTORS, "ok"))
+        walk(doc)
+        remotes = ("@@owui\ninactive\n@@pg\npostgresql.service loaded failed failed x\n@@ollama\ncurl exit 7\n@@df\n",
+                   "@@owui\n@@pg\n@@ollama\n{\"version\":\"0.9\"}\n@@df\nFilesystem Size Used Avail Use% Mounted\n"
+                   "/dev/sda1 100G 50G 50G 50% /\n")
+        for remote in remotes:
+            down = FakeRun(("graphql", gh_fail()), ("issues/comments", gh_fail()), ("billing/usage", gh_fail("HTTP 403")),
+                           ("ssh", (0, remote, "")), ("docker", (3, "", "boom")), ("contents", gh_fail()))
+            doc = collectors.collect_all(c, run=down, http=FakeHttp({}), now=NOW, env={}, exists=lambda p: False)
+            ws = doc["sections"]["workstation"]
+            self.assertEqual((ws["state"], ws["owui_unit"]["state"], ws["postgres"]["state"] if remote.startswith("@@owui\n@@")
+                              else ws["postgres"][0]["state"]), ("ok", "unknown", "unknown"))
+            walk(doc)
+        doc = collectors.collect_all(c, run=FakeRun(("ssh", (255, "", "ssh: timed out\n")), ("docker", (3, "", "boom")),
+                                                    ("", gh_fail())), http=FakeHttp({}), now=NOW, env={}, exists=lambda p: False)
+        self.assertEqual(doc["sections"]["workstation"]["state"], "unknown")
+        walk(doc)
+
     def test_times_are_local_hh_mm_ss_without_z_or_utc(self):
         doc = collectors.collect_all(cfg(), run=FakeRun(("docker", (1, "", "Is Docker Desktop running?"))), http=FakeHttp({}),
                                      env={}, exists=lambda p: False)
@@ -575,8 +656,8 @@ def sample_doc():
         "billing": {"state": "ok", "period": "2026-12", "items": 2, "credits": 130.5, "gross": 5.22, "net": 0.4,
                     "included_credits": 300, "credits_left": 169.5},
         "workstation": {"state": "unknown", "reason": "ssh: timed out", "owui_http": {"state": "ok", "version": "0.13.4"}},
-        "laptop": {"state": "ok", "sandbox": "present", "docker": {"state": "ok", "status": "not running"},
-                   "ollama": {"state": "unknown", "reason": "refused"}, "python": "3.14.4",
+        "laptop": {"state": "ok", "sandbox": {"state": "ok", "status": "present"}, "docker": {"state": "ok", "status": "not running"},
+                   "ollama": {"state": "unknown", "reason": "refused"}, "python": {"state": "ok", "version": "3.14.4"},
                    "thirdparty_owui": {"state": "ok", "http": 200}},
         "requirements": {"state": "unknown", "reason": "no requirement_sources in the configuration"}}}
 
@@ -923,6 +1004,256 @@ class TestCli(unittest.TestCase):
         self.assertIn("refresh", (self.dir / "status" / "status.html").read_text(encoding="utf-8"))
         self.assertTrue((self.dir / "copy.html").is_file())
         self.assertEqual(sorted(p.name for p in (self.dir / "status").iterdir()), ["status.html", "status.json"])
+
+    def refused(self, target, **env):
+        """Runs `status --html target`; returns its one stderr line after checking that nothing was collected or written."""
+        clean = {k: v for k, v in os.environ.items() if k not in cli.ONEDRIVE_VARS}
+        calls = []
+        with patch.dict("os.environ", {**clean, **env}, clear=True), patch("sys.stderr", Out()) as err:
+            rc = cli.main(["status", "--html", str(target)], out=Out(), collect_all=lambda c: calls.append(c) or sample_doc())
+        self.assertEqual((rc, calls), (2, []))
+        self.assertFalse((self.dir / "status").exists())
+        self.assertEqual(len(err.text.splitlines()), 1, err.text)
+        self.assertTrue(err.text.startswith("HtmlPathError: --html ") and err.text.endswith("; nothing was written\n"), err.text)
+        return err.text
+
+    def test_html_on_a_unc_path_is_refused_and_nothing_is_written(self):
+        for target in ("\\\\server\\share\\status.html", "//server/share/status.html", "\\\\?\\UNC\\server\\share\\s.html"):
+            self.assertIn("is a UNC path", self.refused(target))
+        local = self.dir / "linked" / "copy.html"
+        real = os.path.realpath
+        unc = lambda path, *a, **k: "\\\\server\\share\\copy.html" if path == os.path.abspath(local) else real(path, *a, **k)
+        with patch.object(cli.os.path, "realpath", unc):
+            self.assertIn("resolves to a UNC path", self.refused(local))
+        self.assertFalse(local.exists())
+
+    def test_html_on_a_device_path_is_refused_and_nothing_is_written(self):
+        for target in ("\\??\\UNC\\server\\share\\s.html", "\\\\.\\UNC\\server\\share\\s.html"):
+            self.assertIn("is a UNC path", self.refused(target))
+        for target in ("\\??\\GLOBALROOT\\Device\\Mup\\server\\share\\s.html",
+                       "\\\\?\\GLOBALROOT\\Device\\Mup\\server\\share\\s.html", "//./GLOBALROOT/Device/Mup/server/share/s.html"):
+            self.assertIn("is a device path that names no drive letter", self.refused(target))
+        with patch.object(cli, "drive_type", lambda root: cli.DRIVE_REMOTE if root == "Z:\\" else 3):
+            self.assertIn("is on Z:, a network drive", self.refused("\\??\\Z:\\reports\\status.html"))
+            self.assertIn("is on Z:, a network drive", self.refused("\\\\.\\z:\\reports\\status.html"))
+
+    def test_html_that_cannot_be_resolved_is_refused_with_one_line(self):
+        local = self.dir / "unresolvable" / "copy.html"
+
+        def broken(path, *a, **k):
+            raise OSError(6, "The handle is invalid")
+        with patch.object(cli.os.path, "realpath", broken):
+            self.assertIn("cannot be resolved (OSError)", self.refused(local))
+        self.assertFalse(local.exists())
+
+    def test_html_through_a_symlink_loop_is_refused_before_anything_is_written(self):
+        loop = self.dir / "loop"
+        try:
+            os.symlink(loop, loop, target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"cannot create a symlink here: {exc}")
+        self.assertIn("cannot be resolved", self.refused(loop / "copy.html"))
+
+    def test_html_refusal_keeps_its_reason_for_a_long_path(self):
+        target = "\\\\?\\UNC\\server\\share\\" + "\\".join(["deep" * 8] * 10) + "\\s.html"
+        self.assertGreater(len(target), 300)
+        line = self.refused(target)
+        self.assertIn("is a UNC path", line)
+        self.assertIn("\u2026", line)
+
+    def test_html_into_a_missing_folder_is_refused_before_anything_is_written(self):
+        self.assertIn("is in a folder that does not exist", self.refused(self.dir / "missing" / "copy.html"))
+        self.assertFalse((self.dir / "missing").exists())
+        (self.dir / "existing").mkdir()
+        self.assertIn("is a folder, not a file", self.refused(self.dir / "existing"))
+        if os.name != "nt":
+            target = str(self.dir / "missing") + os.sep + ".." + os.sep + "copy.html"
+            self.assertIn("is in a folder that does not exist", self.refused(target))
+            self.assertFalse((self.dir / "copy.html").exists())
+
+    @unittest.skipUnless(os.name == "nt", "the \\??\\ form of a drive path exists only on Windows")
+    def test_html_through_nt_prefix_into_an_existing_folder_is_written(self):
+        clean = {k: v for k, v in os.environ.items() if k not in cli.ONEDRIVE_VARS}
+        (self.dir / "out").mkdir()
+        target = "\\??\\" + str((self.dir / "out").resolve()) + "\\nt.html"
+        with patch.dict("os.environ", clean, clear=True), patch.object(cli, "drive_type", lambda root: 3):
+            rc = cli.main(["status", "--html", target], out=Out(), collect_all=lambda c: sample_doc())
+        self.assertEqual(rc, 0)
+        self.assertEqual([p.name for p in (self.dir / "out").iterdir()], ["nt.html"])
+
+    @unittest.skipUnless(os.name == "nt", "a drive-letter device path exists only on Windows")
+    def test_html_device_path_with_a_dot_part_or_a_dotted_folder_is_refused_before_anything_is_written(self):
+        (self.dir / "existing").mkdir()
+        plain = str(self.dir.resolve())
+        for target in ("\\\\?\\" + plain + "\\nosuch\\..\\a.html", "\\??\\" + plain + "\\existing\\..\\b.html",
+                       "\\\\?\\" + plain + "\\.\\c.html"):
+            self.assertIn("a device path with a . or .. part", self.refused(target))
+        for target in ("\\\\?\\" + plain + "\\existing.\\d.html", "\\\\?\\" + plain + "\\existing \\e.html",
+                       "\\??\\" + plain + "\\existing.\\f.html"):
+            self.assertIn("is in a folder that does not exist", self.refused(target))
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["concentrator.json", "existing"])
+
+    @unittest.skipUnless(os.name == "nt", "a junction exists only on Windows")
+    def test_html_naming_a_junction_to_a_missing_folder_is_refused(self):
+        import _winapi
+        gone = self.dir / "gone"
+        gone.mkdir()
+        junction = self.dir / "junction"
+        _winapi.CreateJunction(str(gone), str(junction))
+        gone.rmdir()
+        self.assertIn("exists but is not a file", self.refused(junction))
+
+    def test_html_that_fails_to_write_is_refused_and_keeps_the_old_page(self):
+        clean = {k: v for k, v in os.environ.items() if k not in cli.ONEDRIVE_VARS}
+        (self.dir / "existing").mkdir()
+        old = self.dir / "existing" / "x.html"
+        old.write_text("old page", encoding="utf-8")
+        failing = patch.object(cli.config.os, "replace", side_effect=PermissionError(13, "Access is denied"))
+        cases = [(old, failing)]
+        if os.name == "nt":
+            locked = self.dir / "existing" / "locked.html"
+            locked.write_text("old page", encoding="utf-8")
+            os.chmod(locked, 0o444)
+            self.addCleanup(os.chmod, locked, 0o644)
+            cases.append((locked, contextlib.nullcontext()))
+        for target, context in cases:
+            with self.subTest(target=target.name), patch.dict("os.environ", clean, clear=True), \
+                    patch.object(cli, "drive_type", lambda root: 3), patch("sys.stderr", Out()) as err, context:
+                rc = cli.main(["status", "--html", str(target)], out=Out(), collect_all=lambda c: sample_doc())
+                self.assertEqual(rc, 2)
+                self.assertEqual(len(err.text.splitlines()), 1, err.text)
+                self.assertIn("could not be written (PermissionError: ", err.text)
+                self.assertTrue(err.text.endswith("; nothing was written\n"), err.text)
+                self.assertFalse((self.dir / "status").exists())
+                self.assertEqual(target.read_text(encoding="utf-8"), "old page")
+        self.assertEqual(sorted(p.name for p in (self.dir / "existing").iterdir()), [p.name for p, _ in sorted(cases)])
+
+    @unittest.skipUnless(os.name == "nt", "a name:stream target and the 255-character name limit are Windows behaviour")
+    def test_html_staging_name_does_not_borrow_the_target_name(self):
+        clean = {k: v for k, v in os.environ.items() if k not in cli.ONEDRIVE_VARS}
+        (self.dir / "out").mkdir()
+        long_name = "x" * 239 + ".html"
+        for name in (long_name, "ads.html:s"):
+            with self.subTest(name=name[:12]), patch.dict("os.environ", clean, clear=True), \
+                    patch.object(cli, "drive_type", lambda root: 3), patch("sys.stderr", Out()) as err:
+                rc = cli.main(["status", "--html", str(self.dir / "out" / name)], out=Out(), collect_all=lambda c: sample_doc())
+                listing = sorted(p.name for p in (self.dir / "out").iterdir())
+                if name == long_name:
+                    self.assertEqual((rc, listing), (0, [long_name]), err.text)
+                else:
+                    self.assertEqual((rc, listing), (2, [long_name]), err.text)
+                    self.assertIn("could not be written (OSError: ", err.text)
+
+    def test_html_through_a_symlink_to_a_file_replaces_the_file_and_keeps_the_link(self):
+        clean = {k: v for k, v in os.environ.items() if k not in cli.ONEDRIVE_VARS}
+        real = self.dir / "real.html"
+        real.write_text("old page", encoding="utf-8")
+        link = self.dir / "link.html"
+        try:
+            os.symlink(real, link)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"cannot create a symlink here: {exc}")
+        with patch.dict("os.environ", clean, clear=True), patch.object(cli, "drive_type", lambda root: 3):
+            rc = cli.main(["status", "--html", str(link)], out=Out(), collect_all=lambda c: sample_doc())
+        self.assertEqual(rc, 0)
+        self.assertTrue(link.is_symlink())
+        self.assertIn("refresh", real.read_text(encoding="utf-8"))
+
+    def test_html_link_retargeted_into_onedrive_during_collection_still_writes_where_it_was_checked(self):
+        clean = {k: v for k, v in os.environ.items() if k not in cli.ONEDRIVE_VARS}
+        synced = self.dir / "Sync retarget"
+        synced.mkdir()
+        (synced / "copy.html").write_text("synced page", encoding="utf-8")
+        local = self.dir / "local.html"
+        local.write_text("old page", encoding="utf-8")
+        link = self.dir / "link.html"
+        try:
+            os.symlink(local, link)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"cannot create a symlink here: {exc}")
+
+        def retarget(c):
+            link.unlink()
+            os.symlink(synced / "copy.html", link)
+            return sample_doc()
+        with patch.dict("os.environ", {**clean, "OneDrive": str(synced)}, clear=True), \
+                patch.object(cli, "drive_type", lambda root: 3):
+            rc = cli.main(["status", "--html", str(link)], out=Out(), collect_all=retarget)
+        self.assertEqual(rc, 0)
+        self.assertEqual((synced / "copy.html").read_text(encoding="utf-8"), "synced page")
+        self.assertIn("refresh", local.read_text(encoding="utf-8"))
+
+    def test_html_through_a_symlink_into_a_missing_folder_is_refused(self):
+        link = self.dir / "copy.html"
+        try:
+            os.symlink(self.dir / "missing" / "copy.html", link)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"cannot create a symlink here: {exc}")
+        self.assertIn("is in a folder that does not exist", self.refused(link))
+
+    def test_html_on_a_network_drive_is_refused_and_nothing_is_written(self):
+        roots = []
+        remote = lambda root: roots.append(root) or (cli.DRIVE_REMOTE if root == "Z:\\" else 3)
+        with patch.object(cli, "drive_type", remote):
+            self.assertIn("is on Z:, a network drive", self.refused("Z:\\reports\\status.html"))
+            self.assertIn("is on Z:, a network drive", self.refused("z:/reports/status.html"))
+            local = self.dir / "mapped" / "copy.html"
+            real = os.path.realpath
+            mapped = lambda path, *a, **k: "Z:\\reports\\copy.html" if path == os.path.abspath(local) else real(path, *a, **k)
+            with patch.object(cli.os.path, "realpath", mapped):
+                self.assertIn("resolves to Z:, a network drive", self.refused(local))
+            self.assertIsNone(cli.html_refusal("C:\\reports\\status.html", env={}))
+        self.assertIn("Z:\\", roots)
+        self.assertIn("C:\\", roots)
+        self.assertFalse(local.exists())
+
+    def test_html_inside_a_onedrive_folder_is_refused_and_nothing_is_written(self):
+        for name in cli.ONEDRIVE_VARS:
+            synced = self.dir / f"Sync {name}"
+            target = synced / "Documents" / "status.html"
+            target.parent.mkdir(parents=True)
+            self.assertIn(f"inside the OneDrive folder of %{name}%", self.refused(target, **{name: str(synced)}))
+            self.assertIn(f"%{name}%", self.refused(synced / "x" / ".." / "status.html", **{name: str(synced) + os.sep}))
+            self.assertEqual([p.name for p in synced.rglob("*")], ["Documents"])
+
+    @unittest.skipIf(os.name == "nt", "Windows applies `..` before following links, so the write stays beside the link")
+    def test_html_through_a_symlink_then_parent_into_a_onedrive_folder_is_refused(self):
+        synced = self.dir / "Sync link"
+        (synced / "nested").mkdir(parents=True)
+        (self.dir / "local").mkdir()
+        try:
+            os.symlink(synced / "nested", self.dir / "local" / "link", target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"cannot create a symlink here: {exc}")
+        target = str(self.dir / "local" / "link") + os.sep + ".." + os.sep + "copy.html"
+        self.assertIn("%OneDrive%", self.refused(target, OneDrive=str(synced)))
+        self.assertEqual(sorted(p.name for p in synced.iterdir()), ["nested"])
+        self.assertEqual([p.name for p in (self.dir / "local").iterdir()], ["link"])
+
+    @unittest.skipUnless(os.name == "nt", "the \\\\?\\ and \\??\\ forms of a drive path exist only on Windows")
+    def test_html_into_a_onedrive_folder_through_a_device_path_is_refused(self):
+        synced = self.dir / "Sync device"
+        synced.mkdir()
+        plain = str(synced.resolve())
+        for target in ("\\\\?\\" + plain + "\\long.html", "\\??\\" + plain + "\\nt.html",
+                       "//?/" + plain.replace("\\", "/") + "/slash.html"):
+            self.assertIn("inside the OneDrive folder of %OneDrive%", self.refused(target, OneDrive=plain))
+        self.assertIn("%OneDrive%", self.refused(os.path.join(plain, "root.html"), OneDrive="\\\\?\\" + plain))
+        self.assertEqual(list(synced.iterdir()), [])
+
+    def test_html_on_a_local_drive_outside_onedrive_is_written(self):
+        clean = {k: v for k, v in os.environ.items() if k not in cli.ONEDRIVE_VARS}
+        roots = []
+        (self.dir / "OneDrive-not").mkdir()
+        with patch.dict("os.environ", {**clean, "OneDrive": str(self.dir / "OneDrive")}, clear=True), \
+             patch.object(cli, "drive_type", lambda root: roots.append(root) or 3):
+            rc = cli.main(["status", "--html", str(self.dir / "OneDrive-not" / ".." / "copy.html")], out=Out(),
+                          collect_all=lambda c: sample_doc())
+        self.assertEqual(rc, 0)
+        self.assertIn("refresh", (self.dir / "copy.html").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(p.name for p in (self.dir / "status").iterdir()), ["status.html", "status.json"])
+        if os.name == "nt":
+            self.assertEqual(set(roots), {str(self.dir)[:2].upper() + "\\"})
 
     def test_a_public_display_reaches_the_output_and_both_files(self):
         self.cfg.write_text(json.dumps({"serve_port": 8799, "display": "public"}), encoding="utf-8")

@@ -86,9 +86,10 @@ def canonical_dir(path):
 
 
 def write_atomic(path, data):
-    """Replaces `path` through a staging file of this call's own, so concurrent writers never share a temporary name."""
+    """Replaces `path` through a staging file of this call's own, so concurrent writers never share a temporary name. The
+    staging name does not borrow `path`'s name, so a long name or a `name:stream` cannot make it invalid or a stream."""
     path = Path(path)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".concentrator-", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)

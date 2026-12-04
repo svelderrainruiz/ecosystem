@@ -72,9 +72,9 @@ def _public_handoff(s):
 def _public_workstation(s):
     web, ok = s.get("owui_http"), s.get("state") == "ok"
     if ok:
-        owui = "up" if _updown(web) == "up" or s.get("owui_unit") == "active" else "down"
-        pg = s.get("postgres") or []
-        postgres = "up" if pg and all(isinstance(p, dict) and p.get("active") == "active" for p in pg) else "down"
+        owui = "up" if _updown(web) == "up" or _updown(s.get("owui_unit")) == "up" else "down"
+        pg = s.get("postgres")
+        postgres = "up" if isinstance(pg, list) and pg and all(_updown(p) == "up" for p in pg) else "down"
         ollama = _updown(s.get("ollama"))
     else:
         owui, postgres, ollama = _updown(web) if web else "unknown", "unknown", "unknown"
@@ -88,13 +88,13 @@ def _public_workstation(s):
 def _public_laptop(s):
     ok = s.get("state") == "ok"
     sandbox = s.get("sandbox")
-    sandbox = {"present": "up", "absent": "down"}.get(sandbox, "unknown") if ok and isinstance(sandbox, str) else "unknown"
+    sandbox = {"present": "up", "absent": "down"}.get(sandbox.get("status"), "unknown") if ok and _updown(sandbox) == "up" else "unknown"
     docker = s.get("docker")
     if ok and isinstance(docker, dict) and docker.get("state") == "ok":
         docker = "up" if docker.get("status") == "running" else "down"
     else:
         docker = "unknown"
-    python = {"version": s["python"]} if ok and isinstance(s.get("python"), str) else None
+    python = s["python"] if ok and _updown(s.get("python")) == "up" else None
     out = {"state": "ok" if ok else "unknown", "components": [
         _item("Windows Sandbox", sandbox), _item("Docker Desktop", docker),
         _item("Ollama", _updown(s.get("ollama")) if ok else "unknown", s.get("ollama")),
@@ -175,6 +175,13 @@ def _state(value):
     return str(value)
 
 
+def _value_text(value):
+    """A value with a state: its reason, version, status or HTTP code, or else its other fields (the root disk's sizes)."""
+    if value.get("state") == "unknown" or any(k in value for k in ("version", "status", "http")):
+        return _state(value)
+    return ", ".join(f"{k} {v}" for k, v in value.items() if k != "state") or value.get("state", "")
+
+
 def release_label(row):
     release = row.get("release", "")
     if release == "unknown" and row.get("release_reason"):
@@ -204,14 +211,18 @@ def summary(section, name):
                 f"{section['included_credits']}; gross {section['gross']:.2f}, net {section['net']:.2f}")
     if name == "workstation":
         pg = section.get("postgres", [])
-        active = sum(1 for p in pg if p["active"] == "active")
+        if isinstance(pg, list):
+            down = [p.get("reason", "") for p in pg if _updown(p) != "up"]
+            postgres = f"{len(pg) - len(down)}/{len(pg)} active" + (f" (unknown: {'; '.join(down)})" if down else "")
+        else:
+            postgres = _state(pg)
         disk = section.get("disk_root", {})
         root = f"/ {disk['use']} used" if "use" in disk else f"/ {_state(disk)}"
-        return (f"open-webui {section.get('owui_unit')}, postgres {active}/{len(pg)} active, ollama {_state(section.get('ollama'))}, "
+        return (f"open-webui {_state(section.get('owui_unit'))}, postgres {postgres}, ollama {_state(section.get('ollama'))}, "
                 f"{root}, web {_state(section.get('owui_http', {}))}")
     if name == "laptop":
         return (f"sandbox {_state(section['sandbox'])}, docker {_state(section['docker'])}, ollama {_state(section['ollama'])}, "
-                f"python {section['python']}, third-party Open WebUI {_state(section['thirdparty_owui'])}")
+                f"python {_state(section['python'])}, third-party Open WebUI {_state(section['thirdparty_owui'])}")
     if name == "requirements":
         parts = []
         for r in section["rows"]:
@@ -306,11 +317,13 @@ def _body(name, s):
         if key in ("state", "reason", "took_ms"):
             continue
         if isinstance(value, list):
-            value = ", ".join(f"{v.get('unit')} {v.get('active')}" for v in value) or "none found"
+            value = (", ".join(f"{v.get('unit')} {v.get('active')}" if _updown(v) == "up" else f"unknown: {v.get('reason', '')}"
+                               for v in value) or "none found",
+                     "ok" if value and all(_updown(v) == "up" for v in value) else "unknown")
         elif isinstance(value, dict) and "state" not in value:
             value = ", ".join(f"{k} {v}" for k, v in value.items()) or "unknown"
         elif isinstance(value, dict):
-            value = (_state(value), "unknown" if value.get("state") == "unknown" else "ok")
+            value = (_value_text(value), "unknown" if value.get("state") == "unknown" else "ok")
         pairs.append((key.replace("_", " "), value))
     return _table(("Item", "Value"), pairs)
 
