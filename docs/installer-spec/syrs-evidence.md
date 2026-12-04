@@ -13,7 +13,7 @@ All runs use CPython 3.14.4.
 | CI run [47314029684](https://github.com/svelderrainruiz/ecosystem/actions/runs/47314029684) on `9c772d6`, job `unit tests` | the workflow's test step | `Successfully set up CPython (3.14.4)`; `Ran 1785 tests in 185.858s`, `OK (skipped=19)`; the 19 skips are installer `makensis` tests; `makensis -WX concentrator.nsi` succeeded (CI installs `nsis` 3.09 from apt) |
 | CI run [47310725675](https://github.com/svelderrainruiz/ecosystem/actions/runs/47310725675), job `partner files`, on the head of [#29](https://github.com/svelderrainruiz/ecosystem/pull/29) (`b928f2b2`, the tree of `9c772d6`) | the workflow's partner check | `Successfully set up CPython (3.14.4)`; the step "The interpreter is the pinned patch version" succeeded |
 
-The inspections marked "the workstation" ran in the clone at `9c772d6` as `PYTHONPATH=. python3 -B <script>`; each one calls the named function with the inputs shown and prints the result.
+Each inspection is linked to its complete script, command and output under [Inspection scripts](#inspection-scripts). They were re-run on 2026-12-04 in a fresh clone of the repository at `9c772d6` on the workstation (Python 3.14.4, PowerShell 7.6.1), from the clone's root with the scripts in `../inspect/`; I-002 and I-022 ran on the laptop, where the site commands of batch 2 ran.
 
 ## SYS-REQ-004
 
@@ -62,10 +62,10 @@ Verdict: **Verified**.
 |-----------|----------|
 | A claim with a dead URL is rejected. | `test_quote_check.py::TestCheckQuote` `test_dead_url_http_404` (52), `_http_500` (63), `_timeout` (72), `_connection_error` (81) assert `dead_url`; `test_loop.py::TestRunVerificationLoop::test_round_1_failures_all_fixed_by_feedback_round` (60) fails a dead URL in round 1. |
 | A claim with a quote not found is rejected. | `test_quote_check.py::TestCheckQuote::test_quote_not_found` (94); `test_loop.py::TestRunVerificationLoop::test_writer_is_never_called_a_third_time` (106–107: rejected, reason `quote_not_found`). |
-| A claim with an empty quote is rejected. | `test_quote_check.py::TestCheckQuote::test_empty_quote_blank_string` (97), `test_empty_quote_whitespace_only` (100). In the loop, by inspection on the workstation (`verify.loop.run_verification_loop` with the writer, quote check and model patched): `empty_quote accepted: 0 rejected: ['empty_quote']`. |
+| A claim with an empty quote is rejected. | `test_quote_check.py::TestCheckQuote::test_empty_quote_blank_string` (97), `test_empty_quote_whitespace_only` (100). In the loop, inspection [I-046](#i-046-the-loop-rejects-an-empty-quote-and-insufficient-or-unparseable-replies) (`verify.loop.run_verification_loop` with the writer and the model patched; the quote check is real for the empty quote and patched to find the quote in the other two cases): `empty_quote accepted: 0 rejected: ['empty_quote']`. |
 | A claim with a verifier answer of `contradicts` is rejected. | `test_loop_writer_verifier.py::TestVerifyClaim::test_contradicts_case_and_whitespace_insensitive` (77); `test_loop.py::TestRunVerificationLoop::test_some_claims_still_rejected_after_feedback_round` (88–89: rejected, reason `verifier_contradicts`). |
-| A claim with a verifier answer of `insufficient` is rejected. | Same inspection: `insufficient accepted: 0 rejected: ['verifier_insufficient']`. |
-| A claim with an unparseable verifier reply is rejected. | `test_loop_writer_verifier.py::TestVerifyClaim::test_unexpected_answer_falls_back_to_insufficient` (82), `test_empty_answer_falls_back_to_insufficient` (87); same inspection: `unparseable accepted: 0 rejected: ['verifier_insufficient']`. |
+| A claim with a verifier answer of `insufficient` is rejected. | Inspection [I-046](#i-046-the-loop-rejects-an-empty-quote-and-insufficient-or-unparseable-replies): `insufficient accepted: 0 rejected: ['verifier_insufficient']`. |
+| A claim with an unparseable verifier reply is rejected. | `test_loop_writer_verifier.py::TestVerifyClaim::test_unexpected_answer_falls_back_to_insufficient` (82), `test_empty_answer_falls_back_to_insufficient` (87); inspection [I-046](#i-046-the-loop-rejects-an-empty-quote-and-insufficient-or-unparseable-replies): `unparseable accepted: 0 rejected: ['verifier_insufficient']`. |
 
 ## SYS-REQ-047
 
@@ -96,7 +96,7 @@ Verdict: **Partial**.
 | Without the verified kit, VS Code or Node it has no `MappedFolders`. | `test_concentrator_persona.py::TestWsb` (255–267: equals the v0.1.1 `.wsb`). |
 | With them it maps exactly those four folders. | `test_concentrator_persona.py::TestWsb` (214–219: the four folders and their read-only flags; 222: the `LogonCommand`). |
 | The canonical folder read-only as a fifth only while `persona_canonical` is true and the folder is built. | `test_concentrator_persona.py::TestWsb` (237–242, 247–252); `TestOpenSandbox` (312–316). |
-| Never a drive root, profile, `Program Files`, Windows or TEMP folder, nor a folder that holds the concentrator's data. | `test_concentrator_persona.py::TestWsb` (271–274). Inspection on the workstation of `mappable` with `USERPROFILE=/x/home`, `LOCALAPPDATA=/x/home/local`, `ProgramFiles=/x/pf`, `ProgramFiles(x86)=/x/pf86`, `SystemRoot=/x/win`, `TEMP`/`TMP=/x/tmp`, data `/x/home/local/Ecosystem`: `False` for `/`, `/x/home`, `/x`, `/x/pf`, `/x/pf86`, `/x/win`, `/x/tmp`, `/x/home/local`, `/x/home/local/Ecosystem`; `True` for `/x/pf/Microsoft VS Code`, `/x/home/local/Programs/Microsoft VS Code`, `/x/nodejs`. |
+| Never a drive root, profile, `Program Files`, Windows or TEMP folder, nor a folder that holds the concentrator's data. | `test_concentrator_persona.py::TestWsb` (271–274). Inspection [I-051](#i-051-folders-that-may-not-be-mapped) of `mappable` with `USERPROFILE=/x/home`, `LOCALAPPDATA=/x/home/local`, `ProgramFiles=/x/pf`, `ProgramFiles(x86)=/x/pf86`, `SystemRoot=/x/win`, `TEMP`/`TMP=/x/tmp`, data `/x/home/local/Ecosystem`: `False` for `/`, `/x/home`, `/x`, `/x/pf`, `/x/pf86`, `/x/win`, `/x/tmp`, `/x/home/local`, `/x/home/local/Ecosystem`; `True` for `/x/pf/Microsoft VS Code`, `/x/home/local/Programs/Microsoft VS Code`, `/x/nodejs`. |
 
 Not shown: D, the Workstation entry opened on the laptop from this build. A recorded run that opens the entry and shows the session's settings would show it.
 
@@ -121,7 +121,7 @@ The six sections and the times are shown below, but "each value inside a section
 | Condition | Evidence |
 |-----------|----------|
 | Each of the six sections, and each value inside a section, is `ok` or `unknown`. | **Not shown for the values.** `test_concentrator.py::TestCollectAll::test_a_crash_and_a_hang_become_unknown_and_never_stop_the_run` (479: the six collectors; 482: each section state `ok` or `unknown`); no test walks the values, and the workstation section's values have no state (above). |
-| … with a one-line reason. | `test_concentrator.py::TestCollectAll::test_every_unknown_carries_a_reason` (553: no bare `unknown`). One line, by inspection on the workstation: `collectors.unknown("line one\nline two\r\n  line three")` prints `{"state": "unknown", "reason": "line one line two line three"}`. |
+| … with a one-line reason. | `test_concentrator.py::TestCollectAll::test_every_unknown_carries_a_reason` (553: no bare `unknown`). One line, inspection [I-053](#i-053-an-unknown-reason-is-one-line): `collectors.unknown("line one\nline two\r\n  line three")` prints `{"state": "unknown", "reason": "line one line two line three"}`. |
 | A collector that fails or exceeds its timeout makes only its own section `unknown`. | `test_concentrator.py::TestCollectAll` (480–482: a crash and a hang; 499–500: a late collector is `unknown`, another stays `ok`). |
 | Times are the laptop's local time, without `Z` or `UTC`. | `test_concentrator.py::TestCollectAll::test_times_are_local_hh_mm_ss_without_z_or_utc` (560–565); `TestMembers` (143–144). |
 
@@ -152,7 +152,7 @@ Verdict: **Verified**.
 
 | Condition | Evidence |
 |-----------|----------|
-| The workstation command runs only `systemctl is-active`, `systemctl list-units`, one loopback GET and `df`, and never restarts a service or connects to PostgreSQL. | `test_concentrator.py::TestWorkstation::test_the_remote_command_only_reads` (314–319). Inspection on the workstation: `collectors.remote_script("open-webui.service", 11434)` prints `echo @@owui; systemctl is-active open-webui.service; echo @@pg; systemctl list-units --type=service --all --no-legend --plain 'postgresql*'; echo @@ollama; curl -s --max-time 5 http://127.0.0.1:11434/api/version \|\| echo curl exit $?; echo; echo @@df; df -h /`. |
+| The workstation command runs only `systemctl is-active`, `systemctl list-units`, one loopback GET and `df`, and never restarts a service or connects to PostgreSQL. | `test_concentrator.py::TestWorkstation::test_the_remote_command_only_reads` (314–319). Inspection [I-056](#i-056-the-command-run-on-the-workstation): `collectors.remote_script("open-webui.service", 11434)` prints `echo @@owui; systemctl is-active open-webui.service; echo @@pg; systemctl list-units --type=service --all --no-legend --plain 'postgresql*'; echo @@ollama; curl -s --max-time 5 http://127.0.0.1:11434/api/version \|\| echo curl exit $?; echo; echo @@df; df -h /`. |
 | The status files are written only beside the local configuration. | `test_concentrator.py::TestConfig::test_paths_are_absolute_and_follow_localappdata_and_the_override` (101–102); `TestCli::test_status_json_writes_both_files` (904–907). |
 | The committed example configuration holds no host name, address, user name or local path. | `test_concentrator.py::TestConfig::test_example_config_has_every_key_and_no_real_host` (125–132); `concentrator.example.json` holds only placeholders (`workstation`, `*.example`, `example-owner`, `example-user`). |
 
@@ -167,7 +167,7 @@ Verdict: **fails; stays `specified`**.
 | Its uninstaller stops the server the installation started. | `TestNsis` (497–501, 503–508). |
 | … and leaves only the configuration file. | **Fails.** `test_concentrator_surfaces.py` line 455 asserts that `["concentrator.json", "secrets"]` remain and line 456 that the persona's SSH key stays, as SYS-REQ-058 requires. The two rows conflict. |
 | A newer version installed over an older one stops the older server and replaces every file. | `TestNsis` (503–508: the server stops before files change; `RMDir` before reinstall). |
-| `python -m concentrator.kit verify` passes for the released kit. | `TestKit` (559–565). On the workstation, the `concentrator-v0.3.0` assets `concentrator-installer.exe` and `SHA256SUMS` in a folder named `9c772d672bbe`: `python3 -m concentrator.kit verify ../9c772d672bbe` prints `OK`, exit 0. |
+| `python -m concentrator.kit verify` passes for the released kit. | `TestKit` (559–565). Inspection [I-057](#i-057-kit-verify-on-the-released-kit) on the workstation: the `concentrator-v0.3.0` assets `concentrator-installer.exe` and `SHA256SUMS` in a folder named `9c772d672bbe`: `python3 -m concentrator.kit verify ../9c772d672bbe` prints `OK`, exit 0. |
 
 [ecosystem#45](https://github.com/svelderrainruiz/ecosystem/issues/45) tracks this failure: the conflict with SYS-REQ-058, CI's NSIS 3.09 and the laptop demonstration.
 
@@ -180,7 +180,7 @@ Verdict: **Partial**.
 | Condition | Evidence |
 |-----------|----------|
 | The entry attaches to the sandbox it started (exchange heartbeat) or starts one. | `test_concentrator_persona.py::TestPersonaRun` (372–394: starts one; 502–514: reuses on heartbeat). |
-| It runs the bridge self-test and the prompt "Show the benchmark series" with the configured model (default `qwen3:8b`). | `TestPersonaRun` (372–394: self-test and the model); default at 580. Prompt by inspection: `concentrator/persona.py` line 48 `PROMPT = 'Show the benchmark series'`. |
+| It runs the bridge self-test and the prompt "Show the benchmark series" with the configured model (default `qwen3:8b`). | `TestPersonaRun` (372–394: self-test and the model); default at 580. Prompt by inspection [I-058](#i-058-the-persona-prompt): `concentrator/persona.py` line 48 is `PROMPT = "Show the benchmark series"`. |
 | It compares the viewer's `seriesHash` with a direct `get_benchmark_series` call, and prints the sandbox IP, both receipts, the match line and `PASS` or `FAIL`. | `TestPersonaRun` (372–394: IP, receipts, match line, `PASS`; 396–400: `FAIL`). |
 | A sandbox it did not start makes it fail within 90 s. | `TestPersonaRun` (494–500). |
 | It creates the per-user SSH key only when it is missing. | `test_concentrator_persona.py` (276–284). |
@@ -198,7 +198,7 @@ Verdict: **Verified**.
 | Transient HTTP or transport failures allow up to three timestamped attempts from the original URL with short backoff. | `test_concentrator_persona.py` (151–158: three attempts, sleep 1 then 2, the original URL; 160–170; 480–491: timestamps). |
 | A size or SHA-256 mismatch is deleted without retry. | `test_concentrator_persona.py` (140–147: one call, nothing left). |
 | A redirect away from `https` is refused. | `test_concentrator_persona.py` (148–149, 185–193). |
-| The sandbox's logon script checks every kit file against the manifest again. | Inspection on the workstation with `pwsh` 7.6.1, lines 18–26 of `concentrator/sandbox-logon.ps1` with stub `Step`/`Fail`: `all three files as pinned: exit 0: kit: every file matches its pin`; `openssh.bin changed: exit 1: ERROR: kit file openssh.bin does not match its pin`; `openssh.bin missing: exit 1: ERROR: kit file openssh.bin is missing`. The test (293) asserts only that `Get-FileHash` is present. |
+| The sandbox's logon script checks every kit file against the manifest again. | Inspection [I-059](#i-059-the-logon-script-checks-the-kit-against-its-pins) with `pwsh` 7.6.1, lines 18–26 of `concentrator/sandbox/sandbox-logon.ps1` with stub `Step`/`Fail`: `all three files as pinned: exit 0: kit: every file matches its pin`; `openssh.bin changed: exit 1: ERROR: kit file openssh.bin does not match its pin`; `openssh.bin missing: exit 1: ERROR: kit file openssh.bin is missing`. The test (293) asserts only that `Get-FileHash` is present. |
 | The uninstaller removes the kit cache. | `test_concentrator_surfaces.py` (455, 499–500). |
 
 ## SYS-REQ-060
@@ -208,12 +208,12 @@ Verdict: **fails; stays `specified`**.
 | Condition | Evidence |
 |-----------|----------|
 | A private repository's `owner/repo` and bare name (in any case, also inside a dotted or hyphenated identifier) become its alias or `PRIVATE_n`, on the page, in `status.json`, in the status files and on the command line. | `test_concentrator.py::TestPublicAliases` (743–748; 753–768, with a dotted identifier at 762–763; 782–791; 859–875: the command line and both files); `test_concentrator_surfaces.py` (171–183). |
-| Its release shows only as `yes` or `none`. | **Fails.** `concentrator/masking.py` line 27 `KEEP_RELEASE = ("none", "unknown", "yes")` and `render.py` line 120 keep `unknown`. Inspection on the workstation, masking a private row with release `none`, `unknown` and `v1`: `[('PRIVATE_1', 'none'), ('PRIVATE_1', 'unknown'), ('PRIVATE_1', 'yes')]`. No test asserts `none` (line 756 shows `v1` becoming `yes`). [ecosystem#46](https://github.com/svelderrainruiz/ecosystem/issues/46) tracks this failure. |
+| Its release shows only as `yes` or `none`. | **Fails.** `concentrator/masking.py` line 27 `KEEP_RELEASE = ("none", "unknown", "yes")` and `render.py` line 120 keep `unknown`. Inspection [I-060a](#i-060a-the-public-view-of-a-private-release), masking a private row with release `none`, `unknown` and `v1`: `[('PRIVATE_1', 'none'), ('PRIVATE_1', 'unknown'), ('PRIVATE_1', 'yes')]`. No test asserts `none` (line 756 shows `v1` becoming `yes`). [ecosystem#46](https://github.com/svelderrainruiz/ecosystem/issues/46) tracks this failure. |
 | The handoff heading shows the alias instead of the issue number. | `TestPublicAliases::test_a_hidden_handoff_still_has_no_issue_number_in_its_heading` (775–777). |
 | PR, issue and comment numbers and links are removed. | `TestPublicAliases` (753–768). |
 | Public repositories stay named. | `TestPublicAliases` (782–791; 875). |
 | The full view is unchanged. | `TestPublicAliases::test_the_full_view_is_unchanged` (851–857). |
-| No alias or abstract is committed. | `git grep` at `9c772d6`: the only committed alias is the placeholder `example-owner/member-example` → `PROJECT_EXAMPLE` (`concentrator.example.json` line 15, `concentrator/README.md` line 272); the default is `{}` (`concentrator/config.py` line 27). |
+| No alias or abstract is committed. | Inspection [I-060b](#i-060b-the-committed-aliases) (`git grep` at `9c772d6`): the only committed alias is the placeholder `example-owner/member-example` → `PROJECT_EXAMPLE` (`concentrator.example.json` lines 15–16, `concentrator/README.md` lines 272–273); the default is `{}` (`concentrator/config.py` line 27). |
 
 ## SYS-REQ-061
 
@@ -225,7 +225,7 @@ Verdict: **Verified**.
 | The second choice, or `/S /PARTNER`, … | `test_concentrator_partner.py` (92–102, 113–130). |
 | … needs no Python and runs a Windows PowerShell 5.1 script … | `test_concentrator_partner.py` (140: `WindowsPowerShell\v1.0` only, no Python; 418–426: no syntax newer than 5.1). |
 | … that downloads the pinned `vsix` asset only from its GitHub release URL … | `test_concentrator_partner.py` (320, 402–416). |
-| … over TLS 1.2 … | Inspection: `concentrator/partner/install-lba.ps1` line 14 is `[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12`. No test asserts it. |
+| … over TLS 1.2 … | Inspection [I-061](#i-061-the-security-protocol-of-the-partner-script): `concentrator/partner/install-lba.ps1` line 14 is `[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12`. No test asserts it. |
 | … with up to three attempts for transient HTTP or transport failures. | `test_concentrator_partner.py` (362–377). |
 | It runs `code.cmd --install-extension <file> --force` and checks that `code.cmd --list-extensions --show-versions` lists `svelderrainruiz.labview-benchmark-actor@<pinned version>`. | `test_concentrator_partner.py` (321). |
 | … and deletes the download. | `test_concentrator_partner.py` (317, 323). |
@@ -266,7 +266,7 @@ Verdict: **Verified**.
 | It compares each commit of `git rev-list --parents --reverse <base>..<head>` with its parent; for a partner it fails on every path outside the folder that any of these commits adds, changes, deletes or renames … | `test_partner_check.py` (189–209). |
 | … also when a later commit reverts the change. | `test_partner_check.py` (211–225). |
 | … and on a symlink or submodule inside the folder. | `test_partner_check.py` (227–237). |
-| It fails, without scanning it, on a merge commit or a commit with no parent in the pull request of any author. | `test_partner_check.py` (257–266: a merge, partner and owner; 268–274: no parent, partner). For the owner, by inspection on the workstation (a temporary repository, the owner as an administrator, a commit with no parent): exit 1, `author "svelderrainruiz": the repository owner`, `commit <root>: a commit with no parent, which is not checked; rebase the branch on the base branch`, `1 finding; PARTNERS.md says what a partner's pull request may hold`. |
+| It fails, without scanning it, on a merge commit or a commit with no parent in the pull request of any author. | `test_partner_check.py` (257–266: a merge, partner and owner; 268–274: no parent, partner). For the owner, inspection [I-064](#i-064-a-commit-with-no-parent-from-the-owner) (a throwaway repository, the owner as an administrator, a head commit with no parent that adds `partners/owner/notes.md` holding an e-mail address): exit 1, `author "svelderrainruiz": the repository owner`, `commit cf77c66: a commit with no parent, which is not checked; rebase the branch on the base branch`, `1 finding; PARTNERS.md says what a partner's pull request may hold`; the e-mail address is not reported, so the commit is not scanned. |
 | It passes a pull request of the owner, an administrator or a bot whose commits, each with one parent, change other paths. | `test_partner_check.py` (168–178); CI run 47310725675: `author "ecosystem-laptop-commander[bot]": a bot`, `no finding: 2 commits, 23 changed paths, 0 of them under partners/ scanned`. |
 
 ## SYS-REQ-065
@@ -275,7 +275,7 @@ Verdict: **Verified**.
 
 | Condition | Evidence |
 |-----------|----------|
-| The check scans every file that a commit of a pull request of any author adds or changes under `partners/`, and its path. | `test_partner_check.py` (311–318; 338–346: the path). For an owner's commit, by inspection on the workstation: exit 1, `commit <head>: "partners/owner-notes.md" line 1: an e-mail address`. |
+| The check scans every file that a commit of a pull request of any author adds or changes under `partners/`, and its path. | `test_partner_check.py` (311–318; 338–346: the path). For an owner's commit, inspection [I-065](#i-065-a-file-the-owner-adds-under-partners): exit 1, `commit 0f04b71: "partners/owner-notes.md" line 1: an e-mail address`. |
 | It reads each blob once however many commits hold it. | `test_partner_check.py` (276–293). |
 | Binary files as Latin-1, and a file with a UTF-16 byte-order mark also as UTF-16. | `test_partner_check.py` (311–318: text and binary; 326–336: UTF-16). |
 | It fails on a URL, a GitHub, GitLab, AWS or Slack token, a PEM private-key block, an e-mail address and an IPv4 or IPv6 address … | `test_partner_check.py` (75–85: the kinds; 311–318: each kind). |
@@ -292,9 +292,9 @@ Verdict: **fails; stays `specified`**. [ecosystem#31](https://github.com/svelder
 |-----------|----------|
 | `python -m concentrator canonical` builds `%LOCALAPPDATA%\Ecosystem\canonical` from a run folder named `run-<UUID>`. | `test_concentrator_canonical.py::TestCli` (388–391); `TestRefusals` (297–300). |
 | Its one DETT `.det` through the events `dett-events.mjs` read in full, each equal to the `.det`'s message at the same position, filled slots first. | `TestRefusals` (227–234, 245–253, 255–268, 313–315). |
-| Its one NI I/O Trace `.xml` export, `stage6-verdict.json`, `resources.jsonl` and `gpu.jsonl`. | `TestBuild` (154–171). One `.xml`, by inspection on the workstation: two `.xml` files give `CanonicalError: <folder> must hold exactly one *.xml file, not 2`. |
+| Its one NI I/O Trace `.xml` export, `stage6-verdict.json`, `resources.jsonl` and `gpu.jsonl`. | `TestBuild` (154–171). One `.xml`, inspection [I-066a](#i-066a-two-trace-exports-stop-the-build): two `.xml` files give `CanonicalError: <run folder>/NITraces must hold exactly one *.xml file, not 2`, and no canonical folder is left. |
 | The verdict is copied byte for byte once every field is a stage 6 field, none appears twice and every text is a stage 6 text. | `TestBuild` (154–171); `TestRefusals` (277–295). |
-| Every other derived file keeps only the listed keys, numbers and plain tokens, each disk named by its position and a VISA resource name only when it is `COMn` or `ASRLn::INSTR`. | `TestBuild` (154–171: `COM5` kept, others null). `ASRLn::INSTR` by inspection on the workstation: `[('COM5', True), ('ASRL3::INSTR', True), ('GPIB0::1::INSTR', False), ('TCPIP0::host::INSTR', False)]`. |
+| Every other derived file keeps only the listed keys, numbers and plain tokens, each disk named by its position and a VISA resource name only when it is `COMn` or `ASRLn::INSTR`. | `TestBuild` (154–171: `COM5` kept, others null). `ASRLn::INSTR` by inspection [I-066b](#i-066b-the-visa-resource-names-kept): `[('COM5', True), ('ASRL3::INSTR', True), ('GPIB0::1::INSTR', False), ('TCPIP0::host::INSTR', False)]`. |
 | Sources are named by fixed labels; `manifest.json` gives each file's and its source's size and SHA-256. | `TestBuild` (173–191). |
 | A source in another form stops the build and leaves the previous folder. | `TestRefusals` (227–234, 270–275, 302–311). |
 | One build runs at a time, holding `canonical.lock` beside the folder. | `TestPublish` (319–325, 327–342). |
@@ -319,13 +319,13 @@ Verdict: **fails; stays `specified`**. [ecosystem#43](https://github.com/svelder
 
 | Condition | Evidence |
 |-----------|----------|
-| The member list of this SyRS differs from the constellation's source list in 0 entries. | **Fails: 1 difference.** A read-only query of the live registry on the workstation (PostgreSQL 19, port 55432, database `registry_local`, the session forced read-only) at 14:06 Amsterdam on 2026-12-04 (the database's `now()`) listed 8 sources: 7 members (labview-benchmark-actor, lbabus, mprr, projectbuddy, repo-standards-review, repo-standards-review-consumer-kit, vi-history-suite) and a local-only `synthetic-smoke-only`. `ecosystem` is not registered, while the SyRS Members table lists 8 members including `ecosystem`. |
+| The member list of this SyRS differs from the constellation's source list in 0 entries. | **Fails: 1 difference.** A read-only query of the live registry on the workstation, inspection [I-001a](#i-001a-the-source-list-in-the-live-registry) (PostgreSQL 19, port 55432, database `registry_local`, the session forced read-only), at 14:06 Amsterdam on 2026-12-04 (the database's `now()`) listed 8 sources, and its re-run at 14:51 the same 8: 7 members (labview-benchmark-actor, lbabus, mprr, projectbuddy, repo-standards-review, repo-standards-review-consumer-kit, vi-history-suite) and a local-only `synthetic-smoke-only`. `ecosystem` is not registered, while the SyRS Members table lists 8 members including `ecosystem`. |
 | The member list of the stakeholder site differs from the constellation's source list in 0 entries. | **Fails: 1 difference.** `src/data/members.json` lists the same 8 members, including `ecosystem`. |
 
-The SyRS Members table and `members.json` agree with each other:
+The SyRS Members table and `members.json` agree with each other (inspection [I-001b](#i-001b-the-syrs-members-table-against-the-site-member-list)):
 
 ```
-> compare SyRS "Members" table (syrs.md lines 43-50) with git show origin/main:src/data/members.json (id, visibility)
+$ PYTHONPATH=. python3 -B ../inspect/i-001b.py
 SyRS: 8
 site: 8 -> repo-standards-review private; projectbuddy public; labview-benchmark-actor public; vi-history-suite public; mprr private; lbabus public; repo-standards-review-consumer-kit public; ecosystem public
 differences: 0
@@ -337,28 +337,25 @@ Verdict: **fails; stays `specified`**. [ecosystem#47](https://github.com/svelder
 
 | Condition | Evidence |
 |-----------|----------|
-| `npm run build` in ecosystem-site fails when a private member's entry holds any other field. | **Fails for four fields.** "Other" means other than the statement's "counts, export times and rule names". `scripts/check-site.mjs` lines 116–123 at `de1f62d` fail a private member whose `members.json` entry holds a key outside `id, name, role, visibility, rules, summary`, or whose `status.json` entry holds a key outside `id, exported, scopes, edges, lastExport`. So `name`, `role`, `visibility` and `summary` pass in `members.json`, and the statement does not list them. For other fields the check fails, as the three runs below show. `npm run build` is `astro build && node scripts/render-briefing-pdf.mjs && node scripts/check-site.mjs` (`package.json`). |
-| … and passes on the published site. | The unmutated `npm run build` at `de1f62d` exits 0, and its 14 HTML pages are byte-identical to the published pages (SYS-REQ-022). Pages run 47334717086 logs the same check line. |
+| `npm run build` in ecosystem-site fails when a private member's entry holds any other field. | **Fails for four fields.** "Other" means other than the statement's "counts, export times and rule names". `scripts/check-site.mjs` lines 116–123 at `de1f62d` fail a private member whose `members.json` entry holds a key outside `id, name, role, visibility, rules, summary`, or whose `status.json` entry holds a key outside `id, exported, scopes, edges, lastExport`. So `name`, `role`, `visibility` and `summary` pass in `members.json`, and the statement does not list them. For other fields the check fails, as the three runs below show (inspection [I-002](#i-002-the-site-check-on-a-private-member-with-another-field): one unmutated build, then `npm run check` on that build after each change). `npm run build` is `astro build && node scripts/render-briefing-pdf.mjs && node scripts/check-site.mjs` (`package.json`). |
+| … and passes on the published site. | The unmutated `npm run build` at `de1f62d` exits 0, and its 15 HTML pages are byte-identical to the published pages (SYS-REQ-022). Pages run 47334717086 logs the same check line. |
 
 ```
-$ npm run build            # members.json: mprr + "remote": "https://example.invalid/mprr"
-check-site: 1 finding(s)
-  src/data/members.json: private member mprr carries remote
-EXIT 1
-
-$ npm run check            # members.json: repo-standards-review + "revision": "0000000"
-check-site: 1 finding(s)
-  src/data/members.json: private member repo-standards-review carries revision
-EXIT 1
-
-$ npm run check            # status.json: mprr + "ref": "develop"
-check-site: 1 finding(s)
-  src/data/status.json: private member mprr carries ref
-EXIT 1
-
 $ npm run build            # unmutated, de1f62d
 check-site: 15 pages, links and anchors resolve, no leaks found
 EXIT 0
+$ npm run check            # src/data/members.json: mprr + "remote": "https://example.invalid/mprr"
+check-site: 1 finding(s)
+  src/data/members.json: private member mprr carries remote
+EXIT 1
+$ npm run check            # src/data/members.json: repo-standards-review + "revision": "0000000"
+check-site: 1 finding(s)
+  src/data/members.json: private member repo-standards-review carries revision
+EXIT 1
+$ npm run check            # src/data/status.json: mprr + "ref": "develop"
+check-site: 1 finding(s)
+  src/data/status.json: private member mprr carries ref
+EXIT 1
 ```
 
 ## SYS-REQ-003
@@ -428,9 +425,13 @@ Verdict: **fails; stays `specified`**. The generator cannot write the `system` s
 | The page count in `system-requirements/` equals the `SYS-REQ` row count. | **Fails.** The ecosystem wiki at `56b9906` has 0 files under `system-requirements/`; the SyRS has 66 `SYS-REQ` rows. `.wiki-generator.json` and the wiki's `.wiki-profile.json` declare only the `software` and `test` scopes. |
 | Each page has the ten sections of the standard's `system` scope in order. | No page exists to inspect. |
 
+Inspection [I-009](#i-009-the-wiki-has-no-system-requirement-page):
+
 ```
-$ git -c credential.helper= clone https://github.com/svelderrainruiz/ecosystem.wiki.git; git ls-tree -r --name-only HEAD | cut -d/ -f1 | sort | uniq -c
-  ... 102 software-requirements ... 58 tests (and 16 top-level files)
+$ bash ../inspect/i-009.sh
+    102 software-requirements/
+     58 tests/
+     16 (top level)
 system-requirements entries: 0
 SYS-REQ rows in syrs.md@9c772d6: 66
 ```
@@ -444,7 +445,9 @@ Verdict: **Verified**.
 | Condition | Evidence |
 |-----------|----------|
 | The sync clones anonymously with credential helpers disabled. | `scripts/sync-content.mjs` lines 43–46 at `de1f62d`: `execFileSync('git', ['-c', 'credential.helper=', 'clone', '--quiet', '--depth', '1', url, dir], { ..., env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '/bin/false' } })`; all six URLs are `https://github.com/<owner>/<repo>.wiki.git` (lines 13–20). `npm run sync` without credentials (also `GCM_INTERACTIVE=never`) exits 0 and copies all 8 pages. |
-| A build in an environment without credentials produces the published site. | `npm ci --ignore-scripts && npm run build` at `de1f62d` without credentials (`core.autocrlf=false`, as on the Linux runner) exits 0. Each `dist/` file compared by SHA-256 with `https://svelderrainruiz.github.io/ecosystem-site/<path>`: outside `pagefind/`, 90 of 91 files are byte-identical, including all 14 HTML pages, CSS, JS, SVG and the sitemap. The 91st, `briefing/briefing.pdf`, has the same producer (`Skia/PDF m149`), 10 pages and the same 6127 characters, but another `CreationDate` and other page breaks (Windows and Ubuntu font metrics). In `pagefind/` (the search index), 19 of 28 files are identical. The published site itself comes from such a build: Pages run 47334717086 checks out with `persist-credentials: false`, and `pages.yml` passes no secret or token to `npm ci` or `npm run build`. |
+| A build in an environment without credentials produces the published site. | `npm ci --ignore-scripts && npm run build` at `de1f62d` without credentials (`core.autocrlf=false`, as on the Linux runner) exits 0. Each `dist/` file compared by SHA-256 with `https://svelderrainruiz.github.io/ecosystem-site/<path>`: outside `pagefind/`, 90 of 91 files are byte-identical, including all 15 HTML pages, CSS, JS, SVG and the sitemap. The 91st, `briefing/briefing.pdf`, has the same producer (`Skia/PDF m149`), 10 pages and the same 6127 characters, but another `CreationDate` and other page breaks (Windows and Ubuntu font metrics). In `pagefind/` (the search index), 19 of 28 files are identical. The published site itself comes from such a build: Pages run 47334717086 checks out with `persist-credentials: false`, and `pages.yml` passes no secret or token to `npm ci` or `npm run build`. |
+
+Inspection [I-022](#i-022-an-anonymous-sync-and-a-build-compared-with-the-published-site), re-run on the laptop; the ecosystem wiki has been regenerated since the first run (SYS-REQ-007), so its page now comes from `4a3a45d` instead of `56b9906`:
 
 ```
 $ npm run sync     (no credentials)
@@ -455,18 +458,20 @@ members/labview-benchmark-actor.md <- lba/Home.md@dbbf043
 members/vi-history-suite.md <- vihs/Home.md@2b237e0
 members/lbabus.md <- lbabus/Home.md@bc555c3
 members/repo-standards-review-consumer-kit.md <- kit/Home.md@a7df0a0
-members/ecosystem.md <- ecosystem/Home.md@56b9906
+members/ecosystem.md <- ecosystem/Home.md@4a3a45d
 EXIT 0
-
 $ npm run build    (no credentials, de1f62d)
+render-briefing-pdf: wrote dist\briefing\briefing.pdf
 check-site: 15 pages, links and anchors resolve, no leaks found
 EXIT 0
-
 > compare dist/ with the published site (SHA-256 per file)
 files compared (excluding pagefind/): 91; identical: 90
 /briefing/briefing.pdf
+HTML pages: 15, of them identical: 15
 pagefind files: 28 identical: 19
-> briefing.pdf: whole-document character multiset identical: true 6127 6127
+local: producer Skia/PDF m149, 10 pages, CreationDate D:20261204135305+00'00', 6127 characters
+published: producer Skia/PDF m149, 10 pages, CreationDate D:20261204123005+00'00', 6127 characters
+briefing.pdf: whole-document character multiset identical: true 6127 6127
 ```
 
 ## SYS-REQ-023
@@ -493,7 +498,7 @@ Verdict: **stays `specified`**, blocked on [ecosystem-site#43](https://github.co
 
 | Condition | Evidence |
 |-----------|----------|
-| 100 % of sync PR bodies name `npm run status` and `status.json`. | No sync PR opened by a schedule exists (SYS-REQ-023). The only PR whose title says "sync", the manual #14 ("Re-sync the ecosystem member page"), names neither: `14  sync-in-title=true   npm-run-status=false  status.json=false`. |
+| 100 % of sync PR bodies name `npm run status` and `status.json`. | No sync PR opened by a schedule exists (SYS-REQ-023). The only PR whose title says "sync", the manual #14 ("Re-sync the ecosystem member page"), names neither, inspection [I-024](#i-024-the-pull-requests-that-say-sync-in-their-title): `14 sync-in-title=true npm-run-status=false status.json=false`. |
 
 Not shown: any scheduled sync PR body. Inspecting the PRs that the workflow of ecosystem-site#43 opens would show it.
 
@@ -506,3 +511,891 @@ Verdict: **stays `specified`**, blocked on [ecosystem-site#43](https://github.co
 | 0 sync PRs are merged with a failing or pending check. | No sync PR opened by a schedule exists. The manual #14 was merged on 2026-11-25 with `Build and leak check=SUCCESS` and `Deploy to GitHub Pages=SKIPPED` (the deploy skips pull requests). |
 
 Not shown: the merged scheduled sync PRs and their check runs, once the workflow of ecosystem-site#43 exists.
+
+## Inspection scripts
+
+Each inspection below gives its row, where it ran, the exact command, the complete script and the exact output. On the workstation each ran on 2026-12-04 from the root of a fresh clone of https://github.com/svelderrainruiz/ecosystem.git at `9c772d6` (`~/work/syrs-inspect`), with the script in `../inspect/` (Python 3.14.4, PowerShell 7.6.1, git, `gh` signed in as the owner). On the laptop each ran on 2026-12-04 from the folder that holds its scripts (PowerShell 7.6.10, Python 3.14.4, Node v24.19.0, npm 11.17.0, git 2.54.0.windows.1), without credentials as described under "Batch 2 sources". Scratch files are made beside the clone or under the script's folder and removed afterwards. The registry inspection only reads; its session is forced read-only.
+
+### I-046: the loop rejects an empty quote and insufficient or unparseable replies
+
+Row: [SYS-REQ-046](#sys-req-046). Ran on the workstation; exit code 0.
+
+```
+$ PYTHONPATH=. python3 -B ../inspect/i-046.py
+```
+
+`i-046.py`:
+
+```python
+"""SYS-REQ-046: the loop rejects an empty quote, `insufficient` and an unparseable verifier reply.
+
+The writer (`write_claims`) gives the same claim in both rounds. The empty quote goes through the real
+`check_quote`, which answers before any network access. For the other two cases `check_quote` is patched to
+find the quote, and the model (`chat_completion`) gives the reply; `verify_claim` parses it unpatched.
+"""
+from unittest import mock
+
+import verify.loop as loop
+
+CLAIM = {"claim": "The sky is blue.", "url": "https://example.invalid/sky", "quote": "the sky is blue"}
+real_check_quote = loop.check_quote
+
+
+def found(url, quote):
+    return {"result": "supported", "paragraph": "On a clear day the sky is blue."}
+
+
+def run(case, claim, check_quote, model_reply):
+    with mock.patch.object(loop, "write_claims", return_value=[claim]), \
+         mock.patch.object(loop, "check_quote", side_effect=check_quote), \
+         mock.patch.object(loop, "chat_completion", return_value=model_reply):
+        result = loop.run_verification_loop("brief")
+    print(f"{case} accepted: {len(result['accepted'])} rejected: {[r['reason'] for r in result['rejected']]}")
+
+
+run("empty_quote", {**CLAIM, "quote": "   "}, real_check_quote, "supports")
+run("insufficient", CLAIM, found, "insufficient")
+run("unparseable", CLAIM, found, "I cannot tell from this paragraph.")
+```
+
+Output:
+
+```
+empty_quote accepted: 0 rejected: ['empty_quote']
+insufficient accepted: 0 rejected: ['verifier_insufficient']
+unparseable accepted: 0 rejected: ['verifier_insufficient']
+```
+
+### I-051: folders that may not be mapped
+
+Row: [SYS-REQ-051](#sys-req-051). Ran on the workstation; exit code 0.
+
+```
+$ PYTHONPATH=. python3 -B ../inspect/i-051.py
+```
+
+`i-051.py`:
+
+```python
+"""SYS-REQ-051: `persona.mappable` refuses a drive root, a profile-level folder and a folder that holds the data."""
+from concentrator import persona
+
+ENV = {"USERPROFILE": "/x/home", "LOCALAPPDATA": "/x/home/local", "ProgramFiles": "/x/pf", "ProgramFiles(x86)": "/x/pf86",
+       "SystemRoot": "/x/win", "TEMP": "/x/tmp", "TMP": "/x/tmp"}
+DATA = "/x/home/local/Ecosystem"
+FOLDERS = ("/", "/x/home", "/x", "/x/pf", "/x/pf86", "/x/win", "/x/tmp", "/x/home/local", "/x/home/local/Ecosystem",
+           "/x/pf/Microsoft VS Code", "/x/home/local/Programs/Microsoft VS Code", "/x/nodejs")
+
+for folder in FOLDERS:
+    print(persona.mappable(folder, DATA, ENV), folder)
+```
+
+Output:
+
+```
+False /
+False /x/home
+False /x
+False /x/pf
+False /x/pf86
+False /x/win
+False /x/tmp
+False /x/home/local
+False /x/home/local/Ecosystem
+True /x/pf/Microsoft VS Code
+True /x/home/local/Programs/Microsoft VS Code
+True /x/nodejs
+```
+
+### I-053: an unknown reason is one line
+
+Row: [SYS-REQ-053](#sys-req-053). Ran on the workstation; exit code 0.
+
+```
+$ PYTHONPATH=. python3 -B ../inspect/i-053.py
+```
+
+`i-053.py`:
+
+```python
+"""SYS-REQ-053: an `unknown` reason is one line."""
+import json
+
+from concentrator import collectors
+
+print(json.dumps(collectors.unknown("line one\nline two\r\n  line three")))
+```
+
+Output:
+
+```
+{"state": "unknown", "reason": "line one line two line three"}
+```
+
+### I-056: the command run on the workstation
+
+Row: [SYS-REQ-056](#sys-req-056). Ran on the workstation; exit code 0.
+
+```
+$ PYTHONPATH=. python3 -B ../inspect/i-056.py
+```
+
+`i-056.py`:
+
+```python
+"""SYS-REQ-056: the command the concentrator runs on the workstation."""
+from concentrator import collectors
+
+print(collectors.remote_script("open-webui.service", 11434))
+```
+
+Output:
+
+```
+echo @@owui; systemctl is-active open-webui.service; echo @@pg; systemctl list-units --type=service --all --no-legend --plain 'postgresql*'; echo @@ollama; curl -s --max-time 5 http://127.0.0.1:11434/api/version || echo curl exit $?; echo; echo @@df; df -h /
+```
+
+### I-057: kit verify on the released kit
+
+Row: [SYS-REQ-057](#sys-req-057). Ran on the workstation; exit code 0.
+
+```
+$ bash ../inspect/i-057.sh
+```
+
+`i-057.sh`:
+
+```bash
+# SYS-REQ-057: `python -m concentrator.kit verify` on the released kit of concentrator-v0.3.0.
+set -u
+kit=../9c772d672bbe
+rm -rf "$kit"
+mkdir "$kit"
+gh release download concentrator-v0.3.0 --repo svelderrainruiz/ecosystem \
+  --pattern concentrator-installer.exe --pattern SHA256SUMS --dir "$kit"
+ls "$kit"
+cat "$kit/SHA256SUMS"
+PYTHONPATH=. python3 -B -m concentrator.kit verify "$kit"
+echo "exit $?"
+rm -rf "$kit"
+```
+
+Output:
+
+```
+SHA256SUMS
+concentrator-installer.exe
+2cfff1ebd32b4fdc3f022e7b275f5628e87ef708c05ee4bf74697da2ba7fed16  concentrator-installer.exe
+OK
+exit 0
+```
+
+### I-058: the persona prompt
+
+Row: [SYS-REQ-058](#sys-req-058). Ran on the workstation; exit code 0.
+
+```
+$ git show 9c772d6:concentrator/persona.py | sed -n 48p
+```
+
+Output:
+
+```
+PROMPT = "Show the benchmark series"
+```
+
+### I-059: the logon script checks the kit against its pins
+
+Row: [SYS-REQ-059](#sys-req-059). Ran on the workstation; exit code 0.
+
+```
+$ pwsh -NoProfile -File ../inspect/i-059.ps1
+```
+
+`i-059.ps1`:
+
+```powershell
+# SYS-REQ-059: the sandbox logon script checks every kit file against the manifest again.
+# Runs lines 18-26 of concentrator/sandbox/sandbox-logon.ps1, read from the checkout, against a kit of three files,
+# with stub Step and Fail (the real ones also write a timestamp and stop a transcript).
+$ErrorActionPreference = 'Stop'
+$lines = Get-Content -LiteralPath 'concentrator/sandbox/sandbox-logon.ps1'
+$check = $lines[17..25] -join "`n"
+Write-Output 'lines 18-26:'
+Write-Output $check
+$scratch = Join-Path (Resolve-Path '..') 'i-059'
+if (Test-Path $scratch) { Remove-Item -Recurse -Force $scratch }
+$stubs = @'
+function Step($m) { Write-Output $m }
+function Fail($m) { Step "ERROR: $m"; exit 1 }
+'@
+$names = [ordered]@{ vsix = 'ext.vsix'; openssh = 'openssh.bin'; lbabus = 'lbabus.exe' }
+foreach ($case in 'all three files as pinned', 'openssh.bin changed', 'openssh.bin missing') {
+    $kit = Join-Path $scratch ($case -replace ' ', '-')
+    New-Item -ItemType Directory -Force $kit | Out-Null
+    $pins = foreach ($role in $names.Keys) {
+        $p = Join-Path $kit $names[$role]
+        Set-Content -NoNewline -LiteralPath $p -Value "content of $role"
+        [ordered]@{ role = $role; name = $names[$role]; sha256 = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() }
+    }
+    @{ files = @($pins) } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $kit 'sandbox-kit.json')
+    if ($case -eq 'openssh.bin changed') { Add-Content -LiteralPath (Join-Path $kit 'openssh.bin') -Value 'x' }
+    if ($case -eq 'openssh.bin missing') { Remove-Item -LiteralPath (Join-Path $kit 'openssh.bin') }
+    $script = Join-Path $scratch "$($case -replace ' ', '-').ps1"
+    Set-Content -LiteralPath $script -Value ("`$Kit = '$kit'`n" + $stubs + "`n" + $check + "`n")
+    $out = & pwsh -NoProfile -File $script
+    Write-Output "${case}: exit ${LASTEXITCODE}: $($out -join ' | ')"
+}
+Remove-Item -Recurse -Force $scratch
+```
+
+Output:
+
+```
+lines 18-26:
+$Pins = (Get-Content "$Kit\sandbox-kit.json" -Raw | ConvertFrom-Json).files
+$File = @{}
+foreach ($f in $Pins) {
+    $p = Join-Path $Kit $f.name
+    if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { Fail "kit file $($f.name) is missing" }
+    if ((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne $f.sha256.ToUpperInvariant()) { Fail "kit file $($f.name) does not match its pin" }
+    $File[$f.role] = $p
+}
+Step 'kit: every file matches its pin'
+all three files as pinned: exit 0: kit: every file matches its pin
+openssh.bin changed: exit 1: ERROR: kit file openssh.bin does not match its pin
+openssh.bin missing: exit 1: ERROR: kit file openssh.bin is missing
+```
+
+### I-060a: the public view of a private release
+
+Row: [SYS-REQ-060](#sys-req-060). Ran on the workstation; exit code 0.
+
+```
+$ PYTHONPATH=. python3 -B ../inspect/i-060a.py
+```
+
+`i-060a.py`:
+
+```python
+"""SYS-REQ-060: the public view of a private repository's release `none`, `unknown` and `v1`.
+
+With no visibility lookup every repository is private (masking.RepoMask fails closed)."""
+from concentrator import masking, render
+
+CFG = {"members": ["acme/secret"]}
+shown = []
+for release in ("none", "unknown", "v1"):
+    doc = {"sections": {"members": {"state": "ok", "rows": [{"repo": "acme/secret", "state": "ok", "release": release}]}}}
+    row = render.public(doc, masking.RepoMask(CFG))["sections"]["members"]["rows"][0]
+    shown.append((row["repo"], row["release"]))
+print(shown)
+```
+
+Output:
+
+```
+[('PRIVATE_1', 'none'), ('PRIVATE_1', 'unknown'), ('PRIVATE_1', 'yes')]
+```
+
+### I-060b: the committed aliases
+
+Row: [SYS-REQ-060](#sys-req-060). Ran on the workstation; exit code 0.
+
+```
+$ bash ../inspect/i-060b.sh
+```
+
+`i-060b.sh`:
+
+```bash
+# SYS-REQ-060: every place that sets public_aliases at 9c772d6 (tests excluded), and the two committed values.
+git grep -n '"public_aliases"' 9c772d6 -- ':!tests'
+git show 9c772d6:concentrator/README.md | sed -n 272,274p
+git show 9c772d6:concentrator/concentrator.example.json | sed -n 15,16p
+```
+
+Output:
+
+```
+9c772d6:concentrator/README.md:272:"public_aliases": {
+9c772d6:concentrator/concentrator.example.json:15:  "public_aliases": {"example-owner/member-example": {"name": "PROJECT_EXAMPLE",
+9c772d6:concentrator/config.py:27:    "public_aliases": {},
+9c772d6:concentrator/config.py:130:    check_aliases(cfg["public_aliases"])
+9c772d6:concentrator/masking.py:69:    for repo, entry in ((cfg or {}).get("public_aliases") or {}).items():
+"public_aliases": {
+  "example-owner/member-example": {"name": "PROJECT_EXAMPLE", "abstract": "One line that tells an audience what the project is"}
+}
+  "public_aliases": {"example-owner/member-example": {"name": "PROJECT_EXAMPLE",
+                                                      "abstract": "One line that tells an audience what the project is"}},
+```
+
+### I-061: the security protocol of the partner script
+
+Row: [SYS-REQ-061](#sys-req-061). Ran on the workstation; exit code 0.
+
+```
+$ git show 9c772d6:concentrator/partner/install-lba.ps1 | sed -n 14p
+```
+
+Output:
+
+```
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+```
+
+### I-064: a commit with no parent from the owner
+
+Row: [SYS-REQ-064](#sys-req-064). Ran on the workstation; exit code 0.
+
+```
+$ PYTHONPATH=. python3 -B ../inspect/i-064.py
+```
+
+`i-064.py`:
+
+```python
+"""SYS-REQ-064: the owner's pull request with a commit that has no parent fails, and that commit is not scanned.
+
+A throwaway repository beside the checkout: `main` has one commit (the base); the head is a commit with no parent that
+adds partners/owner/notes.md holding an e-mail address, which a scan would report."""
+import os
+import subprocess
+import sys
+import tempfile
+
+ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+       "GIT_AUTHOR_NAME": "Owner", "GIT_AUTHOR_EMAIL": "owner@example.invalid", "GIT_AUTHOR_DATE": "2026-12-04T12:00:00Z",
+       "GIT_COMMITTER_NAME": "Owner", "GIT_COMMITTER_EMAIL": "owner@example.invalid",
+       "GIT_COMMITTER_DATE": "2026-12-04T12:00:00Z"}
+
+
+def git(repo, *args):
+    return subprocess.run(["git", "-C", repo, *args], env=ENV, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def write(repo, path, text):
+    os.makedirs(os.path.dirname(os.path.join(repo, path)) or repo, exist_ok=True)
+    with open(os.path.join(repo, path), "w", encoding="ascii", newline="\n") as f:
+        f.write(text)
+
+
+with tempfile.TemporaryDirectory(dir="..") as repo:
+    git(repo, "init", "-q", "-b", "main")
+    write(repo, "README.md", "base\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base")
+    base = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "--orphan", "root")
+    write(repo, "partners/owner/notes.md", "contact: someone@example.com\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "a commit with no parent")
+    head = git(repo, "rev-parse", "HEAD")
+    print(f"base {base[:7]}, head {head[:7]}, parents of the head: {git(repo, 'rev-list', '--parents', '-n', '1', head).split()[1:]}")
+    r = subprocess.run([sys.executable, "-B", "tools/partner_check.py", "--author", "svelderrainruiz", "--author-type", "User",
+                        "--author-permission", "admin", "--owner", "svelderrainruiz", "--base", base, "--head", head,
+                        "--repo", repo], capture_output=True, text=True)
+    print(r.stdout + r.stderr, end="")
+    print(f"exit {r.returncode}")
+```
+
+Output:
+
+```
+base 642443b, head cf77c66, parents of the head: []
+author "svelderrainruiz": the repository owner
+commit cf77c66: a commit with no parent, which is not checked; rebase the branch on the base branch
+1 finding; PARTNERS.md says what a partner's pull request may hold
+exit 1
+```
+
+### I-065: a file the owner adds under partners
+
+Row: [SYS-REQ-065](#sys-req-065). Ran on the workstation; exit code 0.
+
+```
+$ PYTHONPATH=. python3 -B ../inspect/i-065.py
+```
+
+`i-065.py`:
+
+```python
+"""SYS-REQ-065: the check scans a file that the owner's commit adds under partners/.
+
+A throwaway repository beside the checkout: the base commit, then one commit (one parent) that adds
+partners/owner-notes.md with an e-mail address on line 1."""
+import os
+import subprocess
+import sys
+import tempfile
+
+ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+       "GIT_AUTHOR_NAME": "Owner", "GIT_AUTHOR_EMAIL": "owner@example.invalid", "GIT_AUTHOR_DATE": "2026-12-04T12:00:00Z",
+       "GIT_COMMITTER_NAME": "Owner", "GIT_COMMITTER_EMAIL": "owner@example.invalid",
+       "GIT_COMMITTER_DATE": "2026-12-04T12:00:00Z"}
+
+
+def git(repo, *args):
+    return subprocess.run(["git", "-C", repo, *args], env=ENV, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def write(repo, path, text):
+    os.makedirs(os.path.dirname(os.path.join(repo, path)) or repo, exist_ok=True)
+    with open(os.path.join(repo, path), "w", encoding="ascii", newline="\n") as f:
+        f.write(text)
+
+
+with tempfile.TemporaryDirectory(dir="..") as repo:
+    git(repo, "init", "-q", "-b", "main")
+    write(repo, "README.md", "base\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base")
+    base = git(repo, "rev-parse", "HEAD")
+    write(repo, "partners/owner-notes.md", "contact: someone@example.com\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "owner notes")
+    head = git(repo, "rev-parse", "HEAD")
+    print(f"base {base[:7]}, head {head[:7]}")
+    r = subprocess.run([sys.executable, "-B", "tools/partner_check.py", "--author", "svelderrainruiz", "--author-type", "User",
+                        "--owner", "svelderrainruiz", "--base", base, "--head", head, "--repo", repo],
+                       capture_output=True, text=True)
+    print(r.stdout + r.stderr, end="")
+    print(f"exit {r.returncode}")
+```
+
+Output:
+
+```
+base 642443b, head 0f04b71
+author "svelderrainruiz": the repository owner
+commit 0f04b71: "partners/owner-notes.md" line 1: an e-mail address
+1 finding; PARTNERS.md says what a partner's pull request may hold
+exit 1
+```
+
+### I-066a: two trace exports stop the build
+
+Row: [SYS-REQ-066](#sys-req-066). Ran on the workstation; exit code 0.
+
+```
+$ PYTHONPATH=. python3 -B ../inspect/i-066a.py
+```
+
+`i-066a.py`:
+
+```python
+"""SYS-REQ-066: a run folder whose NITraces holds two .xml files stops the build, which leaves no folder."""
+import shutil
+from pathlib import Path
+
+from concentrator import canonical
+
+scratch = Path("../i-066a")
+shutil.rmtree(scratch, ignore_errors=True)
+run = scratch / "run-00000000-0000-4000-8000-000000000000"
+traces = run / "NITraces"
+traces.mkdir(parents=True)
+(traces / "capture.det").write_bytes(b"")
+for name in ("first.xml", "second.xml"):
+    (traces / name).write_text("<calls/>\n", encoding="ascii")
+out = scratch / "canonical"
+try:
+    canonical.build(run, run / "stage6-verdict.json", run / "dett-events.json", out)
+    print("built")
+except canonical.CanonicalError as e:
+    print(f"CanonicalError: {e}")
+print(f"{out} exists: {out.exists()}")
+shutil.rmtree(scratch)
+```
+
+Output:
+
+```
+CanonicalError: ../i-066a/run-00000000-0000-4000-8000-000000000000/NITraces must hold exactly one *.xml file, not 2
+../i-066a/canonical exists: False
+```
+
+### I-066b: the VISA resource names kept
+
+Row: [SYS-REQ-066](#sys-req-066). Ran on the workstation; exit code 0.
+
+```
+$ PYTHONPATH=. python3 -B ../inspect/i-066b.py
+```
+
+`i-066b.py`:
+
+```python
+"""SYS-REQ-066: `canonical.ni_calls` keeps a VISA resource name only when it is COMn or ASRLn::INSTR."""
+import shutil
+from pathlib import Path
+
+from concentrator import canonical
+
+RESOURCES = ("COM5", "ASRL3::INSTR", "GPIB0::1::INSTR", "TCPIP0::host::INSTR")
+
+
+def call(resource):
+    return ('<call type="NI-VISA" description="viOpen" process="customer.exe" thread="0x00001A2B">'
+            '<status type="ViStatus" code="0x00000000" name="VI_SUCCESS"/>'
+            f'<input time="12:00:00.000100"><parameter name="VISA resource name">{resource}</parameter></input>'
+            '<output time="12:00:00.000200"><parameter name="return count">5</parameter></output></call>')
+
+
+scratch = Path("../i-066b")
+shutil.rmtree(scratch, ignore_errors=True)
+scratch.mkdir()
+export = scratch / "trace.xml"
+export.write_text("<calls>" + "".join(call(r) for r in RESOURCES) + "</calls>\n", encoding="ascii")
+calls = canonical.ni_calls(export)
+print([c["resource"] for c in calls])
+print([(r, c["resource"] == r) for r, c in zip(RESOURCES, calls)])
+shutil.rmtree(scratch)
+```
+
+Output:
+
+```
+['COM5', 'ASRL3::INSTR', None, None]
+[('COM5', True), ('ASRL3::INSTR', True), ('GPIB0::1::INSTR', False), ('TCPIP0::host::INSTR', False)]
+```
+
+### I-001a: the source list in the live registry
+
+Row: [SYS-REQ-001](#sys-req-001). Ran on the workstation; exit code 0.
+
+```
+$ bash ../inspect/i-001a.sh
+```
+
+`i-001a.sh`:
+
+```bash
+# SYS-REQ-001: the constellation's source list, read from the live registry (PostgreSQL 19 on the workstation, port 55432)
+# in a read-only session. Each source is shown by the last part of its canonical remote.
+export PGPASSFILE=~/.config/rsr-registry-local/pgpass PGOPTIONS="-c default_transaction_read_only=on"
+psql -X -h localhost -p 55432 -U postgres -d registry_local -At \
+  -c "SHOW transaction_read_only" \
+  -c "SELECT to_char(now() AT TIME ZONE 'Europe/Amsterdam', 'YYYY-MM-DD HH24:MI') || ' Amsterdam'" \
+  -c "SELECT count(*) || ' sources' FROM registry_v1.sources" \
+  -c "SELECT regexp_replace(canonical_remote, '^.*/|\.wiki\.git$|\.git$', '', 'g') AS source FROM registry_v1.sources ORDER BY 1"
+echo "exit $?"
+```
+
+Output:
+
+```
+on
+2026-12-04 14:51 Amsterdam
+8 sources
+labview-benchmark-actor
+lbabus
+mprr
+projectbuddy
+repo-standards-review
+repo-standards-review-consumer-kit
+synthetic-smoke-only
+vi-history-suite
+exit 0
+```
+
+### I-001b: the SyRS Members table against the site member list
+
+Row: [SYS-REQ-001](#sys-req-001). Ran on the workstation; exit code 0.
+
+```
+$ PYTHONPATH=. python3 -B ../inspect/i-001b.py
+```
+
+`i-001b.py`:
+
+```python
+"""SYS-REQ-001: the SyRS Members table (syrs.md lines 43-50 at 9c772d6) against ecosystem-site's members.json at de1f62d."""
+import json
+import re
+import subprocess
+import urllib.request
+
+SITE = ("https://raw.githubusercontent.com/svelderrainruiz/ecosystem-site/"
+        "de1f62d411d7abba89dbbe10c5780267c2fdbbc0/src/data/members.json")
+
+lines = subprocess.run(["git", "show", "9c772d6:docs/installer-spec/syrs.md"], capture_output=True, text=True,
+                       check=True).stdout.splitlines()[42:50]
+syrs = {}
+for line in lines:
+    cells = [c.strip() for c in line.strip().strip("|").split("|")]
+    syrs[re.sub(r"\s*\(.*\)$", "", cells[0])] = cells[1]
+with urllib.request.urlopen(SITE) as response:
+    site = {m["id"]: m["visibility"] for m in json.load(response)}
+print(f"SyRS: {len(syrs)}")
+print(f"site: {len(site)} -> " + "; ".join(f"{k} {v}" for k, v in site.items()))
+differences = sorted(set(syrs.items()) ^ set(site.items()))
+print(f"differences: {len(differences)}", *differences)
+```
+
+Output:
+
+```
+SyRS: 8
+site: 8 -> repo-standards-review private; projectbuddy public; labview-benchmark-actor public; vi-history-suite public; mprr private; lbabus public; repo-standards-review-consumer-kit public; ecosystem public
+differences: 0
+```
+
+### I-002: the site check on a private member with another field
+
+Row: [SYS-REQ-002](#sys-req-002). Ran on the laptop; exit code exit 0.
+
+```
+$ pwsh -NoProfile -File .\i-002.ps1
+```
+
+`i-002.ps1`:
+
+```powershell
+# SYS-REQ-002: ecosystem-site's check on a private member's fields, at de1f62d, without credentials.
+# Builds once unmutated, then adds one field at a time to a private member and runs the check on that build.
+# Runs on the laptop (Windows) from the folder that holds this script.
+$ErrorActionPreference = 'Stop'
+$site = Join-Path $PSScriptRoot 'i-002-site'
+Remove-Item Env:GH_TOKEN, Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
+$env:GIT_CONFIG_GLOBAL = 'NUL'; $env:GIT_CONFIG_NOSYSTEM = '1'; $env:GCM_INTERACTIVE = 'never'
+if (Test-Path $site) { Remove-Item -Recurse -Force $site }
+git -c core.autocrlf=false -c credential.helper= clone -q https://github.com/svelderrainruiz/ecosystem-site.git $site
+Push-Location $site
+try {
+    git -c core.autocrlf=false checkout -q de1f62d411d7abba89dbbe10c5780267c2fdbbc0
+    npm ci --ignore-scripts --no-audit --no-fund --loglevel=error | Out-Null
+    Write-Output '$ npm run build            # unmutated, de1f62d'
+    npm run --silent build 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -match '^check-site|^  ' }
+    Write-Output "EXIT $LASTEXITCODE"
+    $mutations = @(
+        @('src/data/members.json', 'mprr', 'remote', 'https://example.invalid/mprr'),
+        @('src/data/members.json', 'repo-standards-review', 'revision', '0000000'),
+        @('src/data/status.json', 'mprr', 'ref', 'develop'))
+    foreach ($m in $mutations) {
+        $file, $id, $key, $value = $m
+        $add = 'import json,sys; f,i,k,v=sys.argv[1:]; d=json.load(open(f,encoding="utf-8")); rows=d if isinstance(d,list) else d["members"]; ' +
+               '[r.__setitem__(k,v) for r in rows if r["id"]==i]; open(f,"w",encoding="utf-8",newline="\n").write(json.dumps(d,indent=2)+"\n")'
+        python -B -c $add $file $id $key $value
+        Write-Output "`$ npm run check            # ${file}: $id + `"$key`": `"$value`""
+        npm run --silent check 2>&1 | ForEach-Object { "$_" }
+        Write-Output "EXIT $LASTEXITCODE"
+        git checkout -q -- $file
+    }
+} finally {
+    Pop-Location
+}
+Remove-Item -Recurse -Force $site
+```
+
+Output:
+
+```
+$ npm run build            # unmutated, de1f62d
+check-site: 15 pages, links and anchors resolve, no leaks found
+EXIT 0
+$ npm run check            # src/data/members.json: mprr + "remote": "https://example.invalid/mprr"
+check-site: 1 finding(s)
+  src/data/members.json: private member mprr carries remote
+EXIT 1
+$ npm run check            # src/data/members.json: repo-standards-review + "revision": "0000000"
+check-site: 1 finding(s)
+  src/data/members.json: private member repo-standards-review carries revision
+EXIT 1
+$ npm run check            # src/data/status.json: mprr + "ref": "develop"
+check-site: 1 finding(s)
+  src/data/status.json: private member mprr carries ref
+EXIT 1
+```
+
+### I-009: the wiki has no system requirement page
+
+Row: [SYS-REQ-009](#sys-req-009). Ran on the workstation; exit code 0.
+
+```
+$ bash ../inspect/i-009.sh
+```
+
+`i-009.sh`:
+
+```bash
+# SYS-REQ-009: the ecosystem wiki at 56b9906 has no system-requirements/ page; the SyRS has 66 SYS-REQ rows.
+set -eu
+wiki=../i-009-wiki
+rm -rf "$wiki"
+git -c credential.helper= clone -q https://github.com/svelderrainruiz/ecosystem.wiki.git "$wiki"
+git -C "$wiki" checkout -q 56b9906da641afb40c10df5705c9042ce648706e
+git -C "$wiki" ls-tree -r --name-only HEAD | awk -F/ '{print (NF > 1 ? $1 "/" : "(top level)")}' | sort | uniq -c
+echo "system-requirements entries: $(git -C "$wiki" ls-tree -r --name-only HEAD -- system-requirements | wc -l)"
+echo "SYS-REQ rows in syrs.md@9c772d6: $(git show 9c772d6:docs/installer-spec/syrs.md | grep -c '^| SYS-REQ-[0-9]* |')"
+rm -rf "$wiki"
+```
+
+Output:
+
+```
+    102 software-requirements/
+     58 tests/
+     16 (top level)
+system-requirements entries: 0
+SYS-REQ rows in syrs.md@9c772d6: 66
+```
+
+### I-022: an anonymous sync and a build compared with the published site
+
+Row: [SYS-REQ-022](#sys-req-022). Ran on the laptop; exit code exit 0.
+
+```
+$ pwsh -NoProfile -File .\i-022.ps1
+```
+
+`i-022.ps1`:
+
+```powershell
+# SYS-REQ-022: an anonymous sync and a build without credentials at ecosystem-site de1f62d, compared with the published site.
+# Runs on the laptop (Windows) from the folder that holds i-022-compare.py and i-022-pdf.mjs.
+$ErrorActionPreference = 'Stop'
+$here = $PSScriptRoot
+$site = Join-Path $here 'i-022-site'
+Remove-Item Env:GH_TOKEN, Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
+$env:GIT_CONFIG_GLOBAL = 'NUL'; $env:GIT_CONFIG_NOSYSTEM = '1'; $env:GCM_INTERACTIVE = 'never'
+if (Test-Path $site) { Remove-Item -Recurse -Force $site }
+git -c core.autocrlf=false -c credential.helper= clone -q https://github.com/svelderrainruiz/ecosystem-site.git $site
+Push-Location $site
+try {
+    git -c core.autocrlf=false checkout -q de1f62d411d7abba89dbbe10c5780267c2fdbbc0
+    npm ci --ignore-scripts --no-audit --no-fund --loglevel=error | Out-Null
+    Write-Output '$ npm run sync     (no credentials)'
+    npm run --silent sync
+    Write-Output "EXIT $LASTEXITCODE"
+    git checkout -q -- .
+    git clean -qfd
+    Write-Output '$ npm run build    (no credentials, de1f62d)'
+    npm run --silent build 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -match 'render-briefing-pdf|check-site' }
+    Write-Output "EXIT $LASTEXITCODE"
+    Write-Output '> compare dist/ with the published site (SHA-256 per file)'
+    python -B (Join-Path $here 'i-022-compare.py')
+    Copy-Item (Join-Path $here 'i-022-pdf.mjs') .
+    node i-022-pdf.mjs
+} finally {
+    Pop-Location
+}
+Remove-Item -Recurse -Force $site
+```
+
+`i-022-compare.py`:
+
+```python
+"""SYS-REQ-022: each file of a local `dist/` against the published site, by SHA-256. Run in the ecosystem-site checkout after
+`npm run build`."""
+import hashlib
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+SITE = "https://svelderrainruiz.github.io/ecosystem-site/"
+dist = Path("dist")
+
+
+def published(rel):
+    try:
+        with urllib.request.urlopen(SITE + rel) as response:
+            return response.read()
+    except urllib.error.HTTPError as e:
+        return f"HTTP {e.code}".encode()
+
+
+files = sorted(p.relative_to(dist).as_posix() for p in dist.rglob("*") if p.is_file())
+outside = [f for f in files if not f.startswith("pagefind/")]
+inside = [f for f in files if f.startswith("pagefind/")]
+same = lambda rel: hashlib.sha256((dist / rel).read_bytes()).digest() == hashlib.sha256(published(rel)).digest()
+differ = [f for f in outside if not same(f)]
+print(f"files compared (excluding pagefind/): {len(outside)}; identical: {len(outside) - len(differ)}")
+for f in differ:
+    print(f"/{f}")
+print(f"HTML pages: {sum(f.endswith('.html') for f in outside)}, of them identical: "
+      f"{sum(f.endswith('.html') and f not in differ for f in outside)}")
+print(f"pagefind files: {len(inside)} identical: {sum(map(same, inside))}")
+Path("briefing-published.pdf").write_bytes(published("briefing/briefing.pdf"))
+```
+
+`i-022-pdf.mjs`:
+
+```javascript
+// SYS-REQ-022: the local and the published briefing.pdf, by producer, page count and whole-document character multiset.
+import { readFileSync } from 'node:fs';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+
+async function read(path) {
+  const pdf = await getDocument({ data: new Uint8Array(readFileSync(path)), verbosity: 0 }).promise;
+  const { info } = await pdf.getMetadata();
+  let text = '';
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const page = await pdf.getPage(n);
+    text += (await page.getTextContent()).items.map((item) => item.str).join('');
+  }
+  const chars = [...text.replace(/\s/g, '')].sort().join('');
+  return { producer: info.Producer, created: info.CreationDate, pages: pdf.numPages, chars };
+}
+
+const local = await read('dist/briefing/briefing.pdf');
+const site = await read('briefing-published.pdf');
+for (const [name, d] of [['local', local], ['published', site]]) {
+  console.log(`${name}: producer ${d.producer}, ${d.pages} pages, CreationDate ${d.created}, ${d.chars.length} characters`);
+}
+console.log(`briefing.pdf: whole-document character multiset identical: ${local.chars === site.chars} ${local.chars.length} ${site.chars.length}`);
+```
+
+Output:
+
+```
+$ npm run sync     (no credentials)
+results/north-star-business-case.md <- projectbuddy/North-Star-Business-Case.md@bb6a661
+members/rsr-summary.md <- projectbuddy/RSR-Summary.md@bb6a661
+members/mprr-summary.md <- projectbuddy/mprr-Summary.md@bb6a661
+members/labview-benchmark-actor.md <- lba/Home.md@dbbf043
+members/vi-history-suite.md <- vihs/Home.md@2b237e0
+members/lbabus.md <- lbabus/Home.md@bc555c3
+members/repo-standards-review-consumer-kit.md <- kit/Home.md@a7df0a0
+members/ecosystem.md <- ecosystem/Home.md@4a3a45d
+EXIT 0
+$ npm run build    (no credentials, de1f62d)
+render-briefing-pdf: wrote dist\briefing\briefing.pdf
+check-site: 15 pages, links and anchors resolve, no leaks found
+EXIT 0
+> compare dist/ with the published site (SHA-256 per file)
+files compared (excluding pagefind/): 91; identical: 90
+/briefing/briefing.pdf
+HTML pages: 15, of them identical: 15
+pagefind files: 28 identical: 19
+local: producer Skia/PDF m149, 10 pages, CreationDate D:20261204135305+00'00', 6127 characters
+published: producer Skia/PDF m149, 10 pages, CreationDate D:20261204123005+00'00', 6127 characters
+briefing.pdf: whole-document character multiset identical: true 6127 6127
+```
+
+### I-024: the pull requests that say sync in their title
+
+Row: [SYS-REQ-024](#sys-req-024). Ran on the workstation; exit code 0.
+
+```
+$ bash ../inspect/i-024.sh
+```
+
+`i-024.sh`:
+
+```bash
+# SYS-REQ-024: which ecosystem-site pull requests say "sync" in their title, and whether their bodies name
+# `npm run status` and `status.json`.
+set -eu
+rows=$(gh pr list -R svelderrainruiz/ecosystem-site --state all --limit 100 --json number,title,body \
+  --jq '.[] | "\(.number) sync-in-title=\(.title|test("sync";"i")) npm-run-status=\(.body|contains("npm run status")) status.json=\(.body|contains("status.json"))"')
+echo "$rows" | grep 'sync-in-title=true' || true
+echo "pull requests: $(echo "$rows" | wc -l); sync-in-title=false: $(echo "$rows" | grep -c 'sync-in-title=false')"
+```
+
+Output:
+
+```
+14 sync-in-title=true npm-run-status=false status.json=false
+pull requests: 28; sync-in-title=false: 27
+```
