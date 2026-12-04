@@ -2,7 +2,7 @@
 
 This page records the evidence for batches 1 and 2 of [ecosystem#33](https://github.com/svelderrainruiz/ecosystem/issues/33). Batch 1 is 23 rows of the [SyRS](./syrs.md) (SYS-REQ-004, 005, 020, 021, 046, 047, 048 and 051 to 066), checked against commit `9c772d6` (`9c772d672bbe5eb9a68ffc726dbbc6eb78130ab6`) on 2026-12-04. Batch 2 is SYS-REQ-001, 002, 003, 008, 009 and 022 to 025, checked on 2026-12-04 against the same commit, ecosystem-site `de1f62d` and the reference checker at `946469e`; its sources are listed under "Batch 2 sources". SYS-REQ-007 is checked on the first push to `main` after [#41](https://github.com/svelderrainruiz/ecosystem/pull/41) merged (`c4dfe8d`). Each row's fit criterion is split into its conditions, in the criterion's own words. A condition counts as shown only by a test that asserts it (file, class, method and the asserting line at `9c772d6`), by a one-command inspection with its exact output, or by the CI run on `9c772d6`. As #33 requires, a row becomes `Verified` only when every condition has evidence, `Partial` when some do (the missing conditions are listed under "Not shown"), and a row whose check fails stays `specified` with a linked issue. A demonstration (D) counts only when it is recorded on GitHub; it is linked where it is used. Test paths are relative to `tests/`.
 
-A re-check on 2026-12-04 covers SYS-REQ-002, 051, 057, 058 and 060, after the text fixes of [#46](https://github.com/svelderrainruiz/ecosystem/issues/46), [#45](https://github.com/svelderrainruiz/ecosystem/issues/45) (part 1) and [#47](https://github.com/svelderrainruiz/ecosystem/issues/47) and the operator's persona run K18; its commits and runs are listed under [Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs). Those five sections cite the line numbers of the commit they name.
+A re-check on 2026-12-04 covers SYS-REQ-002, 051, 057, 058 and 060, after the text fixes of [#46](https://github.com/svelderrainruiz/ecosystem/issues/46), [#45](https://github.com/svelderrainruiz/ecosystem/issues/45) (part 1) and [#47](https://github.com/svelderrainruiz/ecosystem/issues/47) and the operator's persona run K18; its commits and runs are listed under [Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs). Those five sections cite the line numbers of the commit they name. A second re-check on 2026-12-04 covers SYS-REQ-053 and 056 at `aa95153`, after the code fixes of [#49](https://github.com/svelderrainruiz/ecosystem/issues/49) and [#50](https://github.com/svelderrainruiz/ecosystem/issues/50); it is listed under the same heading, and those two sections cite the lines of `aa95153`. After the re-checks, of the SyRS's 66 rows 21 are `Verified`, 3 are `Partial` and 42 are `specified`.
 
 ## Batch 1 runs
 
@@ -46,6 +46,24 @@ $ gh api graphql -f query='query{repository(owner:"svelderrainruiz",name:"ecosys
 ```
 
 The tick records the result of step 5 only: it quotes no other console line, and K18 neither opens the *Workstation Open WebUI (Sandbox)* entry nor uninstalls.
+
+The second re-check ran on 2026-12-04 on these commits on top of `main` `7413821`; the commit after them changes only the documents:
+
+- `b12cc68`: each value inside a section has its own state ([#49](https://github.com/svelderrainruiz/ecosystem/issues/49)). In `concentrator/collectors.py`, `parse_remote` (322–347) makes each PostgreSQL unit `ok` only when it is `active` and otherwise `unknown` with a reason, makes an empty list `unknown` ("no postgresql unit"), and gives `disk_root` the state `ok` with its figures; `unit_answer` (350–356) makes `owui_unit` `ok` only when `systemctl is-active` printed `active`. The laptop's `sandbox` and `python` values, bare strings before, become `{"state": "ok", …}` too. `concentrator/render.py` shows the new shapes: an inactive unit or a failed PostgreSQL unit shows as `unknown` with its reason on the page and the command line, and as `down` in the public view. New tests: `TestWorkstation::test_an_inactive_unit_and_a_missing_postgresql_are_unknown_with_a_reason` and `TestCollectAll::test_every_value_of_every_section_is_ok_or_unknown_with_a_one_line_reason`.
+- `aa95153`: `status --html PATH` refuses a path that would take the page off the laptop ([#50](https://github.com/svelderrainruiz/ecosystem/issues/50)). In `concentrator/cli.py`, `html_refusal` (61–80) refuses a UNC path, a path on a drive whose Windows `GetDriveTypeW` is `DRIVE_REMOTE` (4) (`drive_type`, 31–36, which counts every drive as local off Windows), the same two after the path is resolved, and a path inside the folder that `%OneDrive%`, `%OneDriveCommercial%` or `%OneDriveConsumer%` names; `cmd_status` (83–88) asks it before it collects, prints one `HtmlPathError: …; nothing was written` line and returns 2. Four new `TestCli` tests; `concentrator/README.md` line 10 documents the restriction.
+
+| Where | Command | Result lines |
+|-------|---------|--------------|
+| The laptop (Windows, Python 3.14.4), the branch at `aa95153` | `python -m unittest tests.test_concentrator tests.test_concentrator_surfaces` | `Ran 100 tests in 13.591s`, `OK` |
+| The workstation, a fresh clone of `main` with the two commits applied (`aa95153`) | `PYTHONWARNINGS=error::ResourceWarning python3 -m unittest discover -s tests -t .` (CI's command) | `Ran 1794 tests in 99.470s`, `OK` |
+| The laptop, at `aa95153` with `concentrator/collectors.py` and `concentrator/render.py` as at `7413821` (`git show 7413821:<file>`), then restored | `python -m unittest tests.test_concentrator.TestCollectAll.test_every_value_of_every_section_is_ok_or_unknown_with_a_one_line_reason` | `AssertionError: 'active' is not an instance of <class 'dict'> : workstation.owui_unit[0]`, `FAILED (failures=1)` |
+| The same | `python -m unittest tests.test_concentrator.TestWorkstation.test_an_inactive_unit_and_a_missing_postgresql_are_unknown_with_a_reason` | `AssertionError: 'inactive' != {'state': 'unknown', 'reason': 'systemctl[58 chars]ive'}`, `FAILED (failures=1)` |
+| The laptop, at `aa95153` with the refusal (`concentrator/cli.py` 84–88) removed from `cmd_status`, then restored | `python -m unittest tests.test_concentrator.TestCli.test_html_on_a_unc_path_is_refused_and_nothing_is_written` | `FileNotFoundError: [Errno 2] No such file or directory: '\\\\server\\share\\status.html'`, `FAILED (errors=1)`: the page is written instead of refused |
+| The same | `python -m unittest tests.test_concentrator.TestCli.test_html_on_a_network_drive_is_refused_and_nothing_is_written` | `FileNotFoundError: [Errno 2] No such file or directory: 'Z:\\reports\\status.html'`, `FAILED (errors=1)` |
+| The same | `python -m unittest tests.test_concentrator.TestCli.test_html_inside_a_onedrive_folder_is_refused_and_nothing_is_written` | `AssertionError: Tuples differ: (0, [{'workstation_ssh_alias': '', 'workst[459 chars]se}]) != (2, [])`, `FAILED (failures=1)` |
+| The same | `python -m unittest tests.test_concentrator.TestCli.test_html_on_a_local_drive_outside_onedrive_is_written` | `AssertionError: Items in the second set but not the first:`, `FAILED (failures=1)`: no drive type was looked up |
+
+The inspections of this re-check are I-053 and I-056 re-run at `aa95153` on the workstation, [I-053b](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-053b-each-value-of-the-workstation-section-has-its-own-state) on the workstation, and [I-056b](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056b-the-sensitive-string-scan) and [I-056c](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056c-the-html-copy-refused-on-a-real-network-drive-a-unc-path-and-onedrive) on the laptop.
 
 ## SYS-REQ-004
 
@@ -148,16 +166,19 @@ Not shown: D, an install on the laptop from this build that leaves the entry at 
 
 ## SYS-REQ-053
 
-Verdict: **fails; stays `specified`**. [ecosystem#49](https://github.com/svelderrainruiz/ecosystem/issues/49) tracks it.
+Verdict: **Verified** at `aa95153` ([Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs)). At `9c772d6` it failed, because `parse_remote` gave the workstation's Open WebUI unit, its PostgreSQL units and a usable root disk no state ([ecosystem#49](https://github.com/svelderrainruiz/ecosystem/issues/49)); `b12cc68` gives each its own. Line numbers are those of `aa95153`.
 
-The six sections and the times are shown below, but "each value inside a section" is not: `parse_remote` (`concentrator/collectors.py` 322–345) returns `owui_unit` as a bare string, `postgres` as a list with no state, and `disk_root` with no state when it is fine. With an empty `@@owui` part it returns `"owui_unit": "no answer from systemctl is-active"` inside an `ok` section. The test cited for the first condition asserts only the six section states.
+"Each value inside a section" is checked by one test that walks every collected document it builds. In the workstation and laptop sections, each entry other than `state`, `reason` and `took_ms` is a value, and so is each item of a list. In the member and requirement sections, each row is a value. Each is a dictionary whose `state` is `ok` or `unknown`, an `unknown` one has a one-line reason, and a field that reads `unknown` has a one-line `<field>_reason`. The billing and handoff sections hold the figures and the table of one answer each (one `gh api` call; one comment or file). They have no state of their own, so the test asserts that they are there exactly when their section is `ok` and absent when it is `unknown`: each takes its section's state.
 
 | Condition | Evidence |
 |-----------|----------|
-| Each of the six sections, and each value inside a section, is `ok` or `unknown`. | **Not shown for the values.** `test_concentrator.py::TestCollectAll::test_a_crash_and_a_hang_become_unknown_and_never_stop_the_run` (479: the six collectors; 482: each section state `ok` or `unknown`); no test walks the values, and the workstation section's values have no state (above). |
-| … with a one-line reason. | `test_concentrator.py::TestCollectAll::test_every_unknown_carries_a_reason` (553: no bare `unknown`). One line, inspection [I-053](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-053-an-unknown-reason-is-one-line): `collectors.unknown("line one\nline two\r\n  line three")` prints `{"state": "unknown", "reason": "line one line two line three"}`. |
-| A collector that fails or exceeds its timeout makes only its own section `unknown`. | `test_concentrator.py::TestCollectAll` (480–482: a crash and a hang; 499–500: a late collector is `unknown`, another stays `ok`). |
-| Times are the laptop's local time, without `Z` or `UTC`. | `test_concentrator.py::TestCollectAll::test_times_are_local_hh_mm_ss_without_z_or_utc` (560–565); `TestMembers` (143–144). |
+| Each of the six sections is `ok` or `unknown`. | `test_concentrator.py::TestCollectAll::test_every_value_of_every_section_is_ok_or_unknown_with_a_one_line_reason` (595: the six collectors in order; 597 with 587: each section's state is `ok` or `unknown`); `TestCollectAll::test_a_crash_and_a_hang_become_unknown_and_never_stop_the_run` (503, 506). |
+| … and each value inside a section is `ok` or `unknown`. | The same test, `walk` (605–609: each value and each list item is a dictionary with `state` `ok` or `unknown`, and no list is empty; 590–592: a field that reads `unknown`; 599–601: the billing figures and the handoff table are there exactly when their section is `ok`; 603–604: an `ok` section has values), run on four documents: every collector answering (618–620: all six sections `ok`); two degraded workstation answers with the other collectors failing (621–631: an `inactive` unit, a failed PostgreSQL unit, `curl exit 7` and no `df` line; then no unit answer, no PostgreSQL unit and a usable `df` line; 629–630: the section stays `ok` while the unit and PostgreSQL are `unknown`); and SSH failing (632–635). It fails with `collectors.py` and `render.py` as at `7413821` ([Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs)). The shapes: `TestWorkstation::test_success_parses_every_read_only_fact` (305–308: the unit `{"state": "ok", "status": "active"}`, each PostgreSQL unit `ok`, the disk `ok` with its figures) and `TestWorkstation::test_an_inactive_unit_and_a_missing_postgresql_are_unknown_with_a_reason` (341–342: an `inactive` unit is `unknown`; 343–345: a failed PostgreSQL unit is `unknown`, an active one `ok`; 354: no PostgreSQL unit is `unknown`, "no postgresql unit"; 347–350, 355–357: the command line and the page show them as `unknown` with the reason; 351–352: the public view shows Open WebUI and PostgreSQL `down`). Inspection [I-053b](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-053b-each-value-of-the-workstation-section-has-its-own-state): the answer quoted in ecosystem#49 now gives `{"owui_unit": {"state": "unknown", "reason": "no answer from systemctl is-active"}, "postgres": {"state": "unknown", "reason": "no postgresql unit"}, …, "disk_root": {"state": "ok", "size": "100G", …}}`. |
+| … with a one-line reason. | The `walk` above (588–589 and 591–592: each reason matches `^\S[^\r\n]*$`, one line that is not empty); `TestCollectAll::test_every_unknown_carries_a_reason` (577: no bare `unknown`). Inspection [I-053](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-053-an-unknown-reason-is-one-line), re-run at `aa95153` with the same output: `collectors.unknown("line one\nline two\r\n  line three")` prints `{"state": "unknown", "reason": "line one line two line three"}`. |
+| A collector that fails or exceeds its timeout makes only its own section `unknown`. | `TestCollectAll` (503–506: a crash and a hang are `unknown` with their reasons; 522–523: a late collector is `unknown`, another stays `ok`); the `walk` test (629–630: the workstation section stays `ok` while the other collectors fail). |
+| Times are the laptop's local time, without `Z` or `UTC`. | `TestCollectAll::test_times_are_local_hh_mm_ss_without_z_or_utc` (640: `HH:MM:SS`; 642–643: no `UTC`, no `Z`; 644–645: local time); `TestMembers` (143–144). |
+
+The workstation run at `aa95153` passed every one of these tests ([Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs)).
 
 ## SYS-REQ-054
 
@@ -182,15 +203,19 @@ Verdict: **Verified**.
 
 ## SYS-REQ-056
 
-Verdict: **fails; stays `specified`**. [ecosystem#50](https://github.com/svelderrainruiz/ecosystem/issues/50) tracks it.
-
-The first and third conditions are shown below, but "the status files are written only beside the local configuration" is not: `status --html PATH` (`concentrator/cli.py` 31–32 and 131, documented in `concentrator/README.md` 10, tested in `tests/test_concentrator.py` 901) also writes the status page to any path given, a network share included. The tests cited below show only that `status.json` and `status.html` go to the status folder.
+Verdict: **Verified** at `aa95153` ([Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs)). At `9c772d6` it failed, because `status --html PATH` wrote the page to any path given, a network share included ([ecosystem#50](https://github.com/svelderrainruiz/ecosystem/issues/50)). Since `aa95153` the concentrator refuses a path that would take the page off the laptop, and the fit criterion names the one extra copy that `--html` writes. Line numbers are those of `aa95153`; `b12cc68` and `aa95153` do not change `remote_script` or `concentrator.example.json`.
 
 | Condition | Evidence |
 |-----------|----------|
-| The workstation command runs only `systemctl is-active`, `systemctl list-units`, one loopback GET and `df`, and never restarts a service or connects to PostgreSQL. | `test_concentrator.py::TestWorkstation::test_the_remote_command_only_reads` (314–319). Inspection [I-056](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056-the-command-run-on-the-workstation): `collectors.remote_script("open-webui.service", 11434)` prints `echo @@owui; systemctl is-active open-webui.service; echo @@pg; systemctl list-units --type=service --all --no-legend --plain 'postgresql*'; echo @@ollama; curl -s --max-time 5 http://127.0.0.1:11434/api/version \|\| echo curl exit $?; echo; echo @@df; df -h /`. |
-| The status files are written only beside the local configuration. | **Fails.** `status --html PATH` (`concentrator/cli.py` 31–32) also writes the page to any path given; `TestCli` (901) passes `--html <dir>/copy.html` and does not assert against it. The default status folder alone is shown by `test_concentrator.py::TestConfig::test_paths_are_absolute_and_follow_localappdata_and_the_override` (101–102) and `TestCli::test_status_json_writes_both_files` (904–907). |
-| The committed example configuration holds no host name, address, user name or local path. | `test_concentrator.py::TestConfig::test_example_config_has_every_key_and_no_real_host` (125–132); `concentrator.example.json` holds only placeholders (`workstation`, `*.example`, `example-owner`, `example-user`). |
+| The workstation command runs only `systemctl is-active`, `systemctl list-units`, one loopback GET and `df`, and never restarts a service or connects to PostgreSQL. | `test_concentrator.py::TestWorkstation::test_the_remote_command_only_reads` (315: no `55432`; 316–317: no `restart`, `start`, `stop`, `enable`, `disable`, `rm`, `>`, `psql`, `tee`, `kill`, `sudo` or `-X POST`; 318–320: the `is-active`, loopback `curl` and `df -h /` parts). Inspection [I-056](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056-the-command-run-on-the-workstation), re-run at `aa95153` with the same output: `collectors.remote_script("open-webui.service", 11434)` prints `echo @@owui; systemctl is-active open-webui.service; echo @@pg; systemctl list-units --type=service --all --no-legend --plain 'postgresql*'; echo @@ollama; curl -s --max-time 5 http://127.0.0.1:11434/api/version \|\| echo curl exit $?; echo; echo @@df; df -h /`. |
+| The status files are written beside the local configuration. | `test_concentrator.py::TestConfig::test_paths_are_absolute_and_follow_localappdata_and_the_override` (101–102: the `status` folder beside `concentrator.json`); `TestCli::test_status_json_writes_both_files` (1002–1003: `status.json` and `status.html` in that folder; 1005: nothing else in it). |
+| `status --html PATH` writes one extra copy of the page, only where the operator names it. | `TestCli::test_status_json_writes_both_files` (999: `--html <folder>/copy.html`; 1004: the copy is there; 1005: the status folder holds only its two files); `TestCli::test_html_on_a_local_drive_outside_onedrive_is_written` (1058–1061: `--html <folder>/OneDrive-not/../copy.html` with `%OneDrive%` set to `<folder>/OneDrive`; 1062–1064: exit 0, the page at `<folder>/copy.html`, the two status files). `concentrator/cli.py` line 93 is the only write to the `--html` path, under `if args.html:` (92). |
+| … and is refused, with nothing written, on a UNC path. | `TestCli::test_html_on_a_unc_path_is_refused_and_nothing_is_written` (1020–1021: `\\server\share\status.html`, `//server/share/status.html` and `\\?\UNC\server\share\s.html`; 1022–1026: a local path that resolves to a UNC path; 1027: nothing at that path). Each goes through `refused` (1013: exit code 2 and nothing collected; 1014: no status folder; 1015–1016: one line, `HtmlPathError: --html … ; nothing was written`). Inspection [I-056c](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056c-the-html-copy-refused-on-a-real-network-drive-a-unc-path-and-onedrive) on the laptop: `--html \\127.0.0.1\<share>\status.html` exits 2 with "is a UNC path", and neither the page nor the status folder exists. |
+| … on a network drive. | `TestCli::test_html_on_a_network_drive_is_refused_and_nothing_is_written`, with `drive_type` replaced so that `Z:\` is `DRIVE_REMOTE` (1031–1032): `Z:\reports\status.html` and `z:/reports/status.html` (1033–1034), and a local path that resolves to `Z:` (1035–1039), each through `refused`; 1040–1042: `C:\` is not refused, and both roots were looked up; 1043: nothing at the local path. Inspection I-056c with Windows' own `GetDriveTypeW`: a share of the laptop mapped as `Y:` is drive type 4 and `C:\` is 3; `--html Y:\status.html` exits 2 with "is on Y:, a network drive", and neither the page nor the status folder exists. |
+| … or inside a OneDrive folder. | `TestCli::test_html_inside_a_onedrive_folder_is_refused_and_nothing_is_written` (1046–1051: for each of `%OneDrive%`, `%OneDriveCommercial%` and `%OneDriveConsumer%`, a path in its folder, and one that reaches it through `x/..` with the variable ending in a separator, each through `refused`; 1052: nothing but the test's own `Documents` folder is in it). Inspection I-056c: a path in the laptop's real `%OneDrive%` folder exits 2 with "is inside the OneDrive folder of %OneDrive%", and nothing is written. |
+| The committed example configuration holds no host name, address, user name or local path. | `TestConfig::test_example_config_has_every_key_and_no_real_host` (125–128: every URL host ends in `.example` or is `127.0.0.1`; 129: no IPv4 address; 130: no `@`; 131: no backslash; 132: every member under `example-owner/`). Inspection [I-056b](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056b-the-sensitive-string-scan) over the 20 lines of `concentrator.example.json` at `aa95153`: no hit for any of its five checks. |
+
+The verification method's inspection, the sensitive-string scan, is [I-056b](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-056b-the-sensitive-string-scan): over the 258 lines that `7413821..aa95153` adds, it finds none of the operator's host names, user names or addresses, no IPv4 address other than `127.0.0.1`, no e-mail address, no profile or home path and no URL host outside `.example`. `drive_type` counts every drive as local off Windows, so on the workstation the network-drive test runs with its replacement only. The workstation run at `aa95153` passed every one of these tests ([Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs)).
 
 ## SYS-REQ-057
 
@@ -666,7 +691,7 @@ True /x/nodejs
 
 ### I-053: an unknown reason is one line
 
-Row: [SYS-REQ-053](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-053). Ran on the workstation; exit code 0.
+Row: [SYS-REQ-053](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-053). Ran on the workstation at `9c772d6`, and again at `aa95153` with the same output; exit code 0.
 
 ```
 $ PYTHONPATH=. python3 -B ../inspect/i-053.py
@@ -689,9 +714,43 @@ Output:
 {"state": "unknown", "reason": "line one line two line three"}
 ```
 
+### I-053b: each value of the workstation section has its own state
+
+Row: [SYS-REQ-053](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-053). Ran on the workstation at `aa95153`; exit code 0. The first answer is the one quoted in [ecosystem#49](https://github.com/svelderrainruiz/ecosystem/issues/49).
+
+```
+$ PYTHONPATH=. python3 -B ../inspect/i-053b.py
+```
+
+`i-053b.py`:
+
+```python
+"""SYS-REQ-053: each value of the workstation section has its own state, for the answer of ecosystem#49 and two others."""
+import json
+
+from concentrator import collectors
+
+ANSWERS = {
+    "issue 49": "@@owui\n@@pg\n@@ollama\n{\"version\":\"0.9\"}\n@@df\nFilesystem Size Used Avail Use% Mounted\n/dev/sda1 100G 50G 50G 50% /\n",
+    "inactive": "@@owui\ninactive\n@@pg\npostgresql.service loaded failed failed PostgreSQL RDBMS\n@@ollama\ncurl exit 7\n@@df\n",
+    "active": "@@owui\nactive\n@@pg\npostgresql.service loaded active exited PostgreSQL RDBMS\n@@ollama\n{\"version\":\"0.12.3\"}\n"
+              "@@df\nFilesystem Size Used Avail Use% Mounted\n/dev/nvme0n1p2 1.8T 700G 1.1T 40% /\n",
+}
+for name, out in ANSWERS.items():
+    print(name, json.dumps(collectors.parse_remote(out)))
+```
+
+Output:
+
+```
+issue 49 {"owui_unit": {"state": "unknown", "reason": "no answer from systemctl is-active"}, "postgres": {"state": "unknown", "reason": "no postgresql unit"}, "ollama": {"state": "ok", "version": "0.9"}, "disk_root": {"state": "ok", "size": "100G", "used": "50G", "avail": "50G", "use": "50%"}}
+inactive {"owui_unit": {"state": "unknown", "reason": "systemctl is-active printed inactive, not active", "status": "inactive"}, "postgres": [{"state": "unknown", "reason": "postgresql.service is failed, not active", "unit": "postgresql.service", "active": "failed"}], "ollama": {"state": "unknown", "reason": "Ollama at 127.0.0.1:11434 on the workstation did not answer (curl exit 7: nothing answers on that port)"}, "disk_root": {"state": "unknown", "reason": "df -h / printed no usable line"}}
+active {"owui_unit": {"state": "ok", "status": "active"}, "postgres": [{"state": "ok", "unit": "postgresql.service", "active": "active"}], "ollama": {"state": "ok", "version": "0.12.3"}, "disk_root": {"state": "ok", "size": "1.8T", "used": "700G", "avail": "1.1T", "use": "40%"}}
+```
+
 ### I-056: the command run on the workstation
 
-Row: [SYS-REQ-056](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-056). Ran on the workstation; exit code 0.
+Row: [SYS-REQ-056](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-056). Ran on the workstation at `9c772d6`, and again at `aa95153` with the same output; exit code 0.
 
 ```
 $ PYTHONPATH=. python3 -B ../inspect/i-056.py
@@ -710,6 +769,128 @@ Output:
 
 ```
 echo @@owui; systemctl is-active open-webui.service; echo @@pg; systemctl list-units --type=service --all --no-legend --plain 'postgresql*'; echo @@ollama; curl -s --max-time 5 http://127.0.0.1:11434/api/version || echo curl exit $?; echo; echo @@df; df -h /
+```
+
+### I-056b: the sensitive-string scan
+
+Row: [SYS-REQ-056](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-056). Ran on the laptop in the branch's checkout; exit code 0. `SCAN_WORDS` held nine words: the laptop's host name, a part of the workstation's host name, the operator's user names on both hosts, the workstation's four IPv4 addresses (its SSH address among them) and one organisation name.
+
+```
+> $env:SCAN_WORDS='<the nine words>'; python -B ..\inspect\i-056b.py 7413821 aa95153
+```
+
+`i-056b.py`:
+
+```python
+"""SYS-REQ-056: the sensitive-string scan of the lines a change adds, and of the committed example configuration.
+
+Usage: python3 i-056b.py BASE HEAD. SCAN_WORDS holds the operator's real host names, user names and addresses, comma-separated;
+it is set only in the shell that runs the scan, so they are not published here. Each check prints its hits, then its count.
+"""
+import os
+import re
+import subprocess
+import sys
+
+base, head = sys.argv[1], sys.argv[2]
+words = [w for w in os.environ.get("SCAN_WORDS", "").split(",") if w]
+diff = subprocess.run(["git", "diff", "--unified=0", f"{base}..{head}"], capture_output=True, text=True, check=True).stdout
+added = [line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++")]
+example = subprocess.run(["git", "show", f"{head}:concentrator/concentrator.example.json"], capture_output=True, text=True,
+                         check=True).stdout.splitlines()
+ALLOWED_HOSTS = ("127.0.0.1", "localhost", "github.com", "api.github.com")
+CHECKS = {
+    "an operator word from SCAN_WORDS": lambda t: [w for w in words if w.lower() in t.lower()],
+    "an IPv4 address other than 127.0.0.1": lambda t: re.findall(r"\b(?!127\.0\.0\.1\b)\d{1,3}(?:\.\d{1,3}){3}\b", t),
+    "an e-mail address (systemd unit names such as postgresql@16-main.service excluded)":
+        lambda t: [m for m in re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", t) if not m.endswith(".service")],
+    "a profile or home path": lambda t: re.findall(r"(?i)[a-z]:[\\\\/]+users[\\\\/]|/home/|/Users/", t),
+    "a URL host outside .example": lambda t: [h for h in re.findall(r"https?://([^/:\s\"'`)]+)", t)
+                                             if not h.endswith(".example") and h not in ALLOWED_HOSTS],
+}
+print(f"{len(words)} operator words; {len(added)} added lines in {base}..{head}; {len(example)} lines in concentrator.example.json")
+for what, find in CHECKS.items():
+    for source, lines in (("added", added), ("example", example)):
+        hits = [hit for line in lines for hit in find(line)]
+        for hit in hits:
+            print(f"  {source}: {what}: {hit}")
+        print(f"{source}: {what}: {len(hits)}")
+```
+
+Output:
+
+```
+9 operator words; 258 added lines in 7413821..aa95153; 20 lines in concentrator.example.json
+added: an operator word from SCAN_WORDS: 0
+example: an operator word from SCAN_WORDS: 0
+added: an IPv4 address other than 127.0.0.1: 0
+example: an IPv4 address other than 127.0.0.1: 0
+added: an e-mail address (systemd unit names such as postgresql@16-main.service excluded): 0
+example: an e-mail address (systemd unit names such as postgresql@16-main.service excluded): 0
+added: a profile or home path: 0
+example: a profile or home path: 0
+added: a URL host outside .example: 0
+example: a URL host outside .example: 0
+```
+
+Without the exclusion, the e-mail check finds `postgresql@16-main.service` five times in the added test lines, a systemd unit name.
+
+### I-056c: the html copy refused on a real network drive, a UNC path and OneDrive
+
+Row: [SYS-REQ-056](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-056). Ran on the laptop (Windows, Python 3.14.4) at `aa95153`; exit code 0. `Y:` was mapped before it and removed after it with `net use Y: /delete`. The name of the laptop's share is replaced by `<share>` here, in the command, the script and the output; nothing else was changed.
+
+```
+> net use Y: \\127.0.0.1\<share> /persistent:no
+> $env:PYTHONPATH='.'; python -B ..\inspect\i-056c.py
+```
+
+`i-056c.py`:
+
+```python
+r"""SYS-REQ-056: `status --html` with Windows' real drive types, on the laptop.
+
+Before it: `net use Y: \\127.0.0.1\<share> /persistent:no` maps a share of the laptop itself as the network drive Y:.
+The configuration is a fresh one in a temporary folder; the OneDrive folder is shown as %OneDrive%."""
+import contextlib
+import io
+import json
+import os
+import pathlib
+import tempfile
+
+from concentrator import cli, config
+
+for root in ("C:\\", "Y:\\"):
+    print(f"drive_type({root!r}) = {cli.drive_type(root)}")
+onedrive = os.environ.get("OneDrive", "")
+targets = ["Y:\\status.html", "\\\\127.0.0.1\\<share>\\status.html", os.path.join(onedrive, "status.html")]
+with tempfile.TemporaryDirectory() as tmp:
+    cfg = pathlib.Path(tmp) / "concentrator.json"
+    cfg.write_text(json.dumps({"serve_port": 8799}), encoding="utf-8")
+    os.environ[config.CONFIG_ENV] = str(cfg)
+    for target in targets:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = cli.main(["status", "--html", target], out=io.StringIO(), collect_all=lambda c: 1 / 0)
+        shown = err.getvalue().replace(onedrive, "%OneDrive%").rstrip("\n")
+        print(f"exit {rc}: {shown}")
+        print(f"  target exists: {os.path.exists(target)}; status folder exists: {(pathlib.Path(tmp) / 'status').exists()}")
+    local = os.path.join(tmp, "copy.html")
+    print(f"html_refusal(<temporary folder>\\copy.html) = {cli.html_refusal(local)}")
+```
+
+Output:
+
+```
+drive_type('C:\\') = 3
+drive_type('Y:\\') = 4
+exit 2: HtmlPathError: --html Y:\status.html is on Y:, a network drive, so the page would leave the laptop; nothing was written
+  target exists: False; status folder exists: False
+exit 2: HtmlPathError: --html \\127.0.0.1\<share>\status.html is a UNC path (\\server\share), so the page would leave the laptop; nothing was written
+  target exists: False; status folder exists: False
+exit 2: HtmlPathError: --html %OneDrive%\status.html is inside the OneDrive folder of %OneDrive%, which syncs it off the laptop; nothing was written
+  target exists: False; status folder exists: False
+html_refusal(<temporary folder>\copy.html) = None
 ```
 
 ### I-057: kit verify on the released kit
