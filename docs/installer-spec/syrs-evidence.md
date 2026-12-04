@@ -114,11 +114,13 @@ Not shown: D, an install on the laptop from this build that leaves the entry at 
 
 ## SYS-REQ-053
 
-Verdict: **Verified**.
+Verdict: **fails; stays `specified`**. [ecosystem#49](https://github.com/svelderrainruiz/ecosystem/issues/49) tracks it.
+
+The six sections and the times are shown below, but "each value inside a section" is not: `parse_remote` (`concentrator/collectors.py` 322–345) returns `owui_unit` as a bare string, `postgres` as a list with no state, and `disk_root` with no state when it is fine. With an empty `@@owui` part it returns `"owui_unit": "no answer from systemctl is-active"` inside an `ok` section. The test cited for the first condition asserts only the six section states.
 
 | Condition | Evidence |
 |-----------|----------|
-| Each of the six sections, and each value inside a section, is `ok` or `unknown`. | `test_concentrator.py::TestCollectAll::test_a_crash_and_a_hang_become_unknown_and_never_stop_the_run` (479: the six collectors; 482: each state `ok` or `unknown`). |
+| Each of the six sections, and each value inside a section, is `ok` or `unknown`. | **Not shown for the values.** `test_concentrator.py::TestCollectAll::test_a_crash_and_a_hang_become_unknown_and_never_stop_the_run` (479: the six collectors; 482: each section state `ok` or `unknown`); no test walks the values, and the workstation section's values have no state (above). |
 | … with a one-line reason. | `test_concentrator.py::TestCollectAll::test_every_unknown_carries_a_reason` (553: no bare `unknown`). One line, by inspection on the workstation: `collectors.unknown("line one\nline two\r\n  line three")` prints `{"state": "unknown", "reason": "line one line two line three"}`. |
 | A collector that fails or exceeds its timeout makes only its own section `unknown`. | `test_concentrator.py::TestCollectAll` (480–482: a crash and a hang; 499–500: a late collector is `unknown`, another stays `ok`). |
 | Times are the laptop's local time, without `Z` or `UTC`. | `test_concentrator.py::TestCollectAll::test_times_are_local_hh_mm_ss_without_z_or_utc` (560–565); `TestMembers` (143–144). |

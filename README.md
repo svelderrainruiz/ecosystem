@@ -12,7 +12,7 @@ that repository's history. The paths are the same as there: `installer/`, `tests
 
 [`docs/installer-spec/syrs.md`](docs/installer-spec/syrs.md) is the system requirements specification (SyRS) of the
 ecosystem as a whole: its members, the one CPython version (3.14.4) of its hosts and CI, this repository's releases, the
-stakeholder site, the local AI personas and the zero-overage goal. It is a draft: 18 of its 66 rows are verified and 4
+stakeholder site, the local AI personas and the zero-overage goal. It is a draft: 17 of its 66 rows are verified and 4
 partly verified, with the evidence in [`syrs-evidence.md`](docs/installer-spec/syrs-evidence.md) (ecosystem#33).
 
 The SyRS specifies versioned releases of the Windows toolchain: immutable releases tagged `vX.Y.Z` from `v0.1.0`, each
