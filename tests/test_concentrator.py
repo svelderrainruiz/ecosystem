@@ -1065,6 +1065,10 @@ class TestCli(unittest.TestCase):
         self.assertFalse((self.dir / "missing").exists())
         (self.dir / "existing").mkdir()
         self.assertIn("is a folder, not a file", self.refused(self.dir / "existing"))
+        if os.name != "nt":
+            target = str(self.dir / "missing") + os.sep + ".." + os.sep + "copy.html"
+            self.assertIn("is in a folder that does not exist", self.refused(target))
+            self.assertFalse((self.dir / "copy.html").exists())
 
     @unittest.skipUnless(os.name == "nt", "the \\??\\ form of a drive path exists only on Windows")
     def test_html_through_nt_prefix_into_an_existing_folder_is_written(self):
