@@ -131,7 +131,8 @@ def html_refusal(target, env=None):
 def html_destination_problem(target):
     """Why the page cannot be written at `target` once `html_refusal` passed it, or None: the resolved destination is a
     folder, its folder does not exist, or the target exists but is not a file (a junction to a folder that is gone). The
-    folder is also checked as given, because on POSIX `realpath` drops `missing/..` as text while opening the file fails.
+    folder is also checked exactly as the write will open it, prefix included, because `realpath` drops `missing/..` on
+    POSIX, and `..` or a trailing dot or space on Windows, as text, while opening the path as given fails.
     A `\\\\?\\` or `\\??\\` path with a `.` or `..` part is refused: the check drops it, but Windows opens it as written.
     Asked before anything is collected, so a refusal leaves nothing written."""
     shown = collectors.one_line(target, SHOWN_PATH)
@@ -141,7 +142,7 @@ def html_destination_problem(target):
     resolved = _resolve(target)
     if os.path.isdir(resolved):
         return f"--html {shown} is a folder, not a file"
-    if not os.path.isdir(os.path.dirname(resolved)) or not os.path.isdir(os.path.dirname(_plain(target)) or os.curdir):
+    if not os.path.isdir(os.path.dirname(resolved)) or not os.path.isdir(os.path.dirname(target) or os.curdir):
         return f"--html {shown} is in a folder that does not exist"
     if os.path.lexists(_plain(target)) and not os.path.isfile(resolved):
         return f"--html {shown} exists but is not a file, such as a link to a folder that is gone"
