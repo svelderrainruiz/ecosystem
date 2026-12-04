@@ -143,4 +143,4 @@ Priority: M = must, S = should. Method: T = test, I = inspection, D = demonstrat
 | INST-REQ-097 | The operator's own-PC test shall be completed before the first partner joins (INFERRED). | INFERRED | S | I | INST-TC-051 |
 | INST-REQ-101 | The source repository's rules shall accept changes by pull request only, never run a pull request from a fork on any self-hosted runner, and name the operator as the only code owner. | D-R6-9 | M | I | INST-TC-057 |
 
-Requirement count: 103.
+Requirement count: 104.
