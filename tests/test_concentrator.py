@@ -1063,6 +1063,26 @@ class TestCli(unittest.TestCase):
     def test_html_into_a_missing_folder_is_refused_before_anything_is_written(self):
         self.assertIn("is in a folder that does not exist", self.refused(self.dir / "missing" / "copy.html"))
         self.assertFalse((self.dir / "missing").exists())
+        (self.dir / "existing").mkdir()
+        self.assertIn("is a folder, not a file", self.refused(self.dir / "existing"))
+
+    @unittest.skipUnless(os.name == "nt", "the \\??\\ form of a drive path exists only on Windows")
+    def test_html_through_nt_prefix_into_an_existing_folder_is_written(self):
+        clean = {k: v for k, v in os.environ.items() if k not in cli.ONEDRIVE_VARS}
+        (self.dir / "out").mkdir()
+        target = "\\??\\" + str((self.dir / "out").resolve()) + "\\nt.html"
+        with patch.dict("os.environ", clean, clear=True), patch.object(cli, "drive_type", lambda root: 3):
+            rc = cli.main(["status", "--html", target], out=Out(), collect_all=lambda c: sample_doc())
+        self.assertEqual(rc, 0)
+        self.assertEqual([p.name for p in (self.dir / "out").iterdir()], ["nt.html"])
+
+    def test_html_through_a_symlink_into_a_missing_folder_is_refused(self):
+        link = self.dir / "copy.html"
+        try:
+            os.symlink(self.dir / "missing" / "copy.html", link)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"cannot create a symlink here: {exc}")
+        self.assertIn("is in a folder that does not exist", self.refused(link))
 
     def test_html_on_a_network_drive_is_refused_and_nothing_is_written(self):
         roots = []

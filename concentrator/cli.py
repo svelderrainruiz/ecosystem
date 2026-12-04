@@ -125,11 +125,22 @@ def html_refusal(target, env=None):
     return None
 
 
+def html_destination_problem(target):
+    """Why the page cannot be written at `target` once `html_refusal` passed it, or None: the resolved destination is a
+    folder, or its folder does not exist. Asked before anything is collected, so a refusal leaves nothing written."""
+    shown = collectors.one_line(target, SHOWN_PATH)
+    resolved = _resolve(target)
+    if os.path.isdir(resolved):
+        return f"--html {shown} is a folder, not a file"
+    if not os.path.isdir(os.path.dirname(resolved)):
+        return f"--html {shown} is in a folder that does not exist"
+    return None
+
+
 def cmd_status(args, cfg, note, path, out, collect_all, visibility):
     if args.html:
         why = html_refusal(args.html)
-        if not why and not os.path.isdir(os.path.dirname(os.path.abspath(args.html))):
-            why = f"--html {collectors.one_line(args.html, SHOWN_PATH)} is in a folder that does not exist"
+        why = why or html_destination_problem(args.html)
         if why:
             _print(f"HtmlPathError: {collectors.one_line(why, 300)}; nothing was written\n", sys.stderr)
             return 2
