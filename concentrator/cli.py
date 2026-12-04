@@ -72,11 +72,12 @@ def _drive(text):
 
 def _resolve(text):
     """`text` resolved as a plain path: a `\\\\?\\C:\\…`, `\\\\.\\C:\\…` or `\\??\\C:\\…` path becomes `C:\\…` before and after
-    `realpath`, so that it compares with a OneDrive root."""
+    `realpath`, so that it compares with a OneDrive root. A missing file is allowed; a symlink loop or another resolution
+    error raises."""
     def plain(path):
         rest = _device_rest(path)
         return rest if rest is not None and _letter(rest) else path
-    return plain(os.path.realpath(os.path.abspath(plain(text))))
+    return plain(os.path.realpath(os.path.abspath(plain(text)), strict=os.path.ALLOW_MISSING))
 
 
 def _inside(child, root):

@@ -1045,6 +1045,14 @@ class TestCli(unittest.TestCase):
             self.assertIn("cannot be resolved (OSError)", self.refused(local))
         self.assertFalse(local.exists())
 
+    def test_html_through_a_symlink_loop_is_refused_before_anything_is_written(self):
+        loop = self.dir / "loop"
+        try:
+            os.symlink(loop, loop, target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"cannot create a symlink here: {exc}")
+        self.assertIn("cannot be resolved", self.refused(loop / "copy.html"))
+
     def test_html_on_a_network_drive_is_refused_and_nothing_is_written(self):
         roots = []
         remote = lambda root: roots.append(root) or (cli.DRIVE_REMOTE if root == "Z:\\" else 3)
