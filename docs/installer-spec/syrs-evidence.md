@@ -284,7 +284,7 @@ Verdict: **Verified**.
 
 ## SYS-REQ-066
 
-Verdict: **Partial**.
+Verdict: **fails; stays `specified`**. [ecosystem#31](https://github.com/svelderrainruiz/ecosystem/issues/31) tracks it.
 
 | Condition | Evidence |
 |-----------|----------|
@@ -302,9 +302,7 @@ Verdict: **Partial**.
 | The uninstaller removes the folder and its lock. | `test_concentrator_surfaces.py` (444–455, 499–501). |
 | D: the persona run on the laptop over the operator's canonical capture. | [#29](https://github.com/svelderrainruiz/ecosystem/pull/29), "Real persona run on the laptop", with `persona_canonical` on: `seriesHash … match=True`, `canonical: summary.txt SHA-256 e601a2cc…4ca6 matches the manifest`, `canonical question exit code: 0; answered: True`, `RESULT: PASS`. |
 
-Every condition of the fit criterion is shown.
-
-Not shown: the requirement's statement asks for findings "each citing its source by SHA-256", and the fit criterion does not test it. [ecosystem#31](https://github.com/svelderrainruiz/ecosystem/issues/31) records that in both real persona runs on #29 the model named the files but gave no SHA-256, while the run still printed `answered: True` and `RESULT: PASS`.
+Every condition of the fit criterion is shown, but the requirement does not hold: its statement asks for findings "each citing its source by SHA-256", and the fit criterion does not test it. [ecosystem#31](https://github.com/svelderrainruiz/ecosystem/issues/31) records that in both real persona runs on #29 the model named the files but gave no SHA-256, while the run still printed `answered: True` and `RESULT: PASS`.
 
 ## Batch 2 sources
 
