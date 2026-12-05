@@ -25,6 +25,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "tok-SECRET-0123456789"
+# JSON that parses to something other than an object, or does not parse.
+BAD_JSON = {"array": b"[]", "string": b'"x"', "number": b"1", "null": b"null", "invalid UTF-8": b'{"a": "\xff"}',
+            "too deeply nested": b"[" * 100000 + b"]" * 100000}
 GIT = shutil.which("git")
 
 
@@ -113,6 +116,7 @@ class FakeOpenWebUI:
         self.requests = []
         self.renames = []
         self.fail = None
+        self.raw = None
         self.api_key = False
         self.user_id = "u1"
         self.status_enabled = True
@@ -170,7 +174,16 @@ class FakeOpenWebUI:
                         return self.reply(401, {"detail": "Not authenticated"})
                     if fake.fail and fake.fail(method, url.path):
                         return self.reply(500, {"detail": f"boom {self.headers.get('Authorization')}"})
-                    code, result = fake.route(method, url.path, query, body, self.headers)
+                    raw = fake.raw(method, url.path) if fake.raw else None
+                    if raw is None:
+                        code, result = fake.route(method, url.path, query, body, self.headers)
+                if raw is not None:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
                 self.reply(code, result)
 
             def do_GET(self):
@@ -783,6 +796,72 @@ class TestOwuiDocSync(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("refusing to sync an empty bundle", output)
         self.assertEqual(self.fx.owui.requests, [])
+
+    def assert_failure_summary(self, code, summary, output):
+        self.assertEqual(code, 1, output)
+        self.assertIs(summary["ok"], False, output)
+        self.assertTrue(summary["error"], output)
+        self.assertNotIn("internal error", summary["error"], "the shape must be checked where the JSON is loaded")
+        self.assertNotIn("Traceback", output)
+        self.assertNotIn(TOKEN, output)
+
+    def test_a_malformed_manifest_ends_in_the_failure_summary(self):
+        self.fx.build()
+        path = self.fx.bundle / "manifest.json"
+        good = path.read_bytes()
+
+        def changed(change):
+            manifest = json.loads(good)
+            change(manifest)
+            return json.dumps(manifest).encode()
+
+        cases = {**BAD_JSON,
+                 "files not a list": changed(lambda m: m.update(files={"wiki_Home.md": {}})),
+                 "an entry not an object": changed(lambda m: m["files"].__setitem__(0, "wiki_Home.md")),
+                 "a name not a string": changed(lambda m: m["files"][0].update(name=["wiki_Home.md"])),
+                 "a name with a newline": changed(lambda m: m["files"][0].update(name=m["files"][0]["name"] + "\n")),
+                 "a sha256 not a string": changed(lambda m: m["files"][0].update(sha256=1)),
+                 "a source_url not a string": changed(lambda m: m["files"][0].update(source_url={"u": 1})),
+                 "sources not an object": changed(lambda m: m.update(sources=[])),
+                 "a wiki commit not a string": changed(lambda m: m["sources"]["wiki"].update(commit=1))}
+        for label, data in cases.items():
+            with self.subTest(manifest=label):
+                path.write_bytes(data)
+                self.assert_failure_summary(*self.fx.sync())
+                code, out, err = self.fx.run("build", "--out", self.fx.bundle, "--wiki-url", self.fx.wiki,
+                                             "--site-url", self.fx.site_url, "--timeout", 10)
+                self.assert_failure_summary(code, json.loads(out.strip().splitlines()[-1]), out + err)
+                self.assertEqual(path.read_bytes(), data, "build must leave a folder it cannot verify alone")
+        self.assertEqual(self.fx.owui.requests, [])
+
+    def test_a_malformed_api_answer_ends_in_the_failure_summary(self):
+        self.fx.build()
+        kb_id = self.fx.owui.add_kb("ecosystem-public")
+        self.fx.owui.add_file(kb_id, "x.md", b"x")
+        lists = ["/api/v1/knowledge/", f"/api/v1/knowledge/{kb_id}/files", "/api/v1/files/"]
+        shapes = {**BAD_JSON,
+                  "items not a list": {"items": "x", "total": 1},
+                  "an item not an object": {"items": [1], "total": 1},
+                  "an id not a string": {"items": [{"id": 5}], "total": 1},
+                  "meta not an object": {"items": [{"id": "a", "meta": []}], "total": 1},
+                  "a meta name not a string": {"items": [{"id": "a", "meta": {"name": ["n"]}}], "total": 1},
+                  "a hash not a string": {"items": [{"id": "a", "hash": {}}], "total": 1},
+                  "a total not a count": {"items": [{"id": "a"}], "total": "2"}}
+        for path in lists:
+            for label, shape in shapes.items():
+                with self.subTest(path=path, answer=label):
+                    body = shape if isinstance(shape, bytes) else json.dumps(shape).encode()
+                    self.fx.owui.requests.clear()
+                    self.fx.owui.raw = lambda method, got, path=path, body=body: (
+                        body if method == "GET" and got == path else None)
+                    self.assert_failure_summary(*self.fx.sync())
+                    self.assertEqual(self.writes(), [])
+        # An answer to a write: the processing status of a new upload.
+        self.fx.owui.raw = lambda method, got: b"[]" if got.endswith("/process/status") else None
+        self.fx.owui.kbs[kb_id]["files"].clear()
+        code, summary, output = self.fx.sync()
+        self.assert_failure_summary(code, summary, output)
+        self.assertIn("process/status: response is not a JSON object", output)
 
     def test_build_fails_on_a_missing_page(self):
         shutil.rmtree(self.fx.site / "b")

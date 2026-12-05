@@ -39,7 +39,8 @@ The Open WebUI base URL comes from `--base-url` or `OWUI_BASE_URL`; there is no 
 origin: an Open WebUI redirect to another scheme (https to http included), host or port is refused, not followed.
 Site requests never carry it. The last line on standard output is one JSON summary: `ok`, the counts `added`,
 `updated`, `removed`, `unchanged`, `relinked` and `reindexed`, `own_user_known`, `unlinked_left` and `name_differs`
-(count and files), and the source heads. Any failure exits 1.
+(count and files), and the source heads. Any failure exits 1 with `ok` false and an `error`, never a traceback:
+a manifest or Open WebUI answer of the wrong shape is refused where it is read.
 
 Python standard library only. Endpoints are those of Open WebUI 0.13.4 (routers/knowledge.py and routers/files.py).
 """
@@ -77,7 +78,8 @@ WIKI_SPECIAL = {"_sidebar", "_footer", "_header"}
 SITEMAPS = ("sitemap-index.xml", "sitemap-0.xml", "sitemap.xml")
 MAX_PAGES = 2000
 MAX_BYTES = 20 * 1024 * 1024
-NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.md$")
+NAME_RE = re.compile(r"[A-Za-z0-9._-]+\.md")
+SHA256_RE = re.compile(r"[0-9a-f]{64}")
 USER_AGENT = "owui-doc-sync/1 (ecosystem#64)"
 
 
@@ -595,27 +597,55 @@ def fetch_site(site_url, timeout):
 # ---------------------------------------------------------------- bundle
 
 
-def is_own_bundle(folder):
-    """True when folder holds a manifest.json this tool wrote: it parses and names this generator and schema."""
+def read_json(path):
+    """Parse a UTF-8 JSON file. Unreadable, non-UTF-8, invalid or too deeply nested JSON is a SyncError; the caller
+    checks the shape of what it gets."""
     try:
-        manifest = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    return (isinstance(manifest, dict) and manifest.get("generator") == GENERATOR
-            and manifest.get("schema") == MANIFEST_SCHEMA)
+        return json.loads(Path(path).read_bytes().decode("utf-8"))
+    except (OSError, ValueError, RecursionError) as error:
+        raise SyncError(f"cannot read {path}: {error}") from None
+
+
+def check_manifest(manifest, where):
+    """Check the shape of a bundle manifest; return its entries by name. Anything this tool would not have written
+    (not an object, another generator or schema, no files, an entry that is not an object, a name, source URL or
+    sha256 that is not a well-formed string, sources that are not objects of strings) is a SyncError."""
+    if not isinstance(manifest, dict):
+        raise SyncError(f"{where}: not a JSON object")
+    if manifest.get("schema") != MANIFEST_SCHEMA or manifest.get("generator") != GENERATOR:
+        raise SyncError(f"{where}: not a {GENERATOR} bundle with schema {MANIFEST_SCHEMA}")
+    if not isinstance(manifest.get("files"), list) or not manifest["files"]:
+        raise SyncError(f"{where}: no files; refusing to sync an empty bundle")
+    sources = manifest.get("sources", {})
+    if not isinstance(sources, dict):
+        raise SyncError(f"{where}: sources is not an object")
+    for kind, keys in (("wiki", ("url", "commit")), ("site", ("url", "fetched_at"))):
+        source = sources.get(kind, {})
+        if not isinstance(source, dict) or any(not isinstance(source.get(key, ""), str) for key in keys):
+            raise SyncError(f"{where}: sources.{kind} is not an object of strings")
+    entries = {}
+    for entry in manifest["files"]:
+        if not isinstance(entry, dict):
+            raise SyncError(f"{where}: a files entry is not an object")
+        name = entry.get("name")
+        if not isinstance(name, str) or not NAME_RE.fullmatch(name) or name in entries:
+            raise SyncError(f"{where}: bad or duplicate entry {name!r}")
+        if not isinstance(entry.get("source_url"), str) or not entry["source_url"]:
+            raise SyncError(f"{where}: entry {name!r} has no source_url string")
+        if not isinstance(entry.get("sha256"), str) or not SHA256_RE.fullmatch(entry["sha256"]):
+            raise SyncError(f"{where}: entry {name!r} has no sha256 string")
+        entries[name] = entry
+    return entries
 
 
 def bundle_names(folder):
     """The file names an existing bundle may hold (its manifest and the files it lists), or None if folder holds no
-    manifest this tool wrote."""
-    if not is_own_bundle(folder):
+    well-formed manifest this tool wrote."""
+    try:
+        entries = check_manifest(read_json(folder / MANIFEST), folder / MANIFEST)
+    except SyncError:
         return None
-    manifest = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
-    entries = manifest.get("files")
-    if not isinstance(entries, list):
-        return None
-    names = {entry.get("name") for entry in entries if isinstance(entry, dict)}
-    return {name for name in names if isinstance(name, str) and name and Path(name).name == name} | {MANIFEST}
+    return set(entries) | {MANIFEST}
 
 
 def check_out(out):
@@ -716,27 +746,21 @@ def build(out, wiki_url, site_url, timeout):
 def load_bundle(bundle):
     """Read and check a bundle: every file is in the manifest with its sha256, and there is no other file."""
     bundle = Path(bundle)
+    manifest = read_json(bundle / MANIFEST)
+    entries = check_manifest(manifest, bundle / MANIFEST)
     try:
-        manifest = json.loads((bundle / MANIFEST).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise SyncError(f"cannot read {bundle / MANIFEST}: {error}") from error
-    if manifest.get("schema") != MANIFEST_SCHEMA or manifest.get("generator") != GENERATOR:
-        raise SyncError(f"{bundle / MANIFEST}: not a {GENERATOR} bundle with schema {MANIFEST_SCHEMA}")
-    entries = {}
-    if not isinstance(manifest.get("files"), list) or not manifest["files"]:
-        raise SyncError(f"{bundle / MANIFEST}: no files; refusing to sync an empty bundle")
-    for entry in manifest["files"]:
-        name = entry.get("name", "") if isinstance(entry, dict) else ""
-        if not NAME_RE.match(name) or name in entries or not entry.get("source_url"):
-            raise SyncError(f"{bundle / MANIFEST}: bad or duplicate entry {name!r}")
-        entries[name] = entry
-    present = {path.name for path in bundle.iterdir() if path.name != MANIFEST}
+        present = {path.name for path in bundle.iterdir() if path.name != MANIFEST}
+    except OSError as error:
+        raise SyncError(f"cannot list {bundle}: {error}") from None
     if present != set(entries):
         extra, missing = sorted(present - set(entries)), sorted(set(entries) - present)
         raise SyncError(f"bundle {bundle} does not match its manifest: extra {extra}, missing {missing}")
     files = {}
     for name, entry in entries.items():
-        data = (bundle / name).read_bytes()
+        try:
+            data = (bundle / name).read_bytes()
+        except OSError as error:
+            raise SyncError(f"cannot read bundle file {name}: {error}") from None
         if sha256_bytes(data) != entry["sha256"]:
             raise SyncError(f"bundle file {name}: sha256 does not match the manifest")
         files[name] = (data, entry)
@@ -823,17 +847,31 @@ class OpenWebUI:
             raise SyncError(self.redact(f"{method} {path}: {getattr(error, 'reason', error)}")) from None
         try:
             return json.loads(data) if data else None
-        except ValueError:
+        except (ValueError, RecursionError):
             raise SyncError(f"{method} {path}: response is not JSON") from None
 
+    def request_object(self, method, path, body=None, content_type="application/json"):
+        """request() for an endpoint that answers with a JSON object; any other answer is a SyncError."""
+        result = self.request(method, path, body, content_type)
+        if not isinstance(result, dict):
+            raise SyncError(f"{method} {path}: response is not a JSON object")
+        return result
+
     def paged(self, path):
+        """Every item of a paged list ({"items": [...], "total": n}, knowledge.py:176-224 and 1374, files.py:524-544),
+        each checked with check_item."""
         items, page = [], 1
         while True:
             separator = "&" if "?" in path else "?"
-            result = self.request("GET", f"{path}{separator}page={page}")
-            batch = (result or {}).get("items") or []
-            items.extend(batch)
-            if not batch or len(items) >= int((result or {}).get("total") or 0):
+            where = f"GET {path}{separator}page={page}"
+            result = self.request_object("GET", f"{path}{separator}page={page}")
+            batch, total = result.get("items", []), result.get("total", 0)
+            if not isinstance(batch, list):
+                raise SyncError(f"{where}: items is not a list")
+            if not isinstance(total, int) or isinstance(total, bool) or total < 0:
+                raise SyncError(f"{where}: total is not a count")
+            items.extend(check_item(item, where) for item in batch)
+            if not batch or len(items) >= total:
                 return items
             page += 1
             if page > 10000:
@@ -881,14 +919,13 @@ class OpenWebUI:
         ])
         result = self.request("POST", "/api/v1/files/?process=true&process_in_background=false", body,
                               f"multipart/form-data; boundary={boundary}")
-        if not isinstance(result, dict) or not result.get("id"):
+        if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not result["id"]:
             raise SyncError(f"upload of {name}: no file id in the response")
         return result["id"], self.process_status(result["id"])
 
     def process_status(self, file_id):
         """`completed` once the file's text is extracted and indexed (files.py:663-712, retrieval.py:1669)."""
-        return (self.request("GET", f"/api/v1/files/{urllib.parse.quote(file_id)}/process/status") or {}).get(
-            "status")
+        return self.request_object("GET", f"/api/v1/files/{urllib.parse.quote(file_id)}/process/status").get("status")
 
     def add_file(self, kb_id, file_id):
         self.request("POST", f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/file/add", {"file_id": file_id})
@@ -905,6 +942,23 @@ class OpenWebUI:
 
     def files(self):
         return self.paged("/api/v1/files/?content=false")
+
+
+def check_item(item, where):
+    """Check a Knowledge base or file record from a list before anything reads it: an object with a non-empty string
+    id, string-or-null name, filename, hash and user_id, and a meta that is null or an object with a string-or-null
+    name and file_hash. meta.data may be anything: remote_hash and ours read it only when it is an object. 0.13.4
+    sends no other shapes (models/files.py:52-102, models/knowledge.py:83-97 and 183-192)."""
+    if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"]:
+        raise SyncError(f"{where}: an item is not an object with a string id")
+    meta = item.get("meta")
+    if meta is not None and not isinstance(meta, dict):
+        raise SyncError(f"{where}: item {item['id']!r} has a meta that is not an object")
+    for record, key in ((item, "name"), (item, "filename"), (item, "hash"), (item, "user_id"), (meta or {}, "name"),
+                        (meta or {}, "file_hash")):
+        if record.get(key) is not None and not isinstance(record[key], str):
+            raise SyncError(f"{where}: item {item['id']!r} has a {key} that is not a string")
+    return item
 
 
 def remote_name(item):
@@ -1032,8 +1086,8 @@ def sync(client, files, kb_name, dry_run, summary):
         return
     if not kb_id:
         created = client.create_knowledge(kb_name)
-        kb_id = (created or {}).get("id")
-        if not kb_id:
+        kb_id = created.get("id") if isinstance(created, dict) else None
+        if not isinstance(kb_id, str) or not kb_id:
             raise SyncError(f"creating Knowledge base {kb_name!r}: no id in the response")
         summary.update(kb_id=kb_id, created=True)
         log(f"created Knowledge base {kb_name!r} ({kb_id})")
@@ -1105,6 +1159,9 @@ def do_sync(args, bundle):
     except SyncError as error:
         summary["error"] = client.redact(str(error))
         raise SyncError(summary["error"]) from None
+    except Exception as error:  # fail closed: a bug or an unexpected answer still ends in the JSON summary
+        summary["error"] = client.redact(f"internal error: {type(error).__name__}: {error}")
+        raise SyncError(summary["error"]) from None
     finally:
         print(json.dumps(summary, sort_keys=True), flush=True)
         args.reported = True
@@ -1156,10 +1213,11 @@ def main(argv=None):
                 bundle = Path(workdir) / "bundle"
                 build(bundle, args.wiki_url, args.site_url, args.timeout)
                 do_sync(args, bundle)
-    except SyncError as error:
-        log(f"error: {error}")
+    except Exception as error:  # fail closed: any failure ends in the JSON summary and a non-zero exit, no traceback
+        message = str(error) if isinstance(error, SyncError) else f"internal error: {type(error).__name__}: {error}"
+        log(f"error: {message}")
         if not args.reported:
-            print(json.dumps({"ok": False, "error": str(error)}, sort_keys=True), flush=True)
+            print(json.dumps({"ok": False, "error": message}, sort_keys=True), flush=True)
         return 1
     return 0
 
