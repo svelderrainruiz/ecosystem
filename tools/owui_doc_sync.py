@@ -1,0 +1,767 @@
+#!/usr/bin/env python3
+"""owui-doc-sync (ecosystem#64): keep one Open WebUI Knowledge base equal to the ecosystem wiki and the published
+pages of ecosystem-site (SYS-REQ-041, SYS-REQ-042; decision D11 of Open Issue 5 in docs/installer-spec/syrs.md).
+
+  python tools/owui_doc_sync.py build --out DIR
+  python tools/owui_doc_sync.py sync --bundle DIR --base-url URL [--token-file FILE] [--kb NAME] [--dry-run]
+  python tools/owui_doc_sync.py run --base-url URL [--token-file FILE] [--kb NAME] [--dry-run]
+
+`build` fetches the two public sources and writes a bundle folder: one Markdown file per source page and
+`manifest.json`, which traces every file to its page (the wiki page URL and the wiki commit, or the site page URL and
+the fetch time) with the file's sha256. The wiki is a shallow `git clone` of its head; only `.md` and `.markdown` pages
+count, and the special pages `_Sidebar`, `_Footer` and `_Header` do not. The site's pages come from its sitemap
+(`sitemap-index.xml`, else `sitemap-0.xml`, else `sitemap.xml`), or from a crawl of its same-origin links when it has
+none; each page's `<main>` (or `<body>`) becomes plain Markdown text, without nav, header, footer, script and style.
+Each file starts with `Source: <page URL>`, and nothing else in it depends on the run, so an unchanged page gives the
+same bytes and the same sha256.
+
+`sync` makes the Knowledge base named `--kb` (default `ecosystem-public`) hold exactly the bundle's files: it creates
+the Knowledge base if no Knowledge base has that name, uploads a file that is new, replaces one whose sha256 changed
+(upload and link the new file, then unlink and delete the old one), and removes every file whose page is gone or that
+is not from the bundle. It reads and writes only that Knowledge base. `--dry-run` reads the Knowledge base and prints
+the plan, and writes nothing. `run` is `build` into a temporary folder, then `sync`.
+
+The Open WebUI base URL comes from `--base-url` or `OWUI_BASE_URL`; there is no default. The API token is read from
+`--token-file` (default `/etc/owui-commander.token`) and is never printed. The last line on standard output is one JSON
+summary: `ok`, the counts `added`, `updated`, `removed` and `unchanged`, and the source heads. Any failure exits 1.
+
+Python standard library only. Endpoints are those of Open WebUI 0.13.4 (routers/knowledge.py and routers/files.py).
+"""
+import argparse
+import datetime
+import hashlib
+import html.parser
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+DEFAULT_WIKI_URL = "https://github.com/svelderrainruiz/ecosystem.wiki.git"
+DEFAULT_SITE_URL = "https://svelderrainruiz.github.io/ecosystem-site/"
+DEFAULT_KB = "ecosystem-public"
+DEFAULT_TOKEN_FILE = "/etc/owui-commander.token"
+DEFAULT_TIMEOUT = 120.0
+KB_DESCRIPTION = ("Built only from the ecosystem GitHub wiki and ecosystem-site's published pages by owui-doc-sync "
+                  "(SYS-REQ-041, SYS-REQ-042).")
+MANIFEST = "manifest.json"
+MANIFEST_SCHEMA = "owui-doc-sync/bundle@1"
+MARKER = "owui_doc_sync"
+WIKI_EXTENSIONS = (".md", ".markdown")
+WIKI_SPECIAL = {"_sidebar", "_footer", "_header"}
+SITEMAPS = ("sitemap-index.xml", "sitemap-0.xml", "sitemap.xml")
+MAX_PAGES = 2000
+MAX_BYTES = 20 * 1024 * 1024
+NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.md$")
+USER_AGENT = "owui-doc-sync/1 (ecosystem#64)"
+
+
+class SyncError(Exception):
+    pass
+
+
+def log(message):
+    print(f"owui-doc-sync: {message}", file=sys.stderr, flush=True)
+
+
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def sha256_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def safe_name(prefix, parts):
+    stem = "__".join(re.sub(r"[^A-Za-z0-9._-]", "_", part) for part in parts if part) or "index"
+    return f"{prefix}_{stem}.md"
+
+
+def normalise_text(text):
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.rstrip() for line in text.split("\n")]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip("\n") + "\n"
+
+
+def page_document(source_url, body):
+    return normalise_text(f"Source: {source_url}\n\n{body}").encode("utf-8")
+
+
+# ---------------------------------------------------------------- wiki
+
+
+def wiki_page_base(wiki_url):
+    if wiki_url.endswith(".wiki.git"):
+        return wiki_url[: -len(".wiki.git")] + "/wiki/"
+    return wiki_url.rstrip("/") + "/"
+
+
+def run_git(args, timeout, cwd=None):
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    try:
+        result = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError as error:
+        raise SyncError("git is not on PATH") from error
+    except subprocess.TimeoutExpired as error:
+        raise SyncError(f"git {args[0]} timed out after {timeout:g} s") from error
+    if result.returncode != 0:
+        raise SyncError(f"git {args[0]} failed (exit {result.returncode}): {result.stderr.strip()[:500]}")
+    return result.stdout
+
+
+def fetch_wiki(wiki_url, workdir, timeout):
+    """Shallow-clone the wiki head; return (commit, [(name, document bytes, record)])."""
+    clone = Path(workdir) / "wiki"
+    run_git(["clone", "--quiet", "--depth", "1", "--no-tags", wiki_url, str(clone)], timeout)
+    commit = run_git(["rev-parse", "HEAD"], timeout, cwd=clone).strip()
+    base = wiki_page_base(wiki_url)
+    pages = []
+    for path in sorted(clone.rglob("*")):
+        rel = path.relative_to(clone)
+        if rel.parts[0] == ".git" or not path.is_file() or path.suffix.lower() not in WIKI_EXTENSIONS:
+            continue
+        if path.stem.lower() in WIKI_SPECIAL:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as error:
+            raise SyncError(f"wiki page {rel.as_posix()} is not UTF-8") from error
+        source_url = base + urllib.parse.quote(path.stem)
+        name = safe_name("wiki", [*rel.parent.parts, path.stem])
+        record = {"source_type": "wiki", "source_url": source_url, "wiki_path": rel.as_posix(),
+                  "wiki_commit": commit}
+        pages.append((name, page_document(source_url, text), record))
+    return commit, pages
+
+
+# ---------------------------------------------------------------- site
+
+
+def http_get(url, timeout):
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            data = response.read(MAX_BYTES + 1)
+            if len(data) > MAX_BYTES:
+                raise SyncError(f"GET {url}: more than {MAX_BYTES} bytes")
+            charset = response.headers.get_content_charset() or "utf-8"
+            return response.status, response.headers.get_content_type(), data, charset
+    except urllib.error.HTTPError as error:
+        error.close()
+        return error.code, "", b"", "utf-8"
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
+        raise SyncError(f"GET {url}: {getattr(error, 'reason', error)}") from error
+
+
+def under_site(url, site_url):
+    parts = urllib.parse.urlsplit(url)
+    return (urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")).startswith(site_url)
+            and not parts.query)
+
+
+def xml_locs(data, url):
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as error:
+        raise SyncError(f"{url} is not valid XML: {error}") from error
+    kind = root.tag.rsplit("}", 1)[-1]
+    locs = [(el.text or "").strip() for el in root.iter() if el.tag.rsplit("}", 1)[-1] == "loc"]
+    return kind, [loc for loc in locs if loc]
+
+
+def discover_site_pages(site_url, timeout):
+    """Return (method, sorted page URLs) from the sitemap, or from a crawl when the site has no sitemap."""
+    for sitemap in SITEMAPS:
+        url = site_url + sitemap
+        status, _type, data, _charset = http_get(url, timeout)
+        if status == 404:
+            continue
+        if status != 200:
+            raise SyncError(f"GET {url}: HTTP {status}")
+        pages, queue, seen = set(), [url], set()
+        while queue:
+            current = queue.pop(0)
+            if current in seen:
+                continue
+            seen.add(current)
+            if current != url:
+                status, _type, data, _charset = http_get(current, timeout)
+                if status != 200:
+                    raise SyncError(f"GET {current}: HTTP {status}")
+            kind, locs = xml_locs(data, current)
+            for loc in locs:
+                if not under_site(loc, site_url):
+                    continue
+                if kind == "sitemapindex":
+                    queue.append(loc)
+                else:
+                    pages.add(loc)
+        if not pages:
+            raise SyncError(f"{url} lists no page of {site_url}")
+        return f"sitemap:{sitemap}", sorted(pages)
+    return "crawl", crawl_site(site_url, timeout)
+
+
+class LinkParser(html.parser.HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            href = dict(attrs).get("href")
+            if href:
+                self.links.append(href)
+
+
+def crawl_site(site_url, timeout):
+    pages, queue, seen = [], [site_url], {site_url}
+    while queue:
+        url = queue.pop(0)
+        status, content_type, data, charset = http_get(url, timeout)
+        if status != 200:
+            raise SyncError(f"GET {url}: HTTP {status}")
+        if content_type != "text/html":
+            continue
+        pages.append(url)
+        if len(pages) > MAX_PAGES:
+            raise SyncError(f"crawl of {site_url} found more than {MAX_PAGES} pages")
+        parser = LinkParser()
+        parser.feed(data.decode(charset, errors="replace"))
+        parser.close()
+        for href in parser.links:
+            link = urllib.parse.urldefrag(urllib.parse.urljoin(url, href))[0]
+            parts = urllib.parse.urlsplit(link)
+            suffix = Path(parts.path).suffix.lower()
+            if suffix not in ("", ".html", ".htm") or not under_site(link, site_url) or link in seen:
+                continue
+            seen.add(link)
+            queue.append(link)
+    return sorted(pages)
+
+
+class HTMLToText(html.parser.HTMLParser):
+    """Plain Markdown-ish text of a page: the `<main>` element if there is one, else the whole body."""
+
+    SKIP_TAGS = {"script", "style", "nav", "noscript", "svg", "template", "button", "select", "footer", "iframe",
+                 "canvas", "head", "form", "dialog"}
+    SKIP_CLASSES = {"sl-anchor-link"}
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+    BLOCK = {"p", "div", "section", "article", "main", "table", "ul", "ol", "blockquote", "dl", "dt", "dd", "figure",
+             "figcaption", "details", "summary", "aside", "body", "hr"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.all_parts, self.main_parts = [], []
+        self.main_depth = 0
+        self.main_seen = False
+        self.skip_tag, self.skip_nest = None, 0
+        self.pre = 0
+        self.lists = 0
+        self.title = []
+        self.in_title = False
+
+    def emit(self, text):
+        self.all_parts.append(text)
+        if self.main_depth:
+            self.main_parts.append(text)
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "title":
+            self.in_title = True
+        if self.skip_tag:
+            if tag == self.skip_tag and tag not in self.VOID:
+                self.skip_nest += 1
+            return
+        attributes = dict(attrs)
+        classes = set((attributes.get("class") or "").split())
+        hidden = "hidden" in attributes or attributes.get("aria-hidden") == "true"
+        page_header = tag == "header" and not self.main_depth
+        if (tag in self.SKIP_TAGS or page_header or classes & self.SKIP_CLASSES or hidden) and tag not in self.VOID:
+            self.skip_tag, self.skip_nest = tag, 1
+            return
+        if tag == "main":
+            self.main_depth += 1
+            self.main_seen = True
+        if tag == "pre":
+            self.pre += 1
+            if self.pre == 1:
+                self.emit("\n\n```\n")
+        elif self.pre:
+            if tag in self.BLOCK or tag == "br":
+                self.pre_break()
+        elif re.fullmatch(r"h[1-6]", tag):
+            self.emit("\n\n" + "#" * int(tag[1]) + " ")
+        elif tag == "li":
+            self.emit("\n" + "  " * max(self.lists - 1, 0) + "- ")
+        elif tag in ("ul", "ol"):
+            self.lists += 1
+            self.emit("\n")
+        elif tag == "br":
+            self.emit("\n")
+        elif tag == "code":
+            self.emit("`")
+        elif tag == "tr":
+            self.emit("\n|")
+        elif tag in ("td", "th"):
+            self.emit(" ")
+        elif tag in self.BLOCK:
+            self.emit("\n\n")
+
+    def handle_startendtag(self, tag, attrs):
+        if not self.skip_tag and tag == "br":
+            if self.pre:
+                self.pre_break()
+            else:
+                self.emit("\n")
+
+    def pre_break(self):
+        last = next((part for part in reversed(self.all_parts) if part), "")
+        if not last.endswith(("\x00", "\n")):
+            self.emit("\x00")
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self.in_title = False
+        if self.skip_tag:
+            if tag == self.skip_tag:
+                self.skip_nest -= 1
+                if self.skip_nest == 0:
+                    self.skip_tag = None
+            return
+        if tag == "pre":
+            self.pre = max(self.pre - 1, 0)
+            if not self.pre:
+                self.emit("\n```\n\n")
+        elif self.pre:
+            pass
+        elif re.fullmatch(r"h[1-6]", tag):
+            self.emit("\n\n")
+        elif tag in ("ul", "ol"):
+            self.lists = max(self.lists - 1, 0)
+            self.emit("\n")
+        elif tag == "code":
+            self.emit("`")
+        elif tag in ("td", "th"):
+            self.emit(" |")
+        elif tag in self.BLOCK:
+            self.emit("\n\n")
+        if tag == "main" and self.main_depth:
+            self.emit("\n")
+            self.main_depth -= 1
+
+    def handle_data(self, data):
+        if self.in_title:
+            self.title.append(data)
+        if self.skip_tag:
+            return
+        if self.pre:
+            self.emit(data.replace("\n", "\x00"))
+        else:
+            self.emit(re.sub(r"\s+", " ", data))
+
+    def text(self):
+        raw = "".join(self.main_parts if self.main_seen else self.all_parts)
+        lines = []
+        for line in raw.split("\n"):
+            if "\x00" in line:
+                lines.extend(line.split("\x00"))
+            else:
+                lines.append(re.sub(r" {2,}", " ", line).strip() if not line.lstrip().startswith("- ")
+                             else re.sub(r"(?<=\S) {2,}", " ", line.rstrip()))
+        return normalise_text("\n".join(lines))
+
+
+def html_to_text(markup):
+    parser = HTMLToText()
+    parser.feed(markup)
+    parser.close()
+    return " ".join("".join(parser.title).split()), parser.text()
+
+
+def fetch_site(site_url, timeout):
+    method, urls = discover_site_pages(site_url, timeout)
+    pages = []
+    for url in urls:
+        status, content_type, data, charset = http_get(url, timeout)
+        if status != 200:
+            raise SyncError(f"GET {url}: HTTP {status}")
+        if content_type != "text/html":
+            raise SyncError(f"GET {url}: {content_type or 'no content type'}, not text/html")
+        fetched_at = utc_now()
+        _title, text = html_to_text(data.decode(charset, errors="replace"))
+        rel = urllib.parse.unquote(urllib.parse.urlsplit(url).path[len(urllib.parse.urlsplit(site_url).path):])
+        parts = [part for part in rel.split("/") if part]
+        if parts and parts[-1].lower() in ("index.html", "index.htm"):
+            parts.pop()
+        elif parts and parts[-1].lower().endswith((".html", ".htm")):
+            parts[-1] = parts[-1].rsplit(".", 1)[0]
+        record = {"source_type": "site", "source_url": url, "fetched_at": fetched_at}
+        pages.append((safe_name("site", parts), page_document(url, text), record))
+    return method, pages
+
+
+# ---------------------------------------------------------------- bundle
+
+
+def write_bundle(out, wiki, site):
+    out = Path(out)
+    if out.exists() and any(out.iterdir()) and not (out / MANIFEST).is_file():
+        raise SyncError(f"{out} is not empty and holds no {MANIFEST}; refusing to replace it")
+    files = []
+    seen = {}
+    for name, data, record in [*wiki["pages"], *site["pages"]]:
+        if name in seen:
+            raise SyncError(f"two pages map to the bundle file {name}: {seen[name]} and {record['source_url']}")
+        seen[name] = record["source_url"]
+        files.append((name, data, record))
+    staging = out.with_name(out.name + ".partial")
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir(parents=True)
+    entries = []
+    for name, data, record in sorted(files, key=lambda item: item[0]):
+        (staging / name).write_bytes(data)
+        entries.append({"name": name, **record, "sha256": sha256_bytes(data), "size": len(data)})
+    manifest = {
+        "schema": MANIFEST_SCHEMA,
+        "generated_at": utc_now(),
+        "sources": {
+            "wiki": {"url": wiki["url"], "commit": wiki["commit"], "pages": len(wiki["pages"])},
+            "site": {"url": site["url"], "discovery": site["method"], "fetched_at": site["fetched_at"],
+                     "pages": len(site["pages"])},
+        },
+        "files": entries,
+    }
+    (staging / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8",
+                                    newline="\n")
+    if out.exists():
+        shutil.rmtree(out)
+    staging.rename(out)
+    return manifest
+
+
+def build(out, wiki_url, site_url, timeout):
+    if not site_url.endswith("/"):
+        site_url += "/"
+    with tempfile.TemporaryDirectory(prefix="owui-doc-sync-") as workdir:
+        log(f"fetching wiki {wiki_url}")
+        commit, wiki_pages = fetch_wiki(wiki_url, workdir, timeout)
+    log(f"fetching site {site_url}")
+    site_started = utc_now()
+    method, site_pages = fetch_site(site_url, timeout)
+    manifest = write_bundle(
+        out,
+        {"url": wiki_url, "commit": commit, "pages": wiki_pages},
+        {"url": site_url, "method": method, "fetched_at": site_started, "pages": site_pages},
+    )
+    log(f"bundle {out}: {len(wiki_pages)} wiki pages at {commit[:12]}, {len(site_pages)} site pages ({method})")
+    return manifest
+
+
+def load_bundle(bundle):
+    """Read and check a bundle: every file is in the manifest with its sha256, and there is no other file."""
+    bundle = Path(bundle)
+    try:
+        manifest = json.loads((bundle / MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise SyncError(f"cannot read {bundle / MANIFEST}: {error}") from error
+    if manifest.get("schema") != MANIFEST_SCHEMA:
+        raise SyncError(f"{bundle / MANIFEST}: schema is not {MANIFEST_SCHEMA}")
+    entries = {}
+    for entry in manifest.get("files", []):
+        name = entry.get("name", "")
+        if not NAME_RE.match(name) or name in entries or not entry.get("source_url"):
+            raise SyncError(f"{bundle / MANIFEST}: bad or duplicate entry {name!r}")
+        entries[name] = entry
+    present = {path.name for path in bundle.iterdir() if path.name != MANIFEST}
+    if present != set(entries):
+        extra, missing = sorted(present - set(entries)), sorted(set(entries) - present)
+        raise SyncError(f"bundle {bundle} does not match its manifest: extra {extra}, missing {missing}")
+    files = {}
+    for name, entry in entries.items():
+        data = (bundle / name).read_bytes()
+        if sha256_bytes(data) != entry["sha256"]:
+            raise SyncError(f"bundle file {name}: sha256 does not match the manifest")
+        files[name] = (data, entry)
+    return manifest, files
+
+
+# ---------------------------------------------------------------- Open WebUI
+
+
+class OpenWebUI:
+    """The Open WebUI 0.13.4 Knowledge and Files endpoints that the sync uses (see the README)."""
+
+    def __init__(self, base_url, token, timeout):
+        self.base_url = base_url.rstrip("/")
+        self._token = token
+        self.timeout = timeout
+
+    def redact(self, text):
+        return text.replace(self._token, "***") if self._token else text
+
+    def request(self, method, path, body=None, content_type="application/json"):
+        headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json", "User-Agent": USER_AGENT}
+        if body is not None and content_type == "application/json":
+            body = json.dumps(body).encode("utf-8")
+        if body is not None:
+            headers["Content-Type"] = content_type
+        request = urllib.request.Request(self.base_url + path, data=body, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                data = response.read()
+        except urllib.error.HTTPError as error:
+            with error:
+                detail = error.read(500).decode("utf-8", errors="replace")
+            raise SyncError(self.redact(f"{method} {path}: HTTP {error.code}: {detail}")) from None
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            raise SyncError(self.redact(f"{method} {path}: {getattr(error, 'reason', error)}")) from None
+        try:
+            return json.loads(data) if data else None
+        except ValueError:
+            raise SyncError(f"{method} {path}: response is not JSON") from None
+
+    def paged(self, path):
+        items, page = [], 1
+        while True:
+            separator = "&" if "?" in path else "?"
+            result = self.request("GET", f"{path}{separator}page={page}")
+            batch = (result or {}).get("items") or []
+            items.extend(batch)
+            if not batch or len(items) >= int((result or {}).get("total") or 0):
+                return items
+            page += 1
+            if page > 10000:
+                raise SyncError(f"GET {path}: too many pages")
+
+    def knowledge_bases(self):
+        return self.paged("/api/v1/knowledge/")
+
+    def create_knowledge(self, name):
+        return self.request("POST", "/api/v1/knowledge/create", {"name": name, "description": KB_DESCRIPTION})
+
+    def knowledge_files(self, kb_id):
+        return self.paged(f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/files")
+
+    def upload(self, name, data, metadata):
+        boundary = uuid.uuid4().hex
+        body = b"".join([
+            f"--{boundary}\r\n".encode(),
+            b'Content-Disposition: form-data; name="metadata"\r\n\r\n',
+            json.dumps(metadata).encode("utf-8"), b"\r\n",
+            f"--{boundary}\r\n".encode(),
+            f'Content-Disposition: form-data; name="file"; filename="{name}"\r\n'.encode(),
+            b"Content-Type: text/markdown\r\n\r\n", data, b"\r\n",
+            f"--{boundary}--\r\n".encode(),
+        ])
+        result = self.request("POST", "/api/v1/files/?process=true&process_in_background=false", body,
+                              f"multipart/form-data; boundary={boundary}")
+        if not isinstance(result, dict) or not result.get("id"):
+            raise SyncError(f"upload of {name}: no file id in the response")
+        file_id = result["id"]
+        status = (self.request("GET", f"/api/v1/files/{urllib.parse.quote(file_id)}/process/status") or {}).get(
+            "status")
+        if status != "completed":
+            self.delete_file(file_id)
+            raise SyncError(f"upload of {name}: processing status is {status!r}, not 'completed'")
+        return file_id
+
+    def add_file(self, kb_id, file_id):
+        self.request("POST", f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/file/add", {"file_id": file_id})
+
+    def remove_file(self, kb_id, file_id, delete_file):
+        flag = "true" if delete_file else "false"
+        self.request("POST", f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/file/remove?delete_file={flag}",
+                     {"file_id": file_id})
+
+    def delete_file(self, file_id):
+        self.request("DELETE", f"/api/v1/files/{urllib.parse.quote(file_id)}")
+
+
+def remote_name(item):
+    return (item.get("meta") or {}).get("name") or item.get("filename") or ""
+
+
+def remote_hash(item):
+    return (item.get("meta") or {}).get("file_hash")
+
+
+def ours(item, kb_name):
+    return ((item.get("meta") or {}).get("data") or {}).get(MARKER) == kb_name
+
+
+def plan_sync(files, remote):
+    """Return (add, update, remove, unchanged): names to add, (name, old items) to replace, items to remove."""
+    by_name = {}
+    for item in remote:
+        by_name.setdefault(remote_name(item), []).append(item)
+    add, update, remove, unchanged = [], [], [], []
+    for name in sorted(files):
+        candidates = by_name.pop(name, [])
+        sha = files[name][1]["sha256"]
+        same = [item for item in candidates if remote_hash(item) == sha]
+        if same:
+            unchanged.append(name)
+            remove.extend(item for item in candidates if item is not same[0])
+        elif candidates:
+            update.append((name, candidates))
+        else:
+            add.append(name)
+    for name in sorted(by_name):
+        remove.extend(by_name[name])
+    return add, update, remove, unchanged
+
+
+def sync(client, files, kb_name, dry_run, summary):
+    matches = [kb for kb in client.knowledge_bases() if kb.get("name") == kb_name]
+    if len(matches) > 1:
+        raise SyncError(f"{len(matches)} Knowledge bases are named {kb_name!r}; refusing to choose one")
+    kb_id = matches[0]["id"] if matches else None
+    remote = client.knowledge_files(kb_id) if kb_id else []
+    add, update, remove, unchanged = plan_sync(files, remote)
+    summary.update(kb_id=kb_id, created=False, unchanged=len(unchanged))
+    if dry_run:
+        if not kb_id:
+            print(f"PLAN create Knowledge base {kb_name!r}")
+        for name in add:
+            print(f"PLAN add {name}")
+        for name, _old in update:
+            print(f"PLAN update {name}")
+        for item in remove:
+            print(f"PLAN remove {remote_name(item)} ({item.get('id')})")
+        summary.update(added=len(add), updated=len(update), removed=len(remove))
+        return
+    if not kb_id:
+        created = client.create_knowledge(kb_name)
+        kb_id = (created or {}).get("id")
+        if not kb_id:
+            raise SyncError(f"creating Knowledge base {kb_name!r}: no id in the response")
+        summary.update(kb_id=kb_id, created=True)
+        log(f"created Knowledge base {kb_name!r} ({kb_id})")
+
+    def upload_and_link(name):
+        data, entry = files[name]
+        metadata = {MARKER: kb_name, "source_url": entry["source_url"]}
+        file_id = client.upload(name, data, metadata)
+        try:
+            client.add_file(kb_id, file_id)
+        except SyncError:
+            client.delete_file(file_id)
+            raise
+
+    for name in add:
+        upload_and_link(name)
+        summary["added"] += 1
+        log(f"added {name}")
+    for name, old in update:
+        upload_and_link(name)
+        for item in old:
+            client.remove_file(kb_id, item["id"], ours(item, kb_name))
+        summary["updated"] += 1
+        log(f"updated {name}")
+    for item in remove:
+        client.remove_file(kb_id, item["id"], ours(item, kb_name))
+        summary["removed"] += 1
+        log(f"removed {remote_name(item)}")
+
+
+def read_token(path):
+    try:
+        token = Path(path).read_text(encoding="utf-8").strip()
+    except OSError as error:
+        raise SyncError(f"cannot read the token file {path}: {error.strerror}") from None
+    if not token:
+        raise SyncError(f"the token file {path} is empty")
+    return token
+
+
+def source_heads(manifest):
+    sources = manifest.get("sources", {})
+    wiki, site = sources.get("wiki", {}), sources.get("site", {})
+    return {"wiki_url": wiki.get("url"), "wiki_commit": wiki.get("commit"), "site_url": site.get("url"),
+            "site_fetched_at": site.get("fetched_at")}
+
+
+def do_sync(args, bundle):
+    base_url = args.base_url or os.environ.get("OWUI_BASE_URL")
+    if not base_url:
+        raise SyncError("no Open WebUI base URL: pass --base-url or set OWUI_BASE_URL")
+    manifest, files = load_bundle(bundle)
+    summary = {"ok": False, "kb": args.kb, "kb_id": None, "created": False, "dry_run": args.dry_run, "added": 0,
+               "updated": 0, "removed": 0, "unchanged": 0, "files": len(files), "sources": source_heads(manifest)}
+    client = OpenWebUI(base_url, read_token(args.token_file), args.timeout)
+    try:
+        sync(client, files, args.kb, args.dry_run, summary)
+        summary["ok"] = True
+    except SyncError as error:
+        summary["error"] = client.redact(str(error))
+        raise SyncError(summary["error"]) from None
+    finally:
+        print(json.dumps(summary, sort_keys=True), flush=True)
+        args.reported = True
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="owui-doc-sync", description=__doc__.split("\n\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def source_args(p):
+        p.add_argument("--wiki-url", default=DEFAULT_WIKI_URL, help="git URL of the wiki (default: %(default)s)")
+        p.add_argument("--site-url", default=DEFAULT_SITE_URL, help="base URL of the site (default: %(default)s)")
+
+    def sync_args(p):
+        p.add_argument("--base-url", help="Open WebUI base URL (default: $OWUI_BASE_URL)")
+        p.add_argument("--token-file", default=DEFAULT_TOKEN_FILE, help="API token file (default: %(default)s)")
+        p.add_argument("--kb", default=DEFAULT_KB, help="Knowledge base name (default: %(default)s)")
+        p.add_argument("--dry-run", action="store_true", help="print the plan and write nothing")
+
+    def common_args(p):
+        p.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT,
+                       help="network timeout in seconds (default: %(default)s)")
+
+    for name in ("build", "fetch"):
+        p = sub.add_parser(name, help="fetch the sources and write a bundle folder")
+        p.add_argument("--out", required=True, help="bundle folder to write (replaced if it holds a bundle)")
+        source_args(p)
+        common_args(p)
+    p = sub.add_parser("sync", help="sync a bundle folder into the Knowledge base")
+    p.add_argument("--bundle", required=True, help="bundle folder written by build")
+    sync_args(p)
+    common_args(p)
+    p = sub.add_parser("run", help="build into a temporary folder, then sync")
+    source_args(p)
+    sync_args(p)
+    common_args(p)
+    args = parser.parse_args(argv)
+    args.reported = False
+    try:
+        if args.command in ("build", "fetch"):
+            manifest = build(args.out, args.wiki_url, args.site_url, args.timeout)
+            print(json.dumps({"ok": True, "bundle": str(args.out), "files": len(manifest["files"]),
+                              "sources": source_heads(manifest)}, sort_keys=True), flush=True)
+        elif args.command == "sync":
+            do_sync(args, args.bundle)
+        else:
+            with tempfile.TemporaryDirectory(prefix="owui-doc-sync-") as workdir:
+                bundle = Path(workdir) / "bundle"
+                build(bundle, args.wiki_url, args.site_url, args.timeout)
+                do_sync(args, bundle)
+    except SyncError as error:
+        log(f"error: {error}")
+        if not args.reported:
+            print(json.dumps({"ok": False, "error": str(error)}, sort_keys=True), flush=True)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

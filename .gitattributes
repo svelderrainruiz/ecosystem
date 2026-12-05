@@ -18,3 +18,5 @@ git-hooks/** text=auto eol=lf
 .wiki-generator.json text eol=lf
 *.py text=auto eol=lf
 # End of the repo-standards-review consumer-kit rules.
+# The systemd units of tools/systemd are installed on Linux as they are.
+tools/systemd/** text eol=lf

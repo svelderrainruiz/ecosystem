@@ -1,0 +1,440 @@
+"""ecosystem#64: tools/owui_doc_sync.py, the owui-doc-sync job of SYS-REQ-041 and SYS-REQ-042. The wiki is a git
+repository made in a temporary folder, the site is served by http.server on 127.0.0.1, and Open WebUI is a fake that
+implements the Knowledge and Files endpoints of Open WebUI 0.13.4 that the job uses. No test uses the network."""
+import contextlib
+import email.parser
+import email.policy
+import hashlib
+import importlib.util
+import io
+import json
+import shutil
+import subprocess
+import tempfile
+import threading
+import unittest
+import urllib.parse
+import uuid
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TOKEN = "tok-SECRET-0123456789"
+GIT = shutil.which("git")
+
+
+def load_script():
+    spec = importlib.util.spec_from_file_location("owui_doc_sync", ROOT / "tools" / "owui_doc_sync.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+ods = load_script()
+
+
+def git(cwd, *args):
+    subprocess.run([GIT, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                    *args], cwd=cwd, check=True, capture_output=True)
+
+
+class Server:
+    def __init__(self, handler):
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.httpd.daemon_threads = False
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join()
+
+
+class QuietFiles(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+class FakeOpenWebUI:
+    """State and request log of a fake Open WebUI 0.13.4: GET /api/v1/knowledge/, POST /api/v1/knowledge/create,
+    GET /api/v1/knowledge/{id}/files, POST /api/v1/knowledge/{id}/file/add and /file/remove?delete_file=,
+    POST /api/v1/files/, GET /api/v1/files/{id}/process/status and DELETE /api/v1/files/{id}."""
+
+    PAGE = 2
+
+    def __init__(self):
+        self.kbs = {}
+        self.files = {}
+        self.requests = []
+        self.fail = None
+        self.lock = threading.Lock()
+
+    def add_kb(self, name):
+        kb_id = str(uuid.uuid4())
+        self.kbs[kb_id] = {"id": kb_id, "name": name, "description": "", "files": []}
+        return kb_id
+
+    def add_file(self, kb_id, name, data, metadata=None):
+        file_id = str(uuid.uuid4())
+        self.files[file_id] = {"id": file_id, "filename": name, "content": data, "data": {"status": "completed"},
+                               "meta": {"name": name, "size": len(data), "file_hash": hashlib.sha256(data).hexdigest(),
+                                        "data": metadata or {}}}
+        if kb_id:
+            self.kbs[kb_id]["files"].append(file_id)
+        return file_id
+
+    def kb_by_name(self, name):
+        return next(kb for kb in self.kbs.values() if kb["name"] == name)
+
+    def kb_contents(self, name):
+        kb = self.kb_by_name(name)
+        return {self.files[f]["meta"]["name"]: self.files[f]["content"] for f in kb["files"]}
+
+    def handler(self):
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def reply(self, code, body):
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def handle_any(self, method):
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length) if length else b""
+                url = urllib.parse.urlsplit(self.path)
+                query = dict(urllib.parse.parse_qsl(url.query))
+                with fake.lock:
+                    fake.requests.append((method, self.path))
+                    if self.headers.get("Authorization") != f"Bearer {TOKEN}":
+                        return self.reply(401, {"detail": "Not authenticated"})
+                    if fake.fail and fake.fail(method, url.path):
+                        return self.reply(500, {"detail": f"boom {self.headers.get('Authorization')}"})
+                    code, result = fake.route(method, url.path, query, body, self.headers)
+                self.reply(code, result)
+
+            def do_GET(self):
+                self.handle_any("GET")
+
+            def do_POST(self):
+                self.handle_any("POST")
+
+            def do_DELETE(self):
+                self.handle_any("DELETE")
+
+        return Handler
+
+    def page(self, items, query):
+        page = int(query.get("page", 1))
+        return {"items": items[(page - 1) * self.PAGE: page * self.PAGE], "total": len(items)}
+
+    def public(self, file_id):
+        item = self.files[file_id]
+        return {k: item[k] for k in ("id", "filename", "data", "meta")}
+
+    def route(self, method, path, query, body, headers):
+        parts = path.strip("/").split("/")[2:]
+        if method == "GET" and path == "/api/v1/knowledge/":
+            return 200, self.page([{k: kb[k] for k in ("id", "name", "description")} for kb in self.kbs.values()],
+                                  query)
+        if method == "POST" and path == "/api/v1/knowledge/create":
+            form = json.loads(body)
+            kb_id = self.add_kb(form["name"])
+            return 200, {"id": kb_id, "name": form["name"], "description": form["description"]}
+        if method == "POST" and path == "/api/v1/files/":
+            if query.get("process") != "true" or query.get("process_in_background") != "false":
+                return 400, {"detail": "expected synchronous processing"}
+            message = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
+                b"Content-Type: " + headers["Content-Type"].encode() + b"\r\n\r\n" + body)
+            fields = {part.get_param("name", header="content-disposition"): part for part in message.iter_parts()}
+            upload = fields["file"]
+            file_id = self.add_file(None, upload.get_filename(), upload.get_payload(decode=True),
+                                    json.loads(fields["metadata"].get_payload(decode=True)))
+            return 200, {"status": True, **self.public(file_id)}
+        if parts[:1] == ["files"] and len(parts) >= 2:
+            file_id = parts[1]
+            if file_id not in self.files:
+                return 404, {"detail": "not found"}
+            if method == "GET" and parts[2:] == ["process", "status"]:
+                return 200, {"status": self.files[file_id]["data"]["status"]}
+            if method == "DELETE" and len(parts) == 2:
+                for kb in self.kbs.values():
+                    if file_id in kb["files"]:
+                        kb["files"].remove(file_id)
+                del self.files[file_id]
+                return 200, {"message": "File deleted successfully"}
+        if parts[:1] == ["knowledge"] and len(parts) >= 3 and parts[1] in self.kbs:
+            kb = self.kbs[parts[1]]
+            if method == "GET" and parts[2:] == ["files"]:
+                return 200, self.page([self.public(f) for f in kb["files"]], query)
+            form = json.loads(body or b"{}")
+            if method == "POST" and parts[2:] == ["file", "add"]:
+                if form["file_id"] not in self.files:
+                    return 400, {"detail": "not found"}
+                kb["files"].append(form["file_id"])
+                return 200, {"id": kb["id"], "files": [self.public(form["file_id"])]}
+            if method == "POST" and parts[2:] == ["file", "remove"]:
+                if form["file_id"] not in kb["files"]:
+                    return 400, {"detail": "not found"}
+                kb["files"].remove(form["file_id"])
+                if query.get("delete_file", "true") == "true":
+                    del self.files[form["file_id"]]
+                return 200, {"id": kb["id"], "files": []}
+        return 404, {"detail": f"no route {method} {path}"}
+
+
+SITE_PAGES = {
+    "": "<html><head><title>Home | Site</title><script>var x = 'SCRIPT-TEXT';</script><style>.a{}</style></head>"
+        "<body><header><a href='/ecosystem-site/'>HEADER-TEXT</a></header><nav><a href='a/'>NAV-TEXT</a></nav>"
+        "<main><h1>Welcome</h1><p>Hello <b>site</b> &amp; friends.</p><ul><li>one</li><li>two</li></ul>"
+        "<pre><code>line 1\n  line 2</code></pre></main><footer>FOOTER-TEXT</footer></body></html>",
+    "a/": "<html><head><title>A</title></head><body><main><h2>Page A</h2><p>Alpha text.</p>"
+          "<pre><code><div class='ec-line'>x = 1</div><div class='ec-line'>  y = 2</div></code></pre>"
+          "<a href='../b/'>to b</a></main></body></html>",
+    "b/": "<html><head><title>B</title></head><body><main><p>Beta text.</p></main></body></html>",
+}
+
+
+class Fixture:
+    """A wiki repository, a site served on 127.0.0.1 and a fake Open WebUI, all closed by close()."""
+
+    def __init__(self, sitemap=True):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ods-test-")
+        base = Path(self.tmp.name)
+        self.wiki = base / "ecosystem.wiki.git"
+        self.wiki.mkdir()
+        git(self.wiki, "init", "-q", "-b", "master")
+        (self.wiki / "Home.md").write_text("# Home\n\nWelcome to the wiki.\n", encoding="utf-8")
+        (self.wiki / "Second-Page.md").write_text("Second page.\n", encoding="utf-8")
+        (self.wiki / "_Sidebar.md").write_text("* [Home](Home)\n", encoding="utf-8")
+        (self.wiki / "logo.png").write_bytes(b"\x89PNG")
+        (self.wiki / "tests").mkdir()
+        (self.wiki / "tests" / "INST-TC-001.md").write_text("Test case 1.\n", encoding="utf-8")
+        self.commit("initial")
+        self.site_root = base / "site"
+        self.site = self.site_root / "ecosystem-site"
+        self.site.mkdir(parents=True)
+        self.site_server = Server(partial(QuietFiles, directory=str(self.site_root)))
+        self.site_url = f"{self.site_server.url}/ecosystem-site/"
+        self.site_pages = dict(SITE_PAGES)
+        self.sitemap = sitemap
+        self.write_site()
+        self.owui = FakeOpenWebUI()
+        self.owui_server = Server(self.owui.handler())
+        self.token_file = base / "token"
+        self.token_file.write_text(TOKEN + "\n", encoding="utf-8")
+        self.bundle = base / "bundle"
+
+    def commit(self, message):
+        git(self.wiki, "add", "-A")
+        git(self.wiki, "commit", "-q", "-m", message)
+
+    def head(self):
+        return subprocess.run([GIT, "rev-parse", "HEAD"], cwd=self.wiki, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def write_site(self):
+        if self.site.exists():
+            shutil.rmtree(self.site)
+        self.site.mkdir()
+        for rel, markup in self.site_pages.items():
+            folder = self.site / rel
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "index.html").write_text(markup, encoding="utf-8")
+        if self.sitemap:
+            (self.site / "sitemap-index.xml").write_text(
+                '<?xml version="1.0"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap>'
+                f"<loc>{self.site_url}sitemap-0.xml</loc></sitemap></sitemapindex>", encoding="utf-8")
+            urls = "".join(f"<url><loc>{self.site_url}{rel}</loc></url>" for rel in self.site_pages)
+            (self.site / "sitemap-0.xml").write_text(
+                '<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                f"{urls}<url><loc>https://elsewhere.invalid/x/</loc></url></urlset>", encoding="utf-8")
+
+    def run(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = ods.main([str(a) for a in argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def build(self):
+        code, out, err = self.run("build", "--out", self.bundle, "--wiki-url", self.wiki, "--site-url",
+                                  self.site_url, "--timeout", 10)
+        if code != 0:
+            raise AssertionError(f"build failed: {out}{err}")
+        return json.loads((self.bundle / "manifest.json").read_text(encoding="utf-8"))
+
+    def sync(self, *extra):
+        code, out, err = self.run("sync", "--bundle", self.bundle, "--base-url", self.owui_server.url,
+                                  "--token-file", self.token_file, "--timeout", 10, *extra)
+        summary = json.loads(out.strip().splitlines()[-1])
+        return code, summary, out + err
+
+    def close(self):
+        self.site_server.close()
+        self.owui_server.close()
+        self.tmp.cleanup()
+
+
+@unittest.skipUnless(GIT, "git is not on PATH")
+class TestOwuiDocSync(unittest.TestCase):
+    def setUp(self):
+        self.fx = Fixture()
+        self.addCleanup(self.fx.close)
+
+    def test_build_traces_every_file_to_one_source_page(self):
+        manifest = self.fx.build()
+        files = {e["name"]: e for e in manifest["files"]}
+        on_disk = {p.name for p in self.fx.bundle.iterdir()} - {"manifest.json"}
+        self.assertEqual(on_disk, set(files))
+        wiki_base = str(self.fx.wiki)[: -len(".wiki.git")] + "/wiki/"
+        expected = {wiki_base + "Home", wiki_base + "Second-Page", wiki_base + "INST-TC-001",
+                    *(self.fx.site_url + rel for rel in SITE_PAGES)}
+        self.assertEqual(sorted(e["source_url"] for e in files.values()), sorted(expected))
+        head = self.fx.head()
+        for name, entry in files.items():
+            data = (self.fx.bundle / name).read_bytes()
+            self.assertEqual(entry["sha256"], hashlib.sha256(data).hexdigest())
+            self.assertTrue(data.startswith(f"Source: {entry['source_url']}\n\n".encode()))
+            if entry["source_type"] == "wiki":
+                self.assertEqual(entry["wiki_commit"], head)
+            else:
+                self.assertEqual(entry["source_type"], "site")
+                self.assertTrue(entry["fetched_at"])
+        self.assertEqual(manifest["sources"]["wiki"]["commit"], head)
+        self.assertEqual(manifest["sources"]["site"]["discovery"], "sitemap:sitemap-index.xml")
+        home = (self.fx.bundle / "site_index.md").read_text(encoding="utf-8")
+        for dropped in ("SCRIPT-TEXT", "HEADER-TEXT", "NAV-TEXT", "FOOTER-TEXT"):
+            self.assertNotIn(dropped, home)
+        self.assertIn("# Welcome\n\nHello site & friends.\n\n- one\n- two\n\n```\nline 1\n  line 2\n```\n", home)
+        page_a = (self.fx.bundle / "site_a.md").read_text(encoding="utf-8")
+        self.assertIn("## Page A\n\nAlpha text.\n\n```\nx = 1\n  y = 2\n```\n\nto b\n", page_a)
+
+    def test_build_is_deterministic(self):
+        self.fx.build()
+        first = {p.name: p.read_bytes() for p in self.fx.bundle.glob("*.md")}
+        self.fx.build()
+        self.assertEqual({p.name: p.read_bytes() for p in self.fx.bundle.glob("*.md")}, first)
+
+    def test_build_crawls_when_the_site_has_no_sitemap(self):
+        self.fx.sitemap = False
+        self.fx.write_site()
+        manifest = self.fx.build()
+        self.assertEqual(manifest["sources"]["site"]["discovery"], "crawl")
+        site = sorted(e["source_url"] for e in manifest["files"] if e["source_type"] == "site")
+        self.assertEqual(site, sorted(self.fx.site_url + rel for rel in SITE_PAGES))
+
+    def test_build_fails_on_a_missing_page(self):
+        shutil.rmtree(self.fx.site / "b")
+        code, out, _err = self.fx.run("build", "--out", self.fx.bundle, "--wiki-url", self.fx.wiki, "--site-url",
+                                      self.fx.site_url, "--timeout", 10)
+        self.assertEqual(code, 1)
+        self.assertFalse(json.loads(out.strip().splitlines()[-1])["ok"])
+
+    def test_sync_creates_then_is_a_no_op_then_replaces_and_removes(self):
+        other = self.fx.owui.add_kb("other-kb")
+        other_file = self.fx.owui.add_file(other, "wiki_Home.md", b"private")
+        other_before = json.dumps([self.fx.owui.kbs[other], self.fx.owui.files[other_file]], default=str)
+        manifest = self.fx.build()
+
+        code, summary, _ = self.fx.sync()
+        self.assertEqual(code, 0)
+        self.assertTrue(summary["created"])
+        self.assertEqual((summary["added"], summary["updated"], summary["removed"], summary["unchanged"]),
+                         (len(manifest["files"]), 0, 0, 0))
+        self.assertEqual(summary["sources"]["wiki_commit"], self.fx.head())
+        expected = {e["name"]: (self.fx.bundle / e["name"]).read_bytes() for e in manifest["files"]}
+        self.assertEqual(self.fx.owui.kb_contents("ecosystem-public"), expected)
+
+        self.fx.owui.requests.clear()
+        code, summary, _ = self.fx.sync()
+        self.assertEqual(code, 0)
+        self.assertFalse(summary["created"])
+        self.assertEqual((summary["added"], summary["updated"], summary["removed"], summary["unchanged"]),
+                         (0, 0, 0, len(manifest["files"])))
+        self.assertEqual({m for m, _ in self.fx.owui.requests}, {"GET"})
+
+        (self.fx.wiki / "Home.md").write_text("# Home\n\nChanged.\n", encoding="utf-8")
+        (self.fx.wiki / "Second-Page.md").unlink()
+        self.fx.commit("change Home, remove Second-Page")
+        del self.fx.site_pages["b/"]
+        self.fx.write_site()
+        self.fx.build()
+        old_home = next(f for f, v in self.fx.owui.files.items() if v["meta"]["name"] == "wiki_Home.md"
+                        and f != other_file)
+        code, summary, _ = self.fx.sync()
+        self.assertEqual(code, 0)
+        self.assertEqual((summary["added"], summary["updated"], summary["removed"]), (0, 1, 2))
+        contents = self.fx.owui.kb_contents("ecosystem-public")
+        self.assertNotIn("wiki_Second-Page.md", contents)
+        self.assertNotIn("site_b.md", contents)
+        self.assertIn(b"Changed.", contents["wiki_Home.md"])
+        self.assertNotIn(old_home, self.fx.owui.files)
+        bundle = {p.name: p.read_bytes() for p in self.fx.bundle.glob("*.md")}
+        self.assertEqual(contents, bundle)
+
+        self.assertEqual(json.dumps([self.fx.owui.kbs[other], self.fx.owui.files[other_file]], default=str),
+                         other_before)
+        self.assertFalse([p for _m, p in self.fx.owui.requests if other in p or other_file in p])
+
+    def test_sync_removes_a_file_that_is_not_from_the_sources_but_keeps_its_file(self):
+        self.fx.build()
+        kb = self.fx.owui.add_kb("ecosystem-public")
+        stray = self.fx.owui.add_file(kb, "notes.md", b"not from the wiki or the site")
+        code, summary, _ = self.fx.sync()
+        self.assertEqual(code, 0)
+        self.assertEqual(summary["removed"], 1)
+        self.assertNotIn("notes.md", self.fx.owui.kb_contents("ecosystem-public"))
+        self.assertIn(stray, self.fx.owui.files)
+
+    def test_dry_run_writes_nothing(self):
+        manifest = self.fx.build()
+        code, summary, output = self.fx.sync("--dry-run")
+        self.assertEqual(code, 0)
+        self.assertTrue(summary["dry_run"])
+        self.assertEqual(summary["added"], len(manifest["files"]))
+        self.assertIn("PLAN create Knowledge base 'ecosystem-public'", output)
+        self.assertEqual({m for m, _ in self.fx.owui.requests}, {"GET"})
+        self.assertEqual(len(self.fx.owui.kbs), 0)
+        self.assertEqual(self.fx.owui.files, {})
+
+    def test_token_never_appears_in_output(self):
+        self.fx.build()
+        outputs = [self.fx.sync()[2], self.fx.sync("--dry-run")[2]]
+        self.fx.owui.fail = lambda method, path: method == "GET"
+        code, summary, output = self.fx.sync()
+        self.assertEqual(code, 1)
+        self.assertFalse(summary["ok"])
+        self.assertIn("HTTP 500", output)
+        outputs.append(output)
+        for output in outputs:
+            self.assertNotIn(TOKEN, output)
+
+    def test_failures_exit_non_zero(self):
+        self.fx.build()
+        self.fx.owui.fail = lambda method, path: path.endswith("/file/add")
+        code, summary, _ = self.fx.sync()
+        self.assertEqual(code, 1)
+        self.assertFalse(summary["ok"])
+        self.assertEqual(self.fx.owui.files, {})
+        (self.fx.bundle / "extra.md").write_text("x", encoding="utf-8")
+        code, _summary, output = self.fx.sync()
+        self.assertEqual(code, 1)
+        self.assertIn("does not match its manifest", output)
+        (self.fx.bundle / "extra.md").unlink()
+        code, _out, err = self.fx.run("sync", "--bundle", self.fx.bundle, "--base-url", self.fx.owui_server.url,
+                                      "--token-file", Path(self.fx.tmp.name) / "missing")
+        self.assertEqual(code, 1)
+        self.assertIn("cannot read the token file", err)
+
+
+if __name__ == "__main__":
+    unittest.main()
