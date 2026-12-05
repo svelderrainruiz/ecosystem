@@ -125,7 +125,11 @@ def table_rows(text, format_name, columns):
     header, found = None, False
     for line in text.splitlines():
         cells = markdown_cells(line)
-        if len(cells) < 2 and not (header is not None and line.strip().startswith("|")):
+        # A body row may contain just one bare cell; blank lines and new blocks end the table.
+        if not line.strip() or re.match(
+            r"^\s{0,3}(?:#{1,6}(?:\s|$)|>|`{3,}|~{3,}|(?:[-+*]|\d+[.)])(?:\s|$)|<|(?:[-*_][ \t]*){3,}$)",
+            line,
+        ):
             header = None
             continue
         if set(columns).issubset(cells):

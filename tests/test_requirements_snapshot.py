@@ -252,6 +252,17 @@ class RequirementsSnapshotTest(unittest.TestCase):
             [{"id": "DEMO-REQ-1", "status": "", "normalized": "other", "testIds": []}],
         )
 
+    def test_bare_single_cell_rows_survive_until_a_markdown_block_boundary(self):
+        table = {"format": "markdown", "columns": {"id": "ID", "status": "Status", "testIds": "TestID"}}
+        markdown = "| ID | Status | TestID |\n| --- | --- | --- |\nDEMO-REQ-1\n| DEMO-REQ-2 | Planned | T-2 |\n"
+        for boundary in ["", "# Following section", "> Quote", "- List item", "```text", "---", "<div>"]:
+            with self.subTest(boundary=boundary):
+                rows = requirements(markdown + boundary + "\nNot a requirement\n", table, status_map(self.scale))
+                self.assertEqual(rows, [
+                    {"id": "DEMO-REQ-1", "status": "", "normalized": "other", "testIds": []},
+                    {"id": "DEMO-REQ-2", "status": "Planned", "normalized": "specified", "testIds": ["T-2"]},
+                ])
+
     def test_transport_closes_http_error_responses_before_reporting_failure(self):
         response = io.BytesIO(b"not found")
         error = urllib.error.HTTPError("https://api.github.com/repos/fixture/L3", 404, "Not Found", {}, response)
