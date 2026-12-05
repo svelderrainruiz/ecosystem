@@ -29,6 +29,82 @@ proposes claims, each with a URL and a verbatim quote; `verify/quote_check.py` c
 is on the page; a separate verifier model judges the claim against that paragraph. A claim is accepted only when both
 checks pass. Failed claims get exactly one feedback round, and the run reports its precision.
 
+## Knowledge base sync (`owui-doc-sync`)
+
+`tools/owui_doc_sync.py` (ecosystem#64, standard library only) keeps the first persona's Open WebUI Knowledge base,
+`ecosystem-public`, equal to its two public sources: the ecosystem GitHub wiki and the published pages of
+ecosystem-site (SYS-REQ-041, SYS-REQ-050).
+
+- `build --out DIR` clones the wiki head (`git clone --depth 1`) and reads the site's pages from its sitemap (or, if it
+  has none, by following its same-origin links), and writes one Markdown file per wiki page or site page and a
+  `manifest.json` that traces each file to its page: the page URL with the wiki commit or the site fetch time, and the
+  file's sha256. The wiki's `_Sidebar`, `_Footer` and `_Header` and its non-Markdown files are left out; a site page
+  keeps the text of its `<main>`, without navigation, scripts and styles. Blank-line runs collapse and trailing
+  whitespace is dropped only outside code blocks; code (the wiki's fences, a site page's `<pre>`) is kept byte for byte
+  apart from line endings. Sitemap entries, links and every redirect hop must be https pages under the site, with no
+  query or fragment and no `.` or `..` segment, backslash, encoded `/` or `\`, or NUL at any level of percent-decoding;
+  anything else is refused. A file changes only when its page does. `DIR` must be a new or empty folder, or exactly a
+  bundle this tool wrote (its manifest and the files it lists); it is refused, before anything is fetched or deleted,
+  if it is the current folder or an ancestor of it, a filesystem root, a symlink, a git work tree or the folder that
+  holds the tool. The new bundle is staged in a sibling folder, and the old one is removed file by file.
+- `sync --bundle DIR` checks that the folder holds exactly the files of its manifest (and at least one), then makes the
+  Knowledge base hold exactly those files: it creates the Knowledge base if none has that name, matches files by
+  content rather than by name (the sha256 of the bundle file, stored in the upload metadata, else Open WebUI's
+  `file_hash`), removes what no page needs before it adds new content, indexes again a kept file whose text a removed
+  file shared (Open WebUI drops the vectors of every file with that text), and links again its own fully processed
+  uploads that a failed run left unlinked. The job never renames a file: a name only matters for display, so a file
+  whose content is present under another name (renamed in the UI, say) keeps that name and is listed in the
+  summary's `name_differs`; a new upload gets its page's name.
+  An edit made in the UI is overwritten only when the source page changes. A file is the job's own only if the
+  token's user uploaded it and its metadata names the job and this Knowledge base; metadata alone can be spoofed by
+  any uploader, and if the token's user id cannot be read, nothing is relinked. It writes no other
+  Knowledge base. `--dry-run` prints the plan and writes nothing.
+- `run` does both, with the bundle in a temporary folder.
+
+The job never deletes a file object: removing a file from the Knowledge base only unlinks it. The job's own uploads
+that end up unlinked (a removed page, a failed link, an upload whose processing did not complete) are listed by name
+and id in the summary's `unlinked_left`; an admin can delete them by hand in Open WebUI after checking that no other
+Knowledge base uses them.
+
+The Open WebUI address comes from `--base-url` or `OWUI_BASE_URL`, and the API token from `--token-file` (default
+`/etc/owui-commander.token`); the token is never printed, is sent only to the Open WebUI origin (a redirect to
+another scheme, host or port, https to http included, is refused and not followed), and never to the site. The
+last output line is a JSON summary (`added`, `updated`, `removed`, `unchanged`, `relinked`, `reindexed`,
+`own_user_known`, `unlinked_left`, `name_differs`, `external_ignored` and the source heads); any failure exits 1
+with a summary whose `ok` is false and whose `error` says why. That includes a manifest or an Open WebUI answer of
+the wrong shape (not a JSON object, invalid UTF-8, a missing field or one of the wrong type, a paged list that does
+not deliver exactly its `total`), which is checked where it is read. Stores of external knowledge connections,
+which Open WebUI lists as Knowledge bases owned by no one on the first page only, are never the target and never a
+name clash; they are only listed in `external_ignored`.
+It needs `git` on `PATH`. The endpoints are those of Open WebUI 0.13.4: `GET /api/v1/knowledge/`,
+`POST /api/v1/knowledge/create`, `GET /api/v1/knowledge/{id}/files`, `POST /api/v1/knowledge/{id}/file/add`,
+`.../file/update` and `.../file/remove?delete_file=false`, `GET` and `POST /api/v1/files/`,
+`GET /api/v1/files/{id}/process/status`, and, to read the token's user id,
+`GET /api/v1/auths/` (session token) or `GET /api/v1/users/user/status` (API key; it needs `ENABLE_USER_STATUS`, on by
+default).
+`tests/test_owui_doc_sync.py` runs it against a local wiki repository, a local site and a fake Open WebUI.
+
+On the workstation, install the script as `/opt/owui-maintenance/owui-doc-sync.py` and the units of
+`tools/systemd/` (`owui-doc-sync.service`, a oneshot run as `sergio` after `open-webui.service`, and
+`owui-doc-sync.timer`, five minutes after boot and then hourly, `Persistent=true`), then enable the timer:
+
+```
+sudo install -m 0755 tools/owui_doc_sync.py /opt/owui-maintenance/owui-doc-sync.py
+sudo install -m 0644 tools/systemd/owui-doc-sync.service tools/systemd/owui-doc-sync.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now owui-doc-sync.timer
+```
+
+The hourly timer keeps the Knowledge base no more than 60 minutes plus one run behind the wiki head and the site
+(SYS-REQ-042). Under decision D11 each machine builds its own copy from the public sources: the laptop runs the same
+script against its own local Open WebUI, so it only downloads the wiki and the site, and the laptop persona's
+retrieval stays on the laptop:
+
+```
+python tools/owui_doc_sync.py run --base-url http://127.0.0.1:<port> --token-file <file holding the local API token>
+```
+
+Run it with `--dry-run` first to see the plan. The laptop's hourly run is set up under ecosystem#62.
+
 ## Ecosystem concentrator
 
 `concentrator/` gathers the ecosystem's status on the operator's laptop: member CI and releases, the handoff table,
