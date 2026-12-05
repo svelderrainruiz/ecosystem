@@ -39,9 +39,10 @@ ecosystem-site (SYS-REQ-041, SYS-REQ-050).
   has none, by following its same-origin links), and writes one Markdown file per wiki page or site page and a
   `manifest.json` that traces each file to its page: the page URL with the wiki commit or the site fetch time, and the
   file's sha256. The wiki's `_Sidebar`, `_Footer` and `_Header` and its non-Markdown files are left out; a site page
-  keeps the text of its `<main>`, without navigation, scripts and styles; blank-line runs collapse only outside code
-  blocks. Sitemap entries, links and every redirect hop must be https pages under the site, with no query or
-  fragment and no `.` or `..` segment, backslash, encoded `/` or `\`, or NUL at any level of percent-decoding;
+  keeps the text of its `<main>`, without navigation, scripts and styles. Blank-line runs collapse and trailing
+  whitespace is dropped only outside code blocks; code (the wiki's fences, a site page's `<pre>`) is kept byte for byte
+  apart from line endings. Sitemap entries, links and every redirect hop must be https pages under the site, with no
+  query or fragment and no `.` or `..` segment, backslash, encoded `/` or `\`, or NUL at any level of percent-decoding;
   anything else is refused. A file changes only when its page does.
 - `sync --bundle DIR` checks that the folder holds exactly the files of its manifest (and at least one), then makes the
   Knowledge base hold exactly those files: it creates the Knowledge base if none has that name, matches files by

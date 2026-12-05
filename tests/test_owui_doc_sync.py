@@ -5,10 +5,12 @@ import contextlib
 import email.parser
 import email.policy
 import hashlib
+import html
 import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -511,9 +513,30 @@ class TestOwuiDocSync(unittest.TestCase):
     def test_blank_lines_collapse_only_outside_code_blocks(self):
         text = ods.normalise_text("Source: x\n\n\n\nprose\n\n\n\n```py\na\n\n\n\nb  \n```\n\n\n"
                                   "~~~~\n\n\n~~~\n\n\n~~~~\nend\n")
-        self.assertEqual(text, "Source: x\n\nprose\n\n```py\na\n\n\n\nb\n```\n\n~~~~\n\n\n~~~\n\n\n~~~~\nend\n")
+        self.assertEqual(text, "Source: x\n\nprose\n\n```py\na\n\n\n\nb  \n```\n\n~~~~\n\n\n~~~\n\n\n~~~~\nend\n")
         _title, text = ods.html_to_text("<main><p>p</p><pre><code>a\n\n\nb</code></pre><p>q</p></main>")
         self.assertEqual(text, "p\n\n```\na\n\n\nb\n```\n\nq\n")
+
+    def test_code_blocks_are_kept_byte_for_byte(self):
+        blocks = {
+            "blank lines": "x = 1\n\n\n\ny = 2",
+            "string whitespace": 's = "a  b   "\t\nt = "\tx\t\t"  \nu = "  "',
+            "indentation": "    def f():\n\n\n        return  1\n\t\tdone",
+            "fence inside": "```\n\n\n```  \n~~~\n````py",
+        }
+        for label, code in blocks.items():
+            with self.subTest(label=label):
+                markup = f"<main><p>a   b  </p>\n\n\n<pre><code>{html.escape(code)}</code></pre><p>c</p></main>"
+                _title, text = ods.html_to_text(markup)
+                fence = "`" * (max(map(len, re.findall("`+", code)), default=0) + 1 if "```" in code else 3)
+                self.assertEqual(text, f"a b\n\n{fence}\n{code}\n{fence}\n\nc\n")
+        _title, text = ods.html_to_text("<main><ul><li>item<pre><code>a\n\n\n\nb  \n\tc\t</code></pre></li>"
+                                        "<li>next</li></ul></main>")
+        self.assertEqual(text, "- item\n\n```\na\n\n\n\nb  \n\tc\t\n```\n\n- next\n")
+        wiki = "- item\n\n  ```py\n  a  \n\n\n  b\t\n  ```py  \n  ```  \n\n\n\nprose  \n"
+        self.assertEqual(ods.normalise_text(wiki), "- item\n\n  ```py\n  a  \n\n\n  b\t\n  ```py  \n  ```\n\nprose\n")
+        self.assertEqual(ods.page_document("u", "```\nk = '  '  \n\n\n```"),
+                         b"Source: u\n\n```\nk = '  '  \n\n\n```\n")
 
     def test_site_redirects_stay_under_the_site(self):
         class Redirects(BaseHTTPRequestHandler):

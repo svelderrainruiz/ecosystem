@@ -103,20 +103,22 @@ def safe_name(prefix, parts):
 
 
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+PRE_FENCE = "\x01"
 
 
 def normalise_text(text):
-    """Strip trailing spaces and collapse runs of blank lines to one, but only in prose: lines inside fenced code
-    blocks (Markdown fences and the fences written for <pre>) keep their blank lines."""
+    """Strip trailing whitespace and collapse runs of blank lines to one, but only in prose: lines inside fenced code
+    blocks (Markdown fences and the fences written for <pre>) are kept byte for byte, apart from line endings."""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     out, fence = [], None
-    for line in text.split("\n"):
-        line = line.rstrip()
+    for raw in text.split("\n"):
+        line = raw.rstrip()
         if fence:
-            out.append(line)
             match = FENCE_RE.match(line)
-            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence) \
-                    and not line.strip().lstrip(fence[0]):
+            closes = bool(match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence)
+                          and not line.strip().lstrip(fence[0]))
+            out.append(line if closes else raw)
+            if closes:
                 fence = None
             continue
         match = FENCE_RE.match(line)
@@ -428,7 +430,7 @@ class HTMLToText(html.parser.HTMLParser):
         if tag == "pre":
             self.pre += 1
             if self.pre == 1:
-                self.emit("\n\n```\n")
+                self.emit(f"\n\n{PRE_FENCE}\n")
         elif self.pre:
             if tag in self.BLOCK or tag == "br":
                 self.pre_break()
@@ -475,7 +477,7 @@ class HTMLToText(html.parser.HTMLParser):
             self.pre = max(self.pre - 1, 0)
             if not self.pre:
                 self.pre_break()
-                self.emit("\n```\n\n")
+                self.emit(f"\n{PRE_FENCE}\n\n")
         elif self.pre:
             pass
         elif re.fullmatch(r"h[1-6]", tag):
@@ -500,6 +502,8 @@ class HTMLToText(html.parser.HTMLParser):
             self.title.append(data)
         if self.skip_tag:
             return
+        # NUL and the fence marker are this parser's own markers; they are not text.
+        data = data.replace("\x00", "").replace(PRE_FENCE, "")
         if self.pre:
             self.emit(data.replace("\n", "\x00"))
         else:
@@ -517,7 +521,29 @@ class HTMLToText(html.parser.HTMLParser):
             else:
                 lines.append(re.sub(r" {2,}", " ", line).strip() if not line.lstrip().startswith("- ")
                              else re.sub(r"(?<=\S) {2,}", " ", line.rstrip()))
-        return normalise_text("\n".join(lines))
+        return normalise_text("\n".join(fence_pre_blocks(lines)))
+
+
+def fence_pre_blocks(lines):
+    """Replace each pair of PRE_FENCE marker lines with a backtick fence longer than any backtick run in the block,
+    so no line of the code can close it early."""
+    out, start = [], None
+    for index, line in enumerate(lines):
+        if line != PRE_FENCE:
+            if start is None:
+                out.append(line)
+            continue
+        if start is None:
+            start = index
+            continue
+        block = lines[start + 1:index]
+        longest = max((len(run) for code in block for run in re.findall(r"`+", code)), default=0)
+        fence = "`" * max(3, longest + 1)
+        out.extend([fence, *block, fence])
+        start = None
+    if start is not None:
+        out.extend(lines[start + 1:])
+    return out
 
 
 def html_to_text(markup):
