@@ -109,6 +109,7 @@ class FakeOpenWebUI:
     (knowledge.py:1751-1755)."""
 
     PAGE = 2
+    KB_PAGE = 30  # routers/knowledge.py:65 PAGE_ITEM_COUNT
 
     def __init__(self):
         self.kbs = {}
@@ -117,6 +118,7 @@ class FakeOpenWebUI:
         self.renames = []
         self.fail = None
         self.raw = None
+        self.external = []
         self.api_key = False
         self.user_id = "u1"
         self.status_enabled = True
@@ -138,6 +140,12 @@ class FakeOpenWebUI:
             self.kbs[kb_id]["files"].append(file_id)
             self.kbs[kb_id]["indexed"].append(file_id)
         return file_id
+
+    def add_external(self, name):
+        """A store of an external knowledge connection, listed like 0.13.4's virtual Knowledge base
+        (retrieval/external.py:520-540)."""
+        self.external.append({"id": f"ext:conn{len(self.external)}:{name}", "user_id": "", "name": name,
+                              "description": "", "meta": {"source": "external", "read_only": True}})
 
     def kb_by_name(self, name):
         return next(kb for kb in self.kbs.values() if kb["name"] == name)
@@ -213,9 +221,16 @@ class FakeOpenWebUI:
                 return 403, {"detail": "action prohibited"}
             return 200, {"id": self.user_id, "email": "t@example.invalid", "name": "t", "role": "admin"}
         if method == "GET" and path == "/api/v1/knowledge/":
-            return 200, self.page([{"user_id": self.user_id, **{k: kb[k] for k in ("id", "name", "description")}}
-                                   for kb in self.kbs.values()],
-                                  query)
+            # models/knowledge.py:374-383: the database page, plus the external stores on page 1 only, counted in
+            # that page's total alone.
+            listed = [{"user_id": self.user_id, **{k: kb[k] for k in ("id", "name", "description")}, "meta": None}
+                      for kb in self.kbs.values()]
+            page = int(query.get("page", 1))
+            result = {"items": listed[(page - 1) * self.KB_PAGE: page * self.KB_PAGE], "total": len(listed)}
+            if page == 1:
+                result["items"] += self.external
+                result["total"] += len(self.external)
+            return 200, result
         if method == "POST" and path == "/api/v1/knowledge/create":
             form = json.loads(body)
             kb_id = self.add_kb(form["name"])
@@ -896,6 +911,59 @@ class TestOwuiDocSync(unittest.TestCase):
         code, summary, output = self.fx.sync()
         self.assert_failure_summary(code, summary, output)
         self.assertIn("process/status: response is not a JSON object", output)
+
+    def test_sync_ignores_external_knowledge_bases_on_the_first_page(self):
+        self.fx.build()
+        for kbs in (2, 40):
+            for virtual in (1, 2):
+                with self.subTest(kbs=kbs, external=virtual):
+                    plans = []
+                    for external in (0, virtual):
+                        self.fx.owui.kbs, self.fx.owui.files, self.fx.owui.external = {}, {}, []
+                        for n in range(kbs - 1):
+                            self.fx.owui.add_kb(f"other-{n}")
+                        target = self.fx.owui.add_kb("ecosystem-public")  # the last: on page 2 when kbs is 40
+                        for n in range(external):
+                            self.fx.owui.add_external("ecosystem-public" if n == 0 else f"store-{n}")
+                        code, summary, output = self.fx.sync("--dry-run")
+                        self.assertEqual(code, 0, output)
+                        self.assertEqual((summary["kb_id"], summary["created"]), (target, False))
+                        self.assertEqual(summary["external_ignored"]["count"], external)
+                        plans.append([line for line in output.splitlines() if line.startswith("PLAN ")])
+                    self.assertTrue(plans[0])
+                    self.assertEqual(plans[0], plans[1], "an external Knowledge base must not change the plan")
+                    self.fx.owui.requests.clear()
+                    code, summary, output = self.fx.sync()
+                    self.assertEqual(code, 0, output)
+                    self.assertEqual((summary["kb_id"], summary["created"]), (target, False))
+                    self.assertEqual(summary["external_ignored"]["knowledge_bases"][0]["name"], "ecosystem-public")
+                    self.assertEqual(len(self.fx.owui.kbs), kbs)
+                    self.assertFalse([p for _m, p in self.fx.owui.requests if "ext:" in p])
+
+    def test_an_empty_user_id_is_refused_unless_it_marks_a_first_page_external_store(self):
+        self.fx.build()
+        self.fx.owui.add_kb("ecosystem-public")
+        mine = {"id": "k1", "user_id": "u1", "name": "ecosystem-public", "meta": None}
+        store = {"id": "ext:c:s", "user_id": "", "name": "s", "meta": {"source": "external"}}
+        cases = {"an external store on page 2": [{"items": [mine], "total": 2},
+                                                 {"items": [store, dict(mine, id="k2", name="b")], "total": 2}],
+                 "an empty user_id, meta.source local": [{"items": [dict(store, meta={"source": "local"})],
+                                                          "total": 1}],
+                 "an empty user_id, no meta": [{"items": [dict(store, meta=None)], "total": 1}],
+                 "a missing user_id, meta.source external": [{"items": [{k: v for k, v in store.items()
+                                                                         if k != "user_id"}], "total": 1}],
+                 "an external store without a name": [{"items": [mine, dict(store, name=None)], "total": 2}],
+                 "a total lower than the external stores": [{"items": [store], "total": 0}]}
+        for label, pages in cases.items():
+            with self.subTest(answer=label):
+                bodies = [json.dumps(page).encode() for page in pages]
+                self.fx.owui.requests.clear()
+                self.fx.owui.raw = lambda method, got, query, bodies=bodies: (
+                    bodies[min(int(query.get("page", 1)), len(bodies)) - 1]
+                    if method == "GET" and got == "/api/v1/knowledge/" else None)
+                self.assert_failure_summary(*self.fx.sync())
+                self.assertEqual(self.writes(), [])
+                self.assertEqual(len(self.fx.owui.kbs), 1)
 
     def test_build_fails_on_a_missing_page(self):
         shutil.rmtree(self.fx.site / "b")

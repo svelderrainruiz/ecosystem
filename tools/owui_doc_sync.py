@@ -39,8 +39,9 @@ The Open WebUI base URL comes from `--base-url` or `OWUI_BASE_URL`; there is no 
 origin: an Open WebUI redirect to another scheme (https to http included), host or port is refused, not followed.
 Site requests never carry it. The last line on standard output is one JSON summary: `ok`, the counts `added`,
 `updated`, `removed`, `unchanged`, `relinked` and `reindexed`, `own_user_known`, `unlinked_left` and `name_differs`
-(count and files), and the source heads. Any failure exits 1 with `ok` false and an `error`, never a traceback:
-a manifest or Open WebUI answer of the wrong shape is refused where it is read.
+(count and files), `external_ignored` (count and Knowledge bases), and the source heads. Any failure exits 1 with
+`ok` false and an `error`, never a traceback: a manifest or Open WebUI answer of the wrong shape is refused where it is
+read.
 
 Python standard library only. Endpoints are those of Open WebUI 0.13.4 (routers/knowledge.py and routers/files.py).
 """
@@ -858,11 +859,16 @@ class OpenWebUI:
         return result
 
     def paged(self, path, kind):
-        """Every item of a paged list ({"items": [...], "total": n}, knowledge.py:176-224 and 1374, files.py:524-544;
-        total counts the whole query, models/files.py:266-272), each checked with check_item(kind). Both fields must
-        be there on every page, total must be a count that stays the same, and the pages must deliver exactly total
-        items: a missing field, a short list or an extra item is a SyncError, never a smaller list."""
-        items, page, expected = [], 1, None
+        """(items, external) of a paged list ({"items": [...], "total": n}, knowledge.py:176-224 and 1374,
+        files.py:524-544; total counts the whole query, models/files.py:266-272), each item checked with
+        check_item(kind). Both fields must be there on every page, total must be a count that stays the same, and the
+        pages must deliver exactly total items: a missing field, a short list or an extra item is a SyncError, never a
+        smaller list.
+
+        The Knowledge base list adds the stores of external knowledge connections to its first page only, and counts
+        them in that page's total alone (models/knowledge.py:374-383). They are returned apart in `external`, are
+        valid only on page 1, and the rest of the list must match the total less their number."""
+        items, external, page, expected = [], [], 1, None
         while True:
             separator = "&" if "?" in path else "?"
             where = f"GET {path}{separator}page={page}"
@@ -874,6 +880,18 @@ class OpenWebUI:
                 raise SyncError(f"{where}: items is not a list")
             if not isinstance(total, int) or isinstance(total, bool) or total < 0:
                 raise SyncError(f"{where}: total is not a count")
+            if kind == "knowledge":
+                virtual = [item for item in batch if is_external_knowledge(item)]
+                if virtual and page != 1:
+                    raise SyncError(f"{where}: an external Knowledge base on a page after the first")
+                for item in virtual:
+                    if not isinstance(item.get("id"), str) or not item["id"] or not isinstance(item.get("name"), str):
+                        raise SyncError(f"{where}: an external Knowledge base has no id or name string")
+                external.extend(virtual)
+                batch = [item for item in batch if not is_external_knowledge(item)]
+                total -= len(virtual)
+                if total < 0:
+                    raise SyncError(f"{where}: total is lower than the external Knowledge bases")
             if expected is None:
                 expected = total
             elif total != expected:
@@ -882,7 +900,7 @@ class OpenWebUI:
             if len(items) > total:
                 raise SyncError(f"{where}: {len(items)} items, more than the total {total}")
             if len(items) == total:
-                return items
+                return items, external
             if not batch:
                 raise SyncError(f"{where}: the pages end after {len(items)} items, fewer than the total {total}")
             page += 1
@@ -909,13 +927,14 @@ class OpenWebUI:
         return None
 
     def knowledge_bases(self):
+        """(Knowledge bases in the database, external ones listed only for the summary)."""
         return self.paged("/api/v1/knowledge/", "knowledge")
 
     def create_knowledge(self, name):
         return self.request("POST", "/api/v1/knowledge/create", {"name": name, "description": KB_DESCRIPTION})
 
     def knowledge_files(self, kb_id):
-        return self.paged(f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/files", "file")
+        return self.paged(f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/files", "file")[0]
 
     def upload(self, name, data, metadata):
         """Upload and process a file synchronously (files.py:296); return (file id, processing status)."""
@@ -953,7 +972,15 @@ class OpenWebUI:
         self.request("POST", f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/file/update", {"file_id": file_id})
 
     def files(self):
-        return self.paged("/api/v1/files/?content=false", "file")
+        return self.paged("/api/v1/files/?content=false", "file")[0]
+
+
+def is_external_knowledge(item):
+    """A store of an external knowledge connection that 0.13.4 lists as a virtual Knowledge base: owned by no one
+    (user_id '') and marked meta.source 'external' (retrieval/external.py:520-540). Nothing else with an empty
+    user_id is accepted."""
+    return (isinstance(item, dict) and item.get("user_id") == "" and isinstance(item.get("meta"), dict)
+            and item["meta"].get("source") == "external")
 
 
 def check_item(item, where, kind):
@@ -1053,7 +1080,13 @@ def plan_sync(files, remote, orphans):
 def sync(client, files, kb_name, dry_run, summary):
     """Make the Knowledge base hold exactly the bundle's files. The job never deletes a file object: removing only
     unlinks, and its own uploads that end up unlinked are listed in the summary for an admin to purge."""
-    matches = [kb for kb in client.knowledge_bases() if kb["name"] == kb_name]
+    # External Knowledge bases are never the target and never a name clash; they are only listed.
+    knowledge_bases, external = client.knowledge_bases()
+    summary["external_ignored"] = {"count": len(external),
+                                   "knowledge_bases": [{"id": kb["id"], "name": kb["name"]} for kb in external]}
+    if external:
+        log(f"ignored {len(external)} external Knowledge base(s): " + ", ".join(kb["name"] for kb in external))
+    matches = [kb for kb in knowledge_bases if kb["name"] == kb_name]
     if len(matches) > 1:
         raise SyncError(f"{len(matches)} Knowledge bases are named {kb_name!r}; refusing to choose one")
     kb_id = matches[0]["id"] if matches else None
