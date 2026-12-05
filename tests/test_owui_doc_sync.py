@@ -496,6 +496,40 @@ class TestOwuiDocSync(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in self.fx.bundle.iterdir()), ["keep.txt", "manifest.json"])
             self.assertEqual((self.fx.bundle / "manifest.json").read_text(encoding="utf-8"), manifest)
 
+    def test_build_refuses_an_output_it_would_delete_unsafely(self):
+        self.fx.build()
+        parent = self.fx.bundle.parent
+
+        def snapshot():
+            return {str(p.relative_to(parent)): p.read_bytes() if p.is_file() else None for p in parent.rglob("*")
+                    if "bundle" in p.parts[len(parent.parts)] or p.name.startswith(".owui")}
+
+        before = snapshot()
+        args = ["--wiki-url", self.fx.wiki, "--site-url", self.fx.site_url, "--timeout", 10]
+        with contextlib.chdir(self.fx.bundle):
+            for out in (".", "..", str(self.fx.bundle), Path(self.fx.bundle.anchor)):
+                with self.subTest(out=out):
+                    code, stdout, err = self.fx.run("build", "--out", out, *args)
+                    self.assertEqual(code, 1, stdout + err)
+                    self.assertIn("refusing", stdout)
+                    self.assertEqual(snapshot(), before)
+        (parent / "repo" / ".git").mkdir(parents=True)
+        code, stdout, _err = self.fx.run("build", "--out", parent / "repo", *args)
+        self.assertEqual((code, (parent / "repo" / ".git").is_dir()), (1, True))
+        self.assertIn("git work tree", stdout)
+        (self.fx.bundle / "mine.txt").write_text("not part of the bundle\n", encoding="utf-8")
+        (self.fx.bundle / "sub").mkdir()
+        for extra in ("mine.txt", "sub"):
+            code, stdout, _err = self.fx.run("build", "--out", self.fx.bundle, *args)
+            self.assertEqual(code, 1)
+            self.assertIn("not exactly a bundle", stdout)
+            self.assertTrue((self.fx.bundle / extra).exists())
+            (self.fx.bundle / extra).unlink() if extra == "mine.txt" else (self.fx.bundle / extra).rmdir()
+        self.assertEqual(snapshot(), before)
+        self.fx.build()
+        with self.assertRaisesRegex(ods.SyncError, "filesystem root"):
+            ods.check_out(Path(parent.anchor))
+
     def test_build_stages_in_a_unique_folder_and_leaves_siblings_alone(self):
         partial = self.fx.bundle.with_name(self.fx.bundle.name + ".partial")
         partial.mkdir()
@@ -614,6 +648,29 @@ class TestOwuiDocSync(unittest.TestCase):
                                             "https://OWUI.example.invalid:443/api/v1/knowledge/")
         self.assertEqual(followed.get_header("Authorization"), f"Bearer {TOKEN}")
         self.assertEqual(ods.origin("http://Host.example"), ods.origin("HTTP://host.example:80/x"))
+
+    def test_an_error_body_cut_inside_the_token_leaks_no_prefix(self):
+        routes, log = {}, []
+        server = Server(recording_handler(routes, log))
+        self.addCleanup(server.close)
+        client = ods.OpenWebUI(server.url, TOKEN, 10)
+        prefixes = [TOKEN[:size] for size in range(4, len(TOKEN) + 1)]
+        opening = len('{"detail": "')
+        for start in range(ods.ERROR_DETAIL - len(TOKEN), ods.ERROR_DETAIL + 2):
+            routes["/api/v1/knowledge/"] = (500, {"detail": "x" * (start - opening) + TOKEN + " tail"})
+            with self.subTest(start=start), self.assertRaises(ods.SyncError) as caught:
+                client.request("GET", "/api/v1/knowledge/")
+            self.assertEqual([p for p in prefixes if p in str(caught.exception)], [])
+        routes["/api/v1/knowledge/"] = (500, {"detail": "x" * (ods.ERROR_DETAIL - opening - 7) + TOKEN})
+        self.fx.build()
+        code, stdout, err = self.fx.run("sync", "--bundle", self.fx.bundle, "--base-url", server.url, "--token-file",
+                                        self.fx.token_file, "--timeout", 10)
+        summary = json.loads(stdout.strip().splitlines()[-1])
+        self.assertEqual(code, 1)
+        self.assertIn("***", summary["error"])
+        self.assertEqual([p for p in prefixes if p in stdout + err], [])
+        self.assertEqual(client.redact("a tok-SE"), "a ***")
+        self.assertEqual(client.redact("a tok"), "a tok")
 
     def test_api_client_follows_a_same_origin_redirect_with_the_token(self):
         log = []

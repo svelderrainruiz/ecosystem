@@ -43,7 +43,10 @@ ecosystem-site (SYS-REQ-041, SYS-REQ-050).
   whitespace is dropped only outside code blocks; code (the wiki's fences, a site page's `<pre>`) is kept byte for byte
   apart from line endings. Sitemap entries, links and every redirect hop must be https pages under the site, with no
   query or fragment and no `.` or `..` segment, backslash, encoded `/` or `\`, or NUL at any level of percent-decoding;
-  anything else is refused. A file changes only when its page does.
+  anything else is refused. A file changes only when its page does. `DIR` must be a new or empty folder, or exactly a
+  bundle this tool wrote (its manifest and the files it lists); it is refused, before anything is fetched or deleted,
+  if it is the current folder or an ancestor of it, a filesystem root, a symlink, a git work tree or the folder that
+  holds the tool. The new bundle is staged in a sibling folder, and the old one is removed file by file.
 - `sync --bundle DIR` checks that the folder holds exactly the files of its manifest (and at least one), then makes the
   Knowledge base hold exactly those files: it creates the Knowledge base if none has that name, matches files by
   content rather than by name (the sha256 of the bundle file, stored in the upload metadata, else Open WebUI's

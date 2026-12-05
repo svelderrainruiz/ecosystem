@@ -28,7 +28,9 @@ if the token's own user uploaded it (`user_id`, read from `GET /api/v1/auths/` o
 and its metadata is `owner: owui-doc-sync` with this `kb`; metadata alone can be set by any uploader. If the user id
 is unknown, no file is relinked. It writes no other Knowledge base. `--dry-run` reads and prints the plan,
 and writes nothing. `run` is `build` into a temporary folder, then `sync`. `build` replaces an existing output folder
-only if it holds a manifest this tool wrote, and stages the new bundle in a uniquely named sibling folder. Sitemap
+only if it holds exactly a bundle this tool wrote (its manifest and the files it lists), and refuses the current
+folder or an ancestor, a filesystem root, a symlink, a git work tree and the tool's own folder before it fetches
+anything; it stages the new bundle in a uniquely named sibling folder and never deletes recursively. Sitemap
 entries, links and every redirect hop must be https pages under the site, with no query or fragment and no `.` or `..`
 segment, backslash, encoded `/` or `\\`, or NUL at any level of percent-decoding.
 
@@ -588,12 +590,60 @@ def is_own_bundle(folder):
             and manifest.get("schema") == MANIFEST_SCHEMA)
 
 
+def bundle_names(folder):
+    """The file names an existing bundle may hold (its manifest and the files it lists), or None if folder holds no
+    manifest this tool wrote."""
+    if not is_own_bundle(folder):
+        return None
+    manifest = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
+    entries = manifest.get("files")
+    if not isinstance(entries, list):
+        return None
+    names = {entry.get("name") for entry in entries if isinstance(entry, dict)}
+    return {name for name in names if isinstance(name, str) and name and Path(name).name == name} | {MANIFEST}
+
+
+def check_out(out):
+    """Resolve the bundle folder and refuse, before anything is fetched or deleted, a folder that is a symlink, a
+    filesystem root, the current folder or one of its ancestors, a git work tree (a folder with `.git`), the folder
+    holding this tool, or an existing folder that is not exactly a bundle this tool wrote (its manifest and the files
+    the manifest lists, nothing else). Staging happens in the resolved folder's parent, which is never inside it."""
+    given = Path(out)
+    absolute = Path(os.path.abspath(given))
+    if absolute.is_symlink():
+        raise SyncError(f"{given} is a symlink; refusing to replace it")
+    out = absolute.resolve()
+    cwd = Path.cwd().resolve()
+    tool = Path(__file__).resolve()
+    if out.parent == out:
+        raise SyncError(f"{given} is a filesystem root; refusing to write a bundle there")
+    if out == cwd or out in cwd.parents:
+        raise SyncError(f"{given} is the current folder or one of its ancestors; refusing to replace it")
+    if out in tool.parents or (out / ".git").exists():
+        raise SyncError(f"{given} holds this tool or a git work tree; refusing to replace it")
+    if out.exists() or out.is_symlink():
+        if not out.is_dir():
+            raise SyncError(f"{given} is not a folder; refusing to replace it")
+        names = bundle_names(out)
+        content = list(out.iterdir())
+        if content and (names is None or any(path.name not in names or path.is_symlink() or not path.is_file()
+                                             for path in content)):
+            raise SyncError(f"{given} is not empty and is not exactly a bundle written by {GENERATOR}; refusing to "
+                            "replace it")
+    return out
+
+
+def remove_bundle(out):
+    """Delete an existing bundle file by file (never a recursive delete), after checking it again."""
+    out = check_out(out)
+    if out.exists():
+        for path in out.iterdir():
+            path.unlink()
+        out.rmdir()
+
+
 def write_bundle(out, wiki, site):
-    out = Path(out)
-    if out.exists() and not out.is_dir():
-        raise SyncError(f"{out} is not a folder; refusing to replace it")
-    if out.exists() and any(out.iterdir()) and not is_own_bundle(out):
-        raise SyncError(f"{out} is not empty and is not a bundle written by {GENERATOR}; refusing to replace it")
+    out = check_out(out)
     files = []
     seen = {}
     for name, data, record in [*wiki["pages"], *site["pages"]]:
@@ -621,8 +671,7 @@ def write_bundle(out, wiki, site):
         }
         (staging / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8",
                                         newline="\n")
-        if out.exists():
-            shutil.rmtree(out)
+        remove_bundle(out)
         staging.rename(out)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
@@ -631,6 +680,7 @@ def write_bundle(out, wiki, site):
 
 
 def build(out, wiki_url, site_url, timeout):
+    check_out(out)
     if not site_url.endswith("/"):
         site_url += "/"
     with tempfile.TemporaryDirectory(prefix="owui-doc-sync-") as workdir:
@@ -682,6 +732,7 @@ def load_bundle(bundle):
 
 
 DEFAULT_PORTS = {"http": 80, "https": 443}
+ERROR_DETAIL = 500
 
 
 def origin(url):
@@ -726,7 +777,15 @@ class OpenWebUI:
         self._opener = urllib.request.build_opener(ApiRedirectHandler(self.base_url))
 
     def redact(self, text):
-        return text.replace(self._token, "***") if self._token else text
+        """Mask the token, and a trailing fragment of 4 or more characters that starts it (a body cut mid-token)."""
+        token = self._token
+        if not token:
+            return text
+        text = text.replace(token, "***")
+        for size in range(min(len(token) - 1, len(text)), 3, -1):
+            if text.endswith(token[:size]):
+                return text[:-size] + "***"
+        return text
 
     def request(self, method, path, body=None, content_type="application/json"):
         headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json", "User-Agent": USER_AGENT}
@@ -739,8 +798,11 @@ class OpenWebUI:
             with self._opener.open(request, timeout=self.timeout) as response:
                 data = response.read()
         except urllib.error.HTTPError as error:
+            # Read past the cutoff by the token's length, so a token that straddles it is masked whole before
+            # the cut, and mask again after it.
             with error:
-                detail = error.read(500).decode("utf-8", errors="replace")
+                detail = error.read(ERROR_DETAIL + len(self._token.encode("utf-8"))).decode("utf-8", errors="replace")
+            detail = self.redact(self.redact(detail)[:ERROR_DETAIL])
             raise SyncError(self.redact(f"{method} {path}: HTTP {error.code}: {detail}"), error.code) from None
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             raise SyncError(self.redact(f"{method} {path}: {getattr(error, 'reason', error)}")) from None
@@ -1053,7 +1115,8 @@ def main(argv=None):
 
     for name in ("build", "fetch"):
         p = sub.add_parser(name, help="fetch the sources and write a bundle folder")
-        p.add_argument("--out", required=True, help="bundle folder to write (replaced if it holds a bundle)")
+        p.add_argument("--out", required=True,
+                       help="bundle folder to write (new, empty, or replaced if it holds exactly a bundle)")
         source_args(p)
         common_args(p)
     p = sub.add_parser("sync", help="sync a bundle folder into the Knowledge base")
