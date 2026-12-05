@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -231,6 +232,24 @@ class RequirementsSnapshotTest(unittest.TestCase):
             with self.assertRaisesRegex(SnapshotError, "not in"):
                 client.get("fixture/unlisted")
             opened.assert_not_called()
+
+    def test_successful_reruns_do_not_hide_earlier_failed_checks(self):
+        transport = PublicGitHub({"fixture/L3"})
+        runs = [check(conclusion="failure", id=1), check(id=2),
+                check("alw-judge", "failure", id=3), check("alw-judge", id=4)]
+
+        def response(repository, suffix):
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(suffix).query)
+            visible = runs if query.get("filter") == ["all"] else runs[1::2]
+            return {"total_count": len(visible), "check_runs": visible}
+
+        client = StubGitHub()
+        client.checks = transport.checks
+        with patch.object(transport, "get", side_effect=response):
+            member = self.snapshot(["L3"], client)["members"][0]
+        self.assertEqual(member["ci"], {"state": "failed", "checkRuns": 4})
+        self.assertEqual(member["level"], "L1")
+        self.assertEqual(member["alw"], {"conclusion": "success"})
 
     def test_markdown_boundary_pipes_are_optional_and_do_not_drop_following_rows(self):
         table = {"format": "markdown", "columns": {"id": "ID", "status": "Status", "testIds": "TestID"}}

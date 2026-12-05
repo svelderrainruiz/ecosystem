@@ -93,7 +93,9 @@ against a CSV or Markdown requirements table without network access. The table u
 
 Missing or malformed member data stays explicitly unknown. Absent, pending or unreadable CI evidence cannot
 raise an element above L1. A failed `alw-judge` run counts against L2 like any other failed check, but its
-separately reported conclusion is not an API level and a successful run cannot grant L4.
+separately reported conclusion is not an API level and a successful run cannot grant L4. CI aggregation includes
+all runs on the commit, including earlier failed attempts; a successful rerun does not erase them. Only the
+separate ALW conclusion selects the newest `alw-judge` run.
 
 The builder's [fixture approval baseline](../../tests/approvals/snapshot-fixtures.approved.json) covers
 L0-L3, a mixed member, a missing surface and an unrecognized written status. Tests replace only `builtAt`

@@ -235,7 +235,7 @@ class PublicGitHub:
         field(commit, "commit")
         result, page = [], 1
         while True:
-            value = self.get(repository, f"/commits/{commit}/check-runs?filter=latest&per_page=100&page={page}")
+            value = self.get(repository, f"/commits/{commit}/check-runs?filter=all&per_page=100&page={page}")
             if not isinstance(value, dict) or not isinstance(value.get("check_runs"), list):
                 raise ReadError("GitHub check runs have an invalid shape")
             batch = value["check_runs"]
