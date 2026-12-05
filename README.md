@@ -12,7 +12,7 @@ that repository's history. The paths are the same as there: `installer/`, `tests
 
 [`docs/installer-spec/syrs.md`](docs/installer-spec/syrs.md) is the system requirements specification (SyRS) of the
 ecosystem as a whole: its members, the one CPython version (3.14.4) of its hosts and CI, this repository's releases, the
-stakeholder site, the local AI personas and the zero-overage goal. It is a draft: 21 of its 66 rows are verified and 3
+stakeholder site, the local AI personas and the zero-overage goal. It is a draft: 22 of its 66 rows are verified and 3
 partly verified, with the evidence in [`syrs-evidence.md`](docs/installer-spec/syrs-evidence.md) (ecosystem#33).
 `python tools/check-host-python.py` checks a host against SYS-REQ-006: it lists every Python interpreter it finds on
 Windows or Linux, and exits 1 if any of them is not CPython 3.14.4.
