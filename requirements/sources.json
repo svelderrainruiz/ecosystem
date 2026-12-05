@@ -1,0 +1,28 @@
+{
+  "schema": "ecosystem-requirements-sources@1",
+  "description": "SYS-REQ-067: the public members that the public snapshot reads, each at a named commit of its default branch. Each table names the columns that hold a row's ID, status and TestIDs.",
+  "members": [
+    {
+      "repository": "svelderrainruiz/ecosystem",
+      "visibility": "public",
+      "tables": [
+        {"path": "docs/installer-spec/syrs.md", "format": "markdown", "columns": {"id": "ID", "status": "Status", "testIds": "TestID"}}
+      ]
+    },
+    {
+      "repository": "svelderrainruiz/labview-benchmark-actor",
+      "visibility": "public",
+      "tables": [
+        {"path": "docs/requirements/rtm.csv", "format": "csv", "columns": {"id": "ReqID", "status": "Status", "testIds": "TestID"}},
+        {"path": "docs/requirements/syrs.md", "format": "markdown", "columns": {"id": "ID", "status": "Status", "testIds": "TestID"}}
+      ]
+    },
+    {
+      "repository": "labview-benchmark-actor-plugins/diadem-reviewer-station",
+      "visibility": "public",
+      "tables": [
+        {"path": "docs/requirements/rtm.csv", "format": "csv", "columns": {"id": "ReqID", "status": "Status", "testIds": "TestID"}}
+      ]
+    }
+  ]
+}
