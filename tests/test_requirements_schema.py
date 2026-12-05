@@ -276,6 +276,7 @@ class SnapshotSchema(unittest.TestCase):
         row = {"id": "SYS-REQ-001", "status": "Verified", "normalized": "verified", "testIds": []}
         element = {"id": "cli.run", "kind": "cli", "reqIds": [], "testIds": [], "level": "L0"}
         for changes, at in (
+            ({"tables": [{"path": "docs/requirements/rtm.csv", "format": "csv"}]}, "$.members[0].tables[0]: not allowed"),
             ({"rows": [row]}, "$.members[0].rows[0]: not allowed"),
             ({"api": [element]}, "$.members[0].api[0]: not allowed"),
             ({"distribution": {"L0": 1, "L1": 0, "L2": 0, "L3": 0, "L4": 0}}, "$.members[0].distribution: not "),
@@ -299,6 +300,7 @@ class SnapshotSchema(unittest.TestCase):
         self.assertInvalid(snapshot(members=[value]), "$.members[0]: levelReason is missing")
         self.assertInvalid(snapshot(members=[member(levelReason="none")]), "$.members[0].levelReason: not allowed")
         self.assertInvalid(snapshot(members=[no_surface_member(levelReason="two\nlines")]), "$.members[0].levelReason: 'two")
+        self.assertInvalid(snapshot(members=[unread_member(stateReason="two\u2028lines")]), "$.members[0].stateReason: ")
 
     def test_only_l4_is_labelled_audited(self):
         self.assertInvalid(snapshot(members=[member(level="L3", label="audited")]), "$.members[0].label: not 'heuristic'")
@@ -313,6 +315,9 @@ class SnapshotSchema(unittest.TestCase):
         named = private_member()
         named["api"][0]["name"] = "Run"
         self.assertInvalid(snapshot("local", [named]), "$.members[0].api[0].name: not allowed")
+        named = member()
+        named["api"][0]["name"] = "Run\u2029command"
+        self.assertInvalid(snapshot(members=[named]), "$.members[0].api[0].name: ")
 
     def test_each_member_shows_the_alw_judge_conclusion_and_no_other_score(self):
         value = member()
@@ -356,7 +361,14 @@ class SnapshotSchema(unittest.TestCase):
         self.assertValid(value)
 
     def test_status_rejects_line_breaks_and_carriage_returns(self):
-        for status in ("Implemented\n", "Imple\nmented", "Implemented\r"):
+        for status in (
+            "Implemented\n",
+            "Imple\nmented",
+            "Implemented\r",
+            "Implemented\u0085",
+            "Imple\u2028mented",
+            "Implemented\u2029",
+        ):
             value = snapshot()
             value["members"][0]["rows"][0]["status"] = status
             self.assertInvalid(value, "$.members[0].rows[0].status: ")
