@@ -2,7 +2,9 @@
 `py -0p`, `where.exe`, the PEP 514 keys and `which -a` through a fake probe, so the tests run on any host."""
 import importlib.util
 import io
+import os
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,6 +45,7 @@ class FakeProbe:
         self.links = dict(links or {})
         self._path, self.listing = path, dict(listing or {})
         self.implementations = dict(implementations or {})
+        self.errors = {}  # ("exists" or "realpath", path) -> the OSError that call raises
         self.long_paths, self.short_paths = dict(long_paths or {}), dict(short_paths or {})
 
     def run(self, argv):
@@ -68,9 +71,13 @@ class FakeProbe:
         return found
 
     def realpath(self, path):
+        if ("realpath", path) in self.errors:
+            raise self.errors[("realpath", path)]
         return self.links.get(path, path)
 
     def exists(self, path):
+        if ("exists", path) in self.errors:
+            raise self.errors[("exists", path)]
         return path in self.versions or path in self.links
 
     def home(self):
@@ -238,6 +245,42 @@ class TestWindows(unittest.TestCase):
                       "~\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe: Python 3.14.4", lines)
         self.assertEqual(sum(line.startswith("WARN  PEP 514") for line in lines), 1)
 
+    def test_a_registered_interpreter_that_cannot_be_inspected_fails(self):
+        locked = "C:\\Locked\\Python314"
+        reg = Reg("HKLM", "HKLM\\Software\\Python", "PythonCore", "3.14-locked", locked, None)
+        probe = laptop(regs=(REG_314, reg))
+        probe.errors = {("exists", locked + "\\python.exe"): PermissionError(locked)}
+        code, lines = run(probe, "win32")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("FAIL  PEP 514 HKLM\\Software\\Python\\PythonCore\\3.14-locked: C:\\Locked\\Python314\\python.exe: "
+                      "cannot be inspected (PermissionError), so it cannot be judged", lines)
+
+    def test_a_pep_514_value_that_is_not_a_string_fails(self):
+        winreg = FakeWinreg({("HKCU", "Software\\Python"): {"PythonCore": {
+            "3.14": {"InstallPath": {"=": {"": "C:\\Py314", "ExecutablePath": 1}}}}}})
+        code, lines = run(laptop(regs=chp.read_registrations(winreg)), "win32")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("FAIL  PEP 514 HKCU\\Software\\Python\\PythonCore\\3.14: "
+                      "cannot be read (UnexpectedValueType): the registrations are unknown", lines)
+
+    def test_py_0p_or_where_exe_exiting_0_with_no_output_fails(self):
+        code, lines = run(laptop(py_0p=""), "win32")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("FAIL  py -0p: exit 0 but printed nothing, neither a registration nor that none exists", lines)
+        code, lines = run(laptop(where=""), "win32")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("FAIL  where.exe: exit 0 (found) but printed no path", lines)
+
+    def test_the_8_3_alias_of_a_long_user_name_is_redacted(self):
+        home = "C:\\Users\\alicewonder"
+        alias = "C:\\Users\\ALICEW~1\\py\\python.exe"
+        probe = laptop(where=alias + "\n", extra_versions={alias: "Python 3.14.4\n"})
+        probe._home, probe._names = home, {"alicewonder"}
+        code, lines = run(probe, "win32")
+        self.assertEqual(code, 0)
+        self.assertIn("OK    where.exe: C:\\Users\\<redacted>\\py\\python.exe: Python 3.14.4", lines)
+        self.assertFalse([line for line in lines if "~1" in line])
+
     def test_a_user_or_host_name_outside_home_is_redacted(self):
         other = "D:\\alice\\py\\python.exe"
         share = "\\\\laptop-7\\tools\\python3.exe"
@@ -259,6 +302,19 @@ class TestWindows(unittest.TestCase):
         self.assertIn("OK    where.exe: ~\\AppData\\Local\\Temp\\py\\python.exe: Python 3.14.4", lines)
         self.assertIn("OK    where.exe: ~\\gone\\python3.exe: Python 3.14.4", lines)
         self.assertFalse([line for line in lines if "~1" in line or "ALICE" in line.upper()])
+
+
+class TestProbe(unittest.TestCase):
+    def test_exists_is_false_only_for_a_missing_path_and_realpath_is_strict(self):
+        missing = os.path.join(os.path.dirname(__file__), "no-such-folder", "python3")
+        probe = chp.Probe()
+        self.assertFalse(probe.exists(missing))
+        self.assertTrue(probe.exists(__file__))
+        with mock.patch.object(chp.os, "lstat", side_effect=PermissionError(13, "denied")):
+            with self.assertRaises(PermissionError):
+                probe.exists(__file__)
+        with self.assertRaises(OSError):
+            probe.realpath(missing)
 
 
 class TestLinux(unittest.TestCase):
@@ -329,6 +385,33 @@ class TestLinux(unittest.TestCase):
         self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
         self.assertIn("FAIL  PATH: cannot list /opt/locked (PermissionError): PATH inventory incomplete", lines)
         self.assertFalse([line for line in lines if "/opt/missing" in line])
+
+    def test_a_path_that_cannot_be_resolved_fails(self):
+        links = {"/usr/bin/python3": "/usr/bin/python3.14", "/usr/bin/python3.14": "/usr/bin/python3.14"}
+        which = "/usr/bin/python3\n/bin/python3\n/usr/bin/python3.14\n"
+        versions = {p: "Python 3.14.4\n" for p in which.split()}
+        probe = self.probe(which, versions, links)
+        probe.errors = {("realpath", "/bin"): PermissionError("/bin")}
+        code, lines = run(probe, "linux")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("FAIL  which -a: /bin/python3: cannot be resolved (PermissionError), so the criterion's exception "
+                      "cannot be judged", lines)
+
+    def test_an_os_owned_python3_that_cannot_be_inspected_fails(self):
+        links = {"/usr/bin/python3": "/usr/bin/python3.14", "/usr/bin/python3.14": "/usr/bin/python3.14"}
+        which = "/usr/bin/python3\n/usr/bin/python3.14\n"
+        versions = {p: "Python 3.14.4\n" for p in which.split()}
+        probe = self.probe(which, versions, links)
+        probe.errors = {("exists", "/usr/bin/python3"): PermissionError("/usr/bin/python3")}
+        code, lines = run(probe, "linux")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("FAIL  which -a: /usr/bin/python3: cannot be resolved (PermissionError), so the criterion's "
+                      "exception cannot be applied", lines)
+
+    def test_which_exiting_0_with_no_output_fails(self):
+        code, lines = run(self.probe("", {}, {}, which_exit=0), "linux")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("FAIL  which -a: exit 0 (all found) but printed no path", lines)
 
     def test_which_failing_other_than_by_finding_nothing_fails(self):
         links = {"/usr/bin/python3": "/usr/bin/python3.14", "/usr/bin/python3.14": "/usr/bin/python3.14"}

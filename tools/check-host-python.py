@@ -16,8 +16,9 @@ It applies the row's fit criterion as written:
 
 Each interpreter judged must also be CPython: `sys.implementation.name` must be `cpython`. A PEP 514 Company names the
 distributor, not the implementation, so it is not judged. `py -0p` failing, or `where.exe` or `which` failing other than
-by finding nothing (exit 1), is a FAIL line, and so is a PEP 514 key or a PATH folder that exists but cannot be read:
-only one that does not exist is skipped.
+by finding nothing (exit 1), is a FAIL line, and so is a PEP 514 key or value, a PATH folder or an interpreter's file
+that exists but cannot be read or resolved: only one that does not exist is skipped. Output a tool should never give
+(`py -0p`, `where.exe` or `which` exiting 0 and printing nothing, a line of `py -0p` not understood) is a FAIL too.
 
 It prints one line per interpreter found, with its version, then `RESULT: PASS` or `RESULT: FAIL`. Paths in the user's
 home folder start with `~`, and the user name and host name are never printed. On Windows a path is expanded to its long
@@ -91,10 +92,16 @@ class Probe:
         return os.listdir(folder)
 
     def realpath(self, path):
-        return os.path.realpath(path)
+        """The resolved path; OSError when a part of it is missing, cannot be read or loops."""
+        return os.path.realpath(path, strict=True)
 
     def exists(self, path):
-        return os.path.lexists(path)
+        """False only when the path does not exist; any other error inspecting it (PermissionError) propagates."""
+        try:
+            os.lstat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        return True
 
     def home(self):
         return os.path.expanduser("~")
@@ -136,6 +143,10 @@ def _win_path(function, path):
     except (OSError, AttributeError, ValueError):
         return path
     return buf.value if 0 < got < size and buf.value else path
+
+
+class UnexpectedValueType(OSError):
+    """A PEP 514 value that is not a string."""
 
 
 def read_registrations(winreg):
@@ -194,7 +205,9 @@ def _value(winreg, key, name):
         value, _ = winreg.QueryValueEx(key, name)
     except FileNotFoundError:
         return None
-    return value if isinstance(value, str) else None
+    if not isinstance(value, str):
+        raise UnexpectedValueType(name or "(default)")
+    return value
 
 
 def path_dirs(path, sep=":"):
@@ -247,12 +260,16 @@ def check_windows(probe):
             lines.append(version_line(probe, f"py -0p -V:{m['tag']}{m['arch'] or ''}", m["path"]))
         if code != 0:
             lines.append(Line("FAIL", "py -0p", "", f"{exit_status(code)}: {first_line(text) or 'no output'}"))
+        elif not text.strip():
+            lines.append(Line("FAIL", "py -0p", "", "exit 0 but printed nothing, neither a registration nor that none exists"))
 
     code, text = probe.run_stdout(["where.exe", "python", "python3", "py"])
     if code is None:
         lines.append(Line("FAIL", "where.exe", "", f"where.exe cannot be started ({text})"))
     elif code not in (0, 1):
         lines.append(Line("FAIL", "where.exe", "", f"{exit_status(code)}, not 0 (found) or 1 (none found)"))
+    if code == 0 and not text.strip():
+        lines.append(Line("FAIL", "where.exe", "", "exit 0 (found) but printed no path"))
     for raw in (text.splitlines() if code is not None else []):
         path = raw.strip()
         if not path:
@@ -279,10 +296,16 @@ def check_windows(probe):
         exe = reg.executable or (ntpath.join(reg.install_path, "python.exe") if reg.install_path else "")
         if not exe:
             lines.append(Line("WARN", source, "", "InstallPath names no folder, which py -0p ignores; not counted"))
-        elif not probe.exists(exe):
-            lines.append(Line("WARN", source, exe, "the registered interpreter does not exist; not counted"))
         else:
-            lines.append(version_line(probe, source, exe))
+            try:
+                present = probe.exists(exe)
+            except OSError as exc:
+                lines.append(Line("FAIL", source, exe, f"cannot be inspected ({type(exc).__name__}), so it cannot be judged"))
+                continue
+            if present:
+                lines.append(version_line(probe, source, exe))
+            else:
+                lines.append(Line("WARN", source, exe, "the registered interpreter does not exist; not counted"))
     return lines
 
 
@@ -306,17 +329,30 @@ def check_linux(probe):
         return lines + [Line("FAIL", "which -a", "", f"which cannot be started ({text})")]
     if code not in (0, 1):
         lines.append(Line("FAIL", "which -a", "", f"{exit_status(code)}, not 0 (found) or 1 (some not found)"))
-    os_target = probe.realpath(OS_OWNED) if probe.exists(OS_OWNED) else None
+    if code == 0 and not text.strip():
+        lines.append(Line("FAIL", "which -a", "", "exit 0 (all found) but printed no path"))
+    try:
+        os_target = probe.realpath(OS_OWNED) if probe.exists(OS_OWNED) else None
+    except OSError as exc:
+        os_target = None
+        lines.append(Line("FAIL", "which -a", OS_OWNED, f"cannot be resolved ({type(exc).__name__}), so the criterion's "
+                          "exception cannot be applied"))
     for raw in text.splitlines():
         path = raw.strip()
         if not path:
             continue
         name = posixpath.basename(path)
-        # The folder is resolved, the file is not: /bin/python3 is /usr/bin/python3 where /bin links to /usr/bin.
-        placed = posixpath.join(probe.realpath(posixpath.dirname(path)), name)
-        if os_target and (placed == OS_OWNED or (
-                posixpath.dirname(placed) == "/usr/bin" and PYTHON3_N.fullmatch(name)
-                and probe.realpath(placed) == os_target)):
+        try:
+            # The folder is resolved, the file is not: /bin/python3 is /usr/bin/python3 where /bin links to /usr/bin.
+            placed = posixpath.join(probe.realpath(posixpath.dirname(path) or "."), name)
+            excluded = bool(os_target) and (placed == OS_OWNED or (
+                posixpath.dirname(placed) == "/usr/bin" and PYTHON3_N.fullmatch(name) is not None
+                and probe.realpath(placed) == os_target))
+        except OSError as exc:
+            lines.append(Line("FAIL", "which -a", path, f"cannot be resolved ({type(exc).__name__}), so the criterion's "
+                              "exception cannot be judged"))
+            continue
+        if excluded:
             got = version_line(probe, "which -a", path)
             what = "the OS-owned /usr/bin/python3" if placed == OS_OWNED else "the /usr/bin/python3.N it links to"
             lines.append(Line("EXCL", "which -a", path, f"{what}, excluded by the criterion: {got.detail}"))
@@ -332,6 +368,11 @@ def redact(text, homes, names, windows):
         text = re.sub(pattern, "~", text, flags=re.I if windows else 0)
     for name in sorted(names, key=len, reverse=True):
         text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", "<redacted>", text, flags=re.I)
+        if windows:
+            # A name's 8.3 alias (ALICEW~1 for alicewonder), in case a path could be neither expanded nor shortened.
+            stem = re.sub(r"[\s.]", "", name)[:6]
+            if stem:
+                text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(stem)}~[0-9]+(?![A-Za-z0-9])", "<redacted>", text, flags=re.I)
     return text
 
 
