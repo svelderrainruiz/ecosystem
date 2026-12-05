@@ -84,8 +84,9 @@ def status_map(scale):
 
 
 def markdown_cells(line):
+    text = line.strip()
     cells, cell, escaped = [], [], False
-    for char in line.strip()[1:-1]:
+    for char in text:
         if escaped:
             cell.extend([char] if char == "|" else ["\\", char])
             escaped = False
@@ -98,7 +99,12 @@ def markdown_cells(line):
             cell.append(char)
     if escaped:
         cell.append("\\")
-    return cells + ["".join(cell).strip()]
+    cells.append("".join(cell).strip())
+    if text.startswith("|"):
+        cells.pop(0)
+    if text.endswith("|") and cells[-1] == "":
+        cells.pop()
+    return cells
 
 
 def table_rows(text, format_name, columns):
@@ -117,10 +123,10 @@ def table_rows(text, format_name, columns):
         raise TableError("unsupported requirements table format")
     header, found = None, False
     for line in text.splitlines():
-        if not line.strip().startswith("|") or not line.strip().endswith("|"):
+        cells = markdown_cells(line)
+        if len(cells) < 2:
             header = None
             continue
-        cells = markdown_cells(line)
         if set(columns).issubset(cells):
             if len(set(cells)) != len(cells):
                 raise TableError("requirements table has duplicate columns")
@@ -188,6 +194,7 @@ class PublicGitHub:
             with urllib.request.urlopen(request, timeout=30) as response:
                 payload = response.read(MAX_RESPONSE + 1)
         except urllib.error.HTTPError as error:
+            error.close()
             raise ReadError(f"GitHub read failed with HTTP {error.code}") from error
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             raise ReadError("GitHub read could not complete") from error

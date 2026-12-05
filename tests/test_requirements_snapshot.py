@@ -3,6 +3,7 @@ import io
 import json
 import tempfile
 import unittest
+import urllib.error
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -229,6 +230,32 @@ class RequirementsSnapshotTest(unittest.TestCase):
             with self.assertRaisesRegex(SnapshotError, "not in"):
                 client.get("fixture/unlisted")
             opened.assert_not_called()
+
+    def test_markdown_boundary_pipes_are_optional_and_do_not_drop_following_rows(self):
+        table = {"format": "markdown", "columns": {"id": "ID", "status": "Status", "testIds": "TestID"}}
+        for left, right in [("|", "|"), ("|", ""), ("", "|"), ("", "")]:
+            with self.subTest(left=left, right=right):
+                markdown = (
+                    f"{left} ID | Statement | Status | TestID {right}\n"
+                    f"{left} --- | --- | --- | --- {right}\n"
+                    f"{left} DEMO-REQ-1 | Escaped \\| pipe | Proven | T-1\n"
+                    "| DEMO-REQ-2 | Another row | Planned | - |\n"
+                    "DEMO-REQ-3 | Final row | Implemented | T-3\n"
+                )
+                rows = requirements(markdown, table, status_map(self.scale))
+                self.assertEqual([row["id"] for row in rows], ["DEMO-REQ-1", "DEMO-REQ-2", "DEMO-REQ-3"])
+                self.assertEqual([row["testIds"] for row in rows], [["T-1"], [], ["T-3"]])
+
+    def test_transport_closes_http_error_responses_before_reporting_failure(self):
+        response = io.BytesIO(b"not found")
+        error = urllib.error.HTTPError("https://api.github.com/repos/fixture/L3", 404, "Not Found", {}, response)
+        try:
+            with patch("tools.requirements_snapshot.urllib.request.urlopen", side_effect=error):
+                with self.assertRaisesRegex(ReadError, "HTTP 404"):
+                    PublicGitHub({"fixture/L3"}).get("fixture/L3")
+            self.assertTrue(response.closed)
+        finally:
+            error.close()
 
     def test_surface_lint_mode_checks_trace_ids_without_network_or_output_files(self):
         with tempfile.TemporaryDirectory() as directory:
