@@ -1,10 +1,12 @@
-# Ecosystem: system requirements verification evidence, batches 1 to 3
+# Ecosystem: system requirements verification evidence, batches 1 to 3 and 5
 
-This page records the evidence for batches 1 to 3 of [ecosystem#33](https://github.com/svelderrainruiz/ecosystem/issues/33). Batch 1 is 23 rows of the [SyRS](./syrs.md) (SYS-REQ-004, 005, 020, 021, 046, 047, 048 and 051 to 066), checked against commit `9c772d6` (`9c772d672bbe5eb9a68ffc726dbbc6eb78130ab6`) on 2026-12-04. Batch 2 is SYS-REQ-001, 002, 003, 008, 009 and 022 to 025, checked on 2026-12-04 against the same commit, ecosystem-site `de1f62d` and the reference checker at `946469e`; its sources are listed under "Batch 2 sources". SYS-REQ-007 is checked on the first push to `main` after [#41](https://github.com/svelderrainruiz/ecosystem/pull/41) merged (`c4dfe8d`). Each row's fit criterion is split into its conditions, in the criterion's own words. A condition counts as shown only by a test that asserts it (file, class, method and the asserting line at `9c772d6`), by a one-command inspection with its exact output, or by the CI run on `9c772d6`. As #33 requires, a row becomes `Verified` only when every condition has evidence, `Partial` when some do (the missing conditions are listed under "Not shown"), and a row whose check fails stays `specified` with a linked issue. A demonstration (D) counts only when it is recorded on GitHub; it is linked where it is used. Test paths are relative to `tests/`.
+This page records the evidence for batches 1 to 3 and 5 of [ecosystem#33](https://github.com/svelderrainruiz/ecosystem/issues/33). Batch 1 is 23 rows of the [SyRS](./syrs.md) (SYS-REQ-004, 005, 020, 021, 046, 047, 048 and 051 to 066), checked against commit `9c772d6` (`9c772d672bbe5eb9a68ffc726dbbc6eb78130ab6`) on 2026-12-04. Batch 2 is SYS-REQ-001, 002, 003, 008, 009 and 022 to 025, checked on 2026-12-04 against the same commit, ecosystem-site `de1f62d` and the reference checker at `946469e`; its sources are listed under "Batch 2 sources". SYS-REQ-007 is checked on the first push to `main` after [#41](https://github.com/svelderrainruiz/ecosystem/pull/41) merged (`c4dfe8d`). Each row's fit criterion is split into its conditions, in the criterion's own words. A condition counts as shown only by a test that asserts it (file, class, method and the asserting line at `9c772d6`), by a one-command inspection with its exact output, or by the CI run on `9c772d6`. As #33 requires, a row becomes `Verified` only when every condition has evidence, `Partial` when some do (the missing conditions are listed under "Not shown"), and a row whose check fails stays `specified` with a linked issue. A demonstration (D) counts only when it is recorded on GitHub; it is linked where it is used. Test paths are relative to `tests/`.
 
 A re-check on 2026-12-04 covers SYS-REQ-002, 051, 057, 058 and 060, after the text fixes of [#46](https://github.com/svelderrainruiz/ecosystem/issues/46), [#45](https://github.com/svelderrainruiz/ecosystem/issues/45) (part 1) and [#47](https://github.com/svelderrainruiz/ecosystem/issues/47) and the operator's persona run K18; its commits and runs are listed under [Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs). Those five sections cite the line numbers of the commit they name. A second re-check on 2026-12-04 covers SYS-REQ-053 at `aa95153` and SYS-REQ-056 at `3806900`, after the code fixes of [#49](https://github.com/svelderrainruiz/ecosystem/issues/49) and [#50](https://github.com/svelderrainruiz/ecosystem/issues/50); it is listed under the same heading. The SYS-REQ-053 section cites the lines of `aa95153`, and the SYS-REQ-056 section those of `3806900`. After the re-checks, of the SyRS's 66 rows 21 are `Verified`, 3 are `Partial` and 42 are `specified`.
 
 Batch 3 ([ecosystem#37](https://github.com/svelderrainruiz/ecosystem/issues/37)) checks SYS-REQ-006 and SYS-REQ-050 on 2026-12-05 against `422cfaa` and ecosystem-site `de1f62d`; its runs are listed under [Batch 3 runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#batch-3-runs), and its sections cite the lines of those commits. SYS-REQ-006 is `Verified`: the new host check passes on the laptop (Windows) and the workstation (Linux). SYS-REQ-050 fails and stays `specified`, because three inputs of the releases and the site are not public ([#56](https://github.com/svelderrainruiz/ecosystem/issues/56), [ecosystem-site#44](https://github.com/svelderrainruiz/ecosystem-site/issues/44), [ecosystem-site#45](https://github.com/svelderrainruiz/ecosystem-site/issues/45)). After batch 3, of the SyRS's 66 rows 22 are `Verified`, 3 are `Partial` and 41 are `specified`.
+
+Batch 5 ([ecosystem#38](https://github.com/svelderrainruiz/ecosystem/issues/38)) inventories the first persona, SYS-REQ-026 to SYS-REQ-045, on the laptop and the workstation on 2026-12-05 against `7b7a088`; its runs are listed under [Batch 5 runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#batch-5-runs). Every inspection only reads, and from the laptop only names, counts, versions, ports and hashes are recorded. Neither machine runs the first persona, no bake-off record, labelled test set, `owui-doc-sync` job or challenge record exists, and no passing install is recorded, so all 20 rows stay `specified`; SYS-REQ-026 and SYS-REQ-040 fail outright. Each gap has its own issue, [#59](https://github.com/svelderrainruiz/ecosystem/issues/59) to [#67](https://github.com/svelderrainruiz/ecosystem/issues/67). After batch 5, of the SyRS's 66 rows 22 are `Verified`, 3 are `Partial` and 41 are `specified`.
 
 ## Batch 1 runs
 
@@ -782,6 +784,154 @@ The artefacts and their inputs. Line numbers are those of `422cfaa` in this repo
 | The Knowledge bases | none listed | no build exists (SYS-REQ-042's `owui-doc-sync` job is not defined) | not shown |
 
 `status.json` holds counts, revisions and export times, not customer data, and the screenshots show the Benchmark Actor's own charts; but the fit criterion counts inputs, not their content, so each is a non-public input. SYS-REQ-024 asks for sync PRs that run `npm run status`, so the site is designed to read the registry: the fix is to change one of the two rows, or to publish the registry's export, not only to change the site.
+
+## Batch 5 runs
+
+Batch 5 is [ecosystem#38](https://github.com/svelderrainruiz/ecosystem/issues/38): the inventory of the first persona, SYS-REQ-026 to SYS-REQ-045, taken on 2026-12-05 on both machines against `main` at `7b7a088` (`7b7a0887bd60bfb0d39cf7dd1240417f8f3cedf1`). Every inspection only reads: `systemctl`, `journalctl`, `ss`, `ollama list` and `ollama show`, `curl` GETs, file listings and hashes, and GETs of the workstation's Open WebUI API. No service, model, Knowledge base or configuration was changed on either machine. From the laptop only names, counts, versions, ports and hashes are recorded: the home folder is shortened to `~`, the user and host names are replaced with `<redacted>`, and file names that could name a customer are counted, not listed. The scripts and their complete outputs are under "Inspection scripts" (I-026a, I-027a, I-027b, I-041a and I-043a).
+
+| Where | Command | Result lines |
+|-------|---------|--------------|
+| The workstation (Linux, CPython 3.14.4), 2026-12-05T01:46:00Z | `bash i-027a.sh` (I-027a) | exit 0; `open-webui.service loaded active running`, `owui-healthcheck.timer loaded active waiting`, no unit, unit file, file or crontab line named `*doc-sync*` (`0` four times, and no loaded unit), 14 models on the Ollama instance that Open WebUI uses, `nptdms importable: False` |
+| The workstation, the Open WebUI API at `http://10.211.0.1:8080` (it does not listen on `127.0.0.1`), GETs only, with the token that the hourly healthcheck already reads, never printed | `python3 - < i-041a.py` (I-041a) | exit 0; `version 0.13.4`, `workspace models: 4`, `knowledge bases: 4`, each Knowledge base `updated 2026-11-30` |
+| The workstation, 2026-12-05T01:57:54Z | `bash i-043a.sh` (I-043a) | exit 0; the healthcheck's sha256 `66d7fda3765303affc44216426eb5108e0794ae5ef9dd63ad3b7216fadbbb941`, `29:        "files": [{"type": "collection", "id": persona["kb"]}],` |
+| The laptop (Windows 11, PowerShell 7.6.10, CPython 3.14.4), 2026-12-05T01:53:19Z | `pwsh -File i-027b.ps1` (I-027b) | `127.0.0.1:11434 ollama`, 11 models, `open-webui on PATH: False`, `open_webui importable: False`, `8151 MiB`, `EcosystemRunner uninstall key: False`, `northstar*.tdms: 32 files, largest 5833 bytes, outside a wei05-* or lba-* run folder: 0`, `billing={"state":"over"}` |
+| The laptop, `gh` signed in as the owner | the nine `gh` commands of I-026a | `OPEN created 2026-12-01T12:13:55Z updated 2026-12-01T12:13:55Z comments 0` (ecosystem-control#482), ecosystem-control#341 `OPEN`, `0` versioned releases, G22 `merged 2026-12-01T12:13:11Z`, both persona records `names a capability of SYS-REQ-033 to 039: false` |
+| The laptop, a checkout of `7b7a088` (`7b7a0887bd60bfb0d39cf7dd1240417f8f3cedf1`) | `git grep -c -i -e nptdms -e numpy -- installer/pins.json` | no output, exit 1: `installer/pins.json` pins neither |
+| The laptop, the same checkout | `git grep -n -e messages -e files -e chat/completions -- verify/owui_client.py` | `verify/owui_client.py:64:    payload = json.dumps({"model": model, "messages": messages}).encode("utf-8")`; no `files` line |
+| History: the workstation, the LBA clone `~/lba-200` at `bd919051f724be4de15459a8df29fa80d7abc630` | part of I-027a | the `wei05-golden` fixture: 8 files, 4 PNG frames, `golden.json`, a README and one split (`images-00001.tdms` and its index) |
+| History: the workstation, the projectbuddy clone at `0611fc21440acf7d3242743eb0502dba6b26cf42` | part of I-027a | `tools/north-star-a4/pilot-labels.json` labels claims of `TEST-109`, `TEST-111`, `TEST-118` and `TEST-119` with the keys `claim`, `kind`, `label` and `reason`, not frames |
+
+The batch finds no first persona on either machine, so its rows stay `specified`. The workstation's Open WebUI holds four other personas (`wei04-coder`, `wei05-coder`, `wei06-coder` and `alw-judge-helper`), each on a text model with its own documentation Knowledge base, created on 2026-11-30 and never refreshed. The laptop runs Ollama with both bake-off candidates but no Open WebUI of its own; the concentrator's laptop Open WebUI entry points to a third-party HTTPS host. Each gap is listed in the row's section with the issue to be filed for it.
+
+## SYS-REQ-026
+
+Verdict: **fails; stays `specified`**. No passing install of the Ecosystem Runner is recorded on either machine, and the planning record, ecosystem-control#482, was opened on 2026-12-01, before any such record could exist. Issue: [#59](https://github.com/svelderrainruiz/ecosystem/issues/59).
+
+| Condition | Evidence |
+|-----------|----------|
+| A record of a passing install on the laptop. | **None.** I-027b: `EcosystemRunner uninstall key: False`. ecosystem-control#341, "Demonstrate that the Ecosystem installer delivers a working runner on Windows", is `OPEN`, last updated 2026-11-25 (I-026a). No versioned release exists to install: `gh release list` shows `0` tags matching `^v[0-9]` (I-026a); the `installer-test-*` kits are test builds with a stand-in runner payload ([#56](https://github.com/svelderrainruiz/ecosystem/issues/56)). |
+| A record of a passing install on the workstation. | **None.** The workstation is Linux; the installer is for Windows. |
+| The planning record is dated after the later of the two. | **Fails.** ecosystem-control#482, "First ecosystem persona", is dated `2026-12-01T12:13:55Z` and says "Blocked by: installer delivery" (I-026a); this inventory, [#38](https://github.com/svelderrainruiz/ecosystem/issues/38), is dated 2026-12-04T12:47:13Z. Both precede any passing install record. Either the planning record is re-dated by a new record opened after both installs pass, or the row is changed to allow the inventory before delivery. |
+
+## SYS-REQ-027
+
+Verdict: **stays `specified`**. Neither machine runs the first persona. Issue: [#62](https://github.com/svelderrainruiz/ecosystem/issues/62).
+
+| Condition | Evidence |
+|-----------|----------|
+| On the laptop, a question to the persona is answered by a model process on the laptop. | **Not shown.** Ollama listens on `127.0.0.1:11434` with 11 models, but no Open WebUI runs on the laptop (`open-webui on PATH: False`, `open_webui importable: False`, nothing listens on 8080 or 3000), and the concentrator's laptop Open WebUI URL is `scheme https, port 443, loopback False`, a third-party host (I-027b). No persona is defined. |
+| On the workstation, a question to the persona is answered by a model process on the workstation. | **Not shown.** Open WebUI 0.13.4 runs (`open-webui.service loaded active running`) on Ollama at `127.0.0.1:11435` (I-027a), but its four workspace models are `alw-judge-helper` (`qwen3:8b`) and `wei04-coder`, `wei05-coder` and `wei06-coder` (`qwen2.5-coder:7b`), none of them the first persona (I-041a). |
+
+## SYS-REQ-028
+
+Verdict: **stays `specified`**. Both candidate models are local and accept images on both machines, but no persona uses either. Issue: [#62](https://github.com/svelderrainruiz/ecosystem/issues/62).
+
+| Condition | Evidence |
+|-----------|----------|
+| The persona's model accepts an image as input. | **Not shown**, no persona. Both candidates are installed with the same IDs on both machines, `qwen2.5vl:3b` (`fb90415cde1e`, 3.2 GB) and `gemma4:e4b` (`dc35e8d9c606`, 6.6 GB), and `ollama show` lists `vision` for both (I-027a, I-027b). None of the four workspace models has `vision` set (`vision None`, I-041a). |
+| A call to the persona sends no request beyond its machine. | **Not shown**: no persona, no traffic capture. The laptop also has `deepseek-v4.1-flash:cloud`, a model that runs remotely (I-027b), which the persona must not use. |
+
+## SYS-REQ-029
+
+Verdict: **stays `specified`**. No bake-off record exists. Issue: [#60](https://github.com/svelderrainruiz/ecosystem/issues/60).
+
+| Condition | Evidence |
+|-----------|----------|
+| The bake-off record scores both models on the same test set. | **None.** `gh search issues --owner svelderrainruiz "bake-off"` finds ecosystem-control#482, which plans the bake-off and says its results will be posted there, and has `comments 0` (I-026a); the other hits are this batch, older planning issues and labview-benchmark-actor#150, none a scored record. No file named `*bakeoff*` or `*bake-off*` is on the workstation (I-027a); the laptop's four matches of its bake-off, test-set and label search are counted, not listed, and none is a north-star test set (I-027b). |
+| … and states each model's peak memory on the laptop's GPU. | **None.** The laptop's GPU is `NVIDIA RTX PRO 1000 Blackwell Generation Laptop GPU, 8151 MiB` (I-027b), the 8 GB bound. |
+| The persona's model is the highest scorer whose peak is at most 8 GB. | **Not shown**, no persona. |
+
+## SYS-REQ-030
+
+Verdict: **stays `specified`**. No north star built from wei05's fixtures and no persona reader exist. Issues: [#61](https://github.com/svelderrainruiz/ecosystem/issues/61), [#62](https://github.com/svelderrainruiz/ecosystem/issues/62).
+
+| Condition | Evidence |
+|-----------|----------|
+| For a north star built from wei05's test fixtures, the persona lists every indexed frame, split and hit with 0 differences from `index.json`, and names the metric group's channels. | **Not shown.** The workstation's LBA clone at `bd91905` has the `wei05-golden` fixture: 4 PNG frames, `golden.json` and one split, `images-00001.tdms` with its index (I-027a). It is not a north star: it has no `northstar.tdms`, no `index.json`, no `Hits` and no metric group. The laptop has 32 `northstar*.tdms` files, at most 5833 bytes, all inside wei05 or LBA test-run folders, with 6 distinct contents (I-027b); none is the north star of SYS-REQ-030 built and kept as a test input. |
+| For the workstation's north star, the persona reads the metric group and reports 0 frames. | **Not shown.** No `northstar*.tdms` is on the workstation (I-027a), and no persona. |
+
+## SYS-REQ-031
+
+Verdict: **stays `specified`**. No persona reader, and no npTDMS pin. Issues: [#62](https://github.com/svelderrainruiz/ecosystem/issues/62), [#63](https://github.com/svelderrainruiz/ecosystem/issues/63).
+
+| Condition | Evidence |
+|-----------|----------|
+| The reader's interpreter prints `Python 3.14.4`. | Both machines have CPython 3.14.4 (I-027a: `Python 3.14.4`; I-027b: `3.14.4`), but no persona reader exists to run on it. |
+| … and imports `nptdms` at the version pinned for the release (SYS-REQ-015). | **Not shown.** The laptop imports `nptdms 1.14.0` with `numpy 2.5.5` (I-027b); the workstation cannot import it (`nptdms importable: False`, I-027a). `installer/pins.json` at `7b7a088` pins neither npTDMS nor NumPy (`git grep -c` finds nothing, exit 1), as Open Issue 4 says, so there is no pinned version to compare with. |
+
+## SYS-REQ-032
+
+Verdict: **stays `specified`**. No persona session on the laptop, and no traffic capture. Issue: [#62](https://github.com/svelderrainruiz/ecosystem/issues/62).
+
+| Condition | Evidence |
+|-----------|----------|
+| While the persona on the laptop reads frames, a capture of its outbound traffic holds 0 bytes of frame data, PNG, on-screen text or frame description. | **Not shown**: no persona on the laptop (SYS-REQ-027). |
+| Any other outbound payload is redacted metadata. | **Not shown**, as above. |
+
+## SYS-REQ-033 to SYS-REQ-039
+
+Verdict for each: **stays `specified`**. No labelled test set and no persona exist, so none of the seven capabilities can be scored. Issues: [#61](https://github.com/svelderrainruiz/ecosystem/issues/61), [#62](https://github.com/svelderrainruiz/ecosystem/issues/62).
+
+| Row | Condition | Evidence |
+|-----|-----------|----------|
+| SYS-REQ-033 | 100 % of the capture times in `ImageIndex` of the test north star decode to the recorded pixel SHA-256. | **Not shown**: no test north star with an `ImageIndex` (SYS-REQ-030), no reader. |
+| SYS-REQ-034 | A frame altered in one byte is refused in 100 % of cases; an unchanged frame is used. | **Not shown**: no reader. |
+| SYS-REQ-035 | Each hit of the test set gets a description; at least 90 % name the labelled application and window state. | **Not shown**: no labelled hits. The only label files found on the workstation are 15 copies of projectbuddy's `pilot-labels.json`, which label claims (`claim`, `kind`, `label`, `reason`), not frames, and 12 files of Copilot session-state folders (I-027a). |
+| SYS-REQ-036 | At least 90 % of the test frames: the labelled application and window state. | **Not shown**: no labelled frames. |
+| SYS-REQ-037 | A character error rate of at most 5 % over the labelled text. | **Not shown**: no labelled text. |
+| SYS-REQ-038 | At least 90 % of the labelled pairs: the labelled change; 100 % of identical pairs: no change. | **Not shown**: no labelled pairs. |
+| SYS-REQ-039 | At least 90 % of the points asked within 5 % of the axis range. | **Not shown**: no test north star with a metric group, no rendered charts. |
+
+## SYS-REQ-040
+
+Verdict: **fails; stays `specified`**. A persona was prioritized after grant G22 without naming a capability that it augments. Issue: [#67](https://github.com/svelderrainruiz/ecosystem/issues/67).
+
+| Condition | Evidence |
+|-----------|----------|
+| Each prioritized persona's record names the capability of SYS-REQ-033 to SYS-REQ-039 that it augments. | **Fails.** G22 was merged in ecosystem-ops#49 at `2026-12-01T12:13:11Z` (`4e51a65b63218024e8c8d2f5f553644a4521905e`). Since then, ecosystem-control#498 ("Concentrator v0.1.2: install the sandbox VS Code + benchmark actor persona entry", `2026-12-01T16:10:35Z`) and [ecosystem#24](https://github.com/svelderrainruiz/ecosystem/issues/24) ("Persona: read the canonical run-a79502ec capture through a derived, read-only folder", `2026-12-04T07:02:44Z`) prioritized the Benchmark Actor persona; neither body names `frame-extract`, `hash-verify`, `hit-correlate`, `ui-state`, `ocr`, `frame-diff`, `chart-read` or "augment" (`names a capability of SYS-REQ-033 to 039: false`, I-026a). |
+| 0 prioritized personas lack one. | **Fails**: at least one, the Benchmark Actor persona. Its records could name the capability it augments, or the operator could record it as an exception to G22. The workstation's four Open WebUI personas were created on 2026-11-30, before G22 (I-041a). |
+
+## SYS-REQ-041
+
+Verdict: **stays `specified`**. No Knowledge base is built from the ecosystem wiki or the site. Issue: [#64](https://github.com/svelderrainruiz/ecosystem/issues/64).
+
+| Condition | Evidence |
+|-----------|----------|
+| The persona has the Knowledge base attached. | **Not shown**: no first persona (SYS-REQ-027). |
+| Each file of the Knowledge base traces to a page of the ecosystem wiki or the published site, with 0 other files. | **Not shown.** The workstation's Open WebUI has four Knowledge bases, `alw-judge-docs` (6 files), `wei06-docs` (4), `wei05-docs` (4) and `wei04-docs` (9) (I-041a). Their files are member documents, uploaded on 2026-11-30 for the coder and judge personas, not pages of the ecosystem wiki or the site; I-041a records their counts and one hash per Knowledge base, not their names. The laptop has no Open WebUI, so no Knowledge base; its folder `~\owui-experiment` holds 31 files, counted and not listed (I-027b). |
+
+## SYS-REQ-042
+
+Verdict: **stays `specified`**. No `owui-doc-sync` job exists. Issue: [#64](https://github.com/svelderrainruiz/ecosystem/issues/64).
+
+| Condition | Evidence |
+|-----------|----------|
+| The Knowledge base matches the wiki head and the site as they were at most 60 minutes plus one sync run earlier. | **Not shown.** The workstation has no system or user unit file, no file under `/etc/systemd`, `/opt`, `/usr/local/bin`, `~/.config/systemd` or `~/.local/bin`, and no crontab line named `doc-sync` (four counts of `0`, and no loaded unit, I-027a); `owui-doc-sync` appears in this repository only in the SyRS and this page (`git grep -l`). The only Open WebUI timer is `owui-healthcheck.timer` (`OnUnitActiveSec=1h`), which asks each persona one question and changes no Knowledge base; the four Knowledge bases were last updated on 2026-11-30 (I-041a). |
+
+## SYS-REQ-043
+
+Verdict: **stays `specified`**. A caller passes the field, but the two-call test was not run. Issue: [#65](https://github.com/svelderrainruiz/ecosystem/issues/65).
+
+| Condition | Evidence |
+|-----------|----------|
+| A request with `files: [{"type": "collection", "id": …}]` returns sources from the Knowledge base. | **Not shown.** The hourly healthcheck (`/opt/owui-maintenance/owui-healthcheck.py`, sha256 `66d7fda3765303affc44216426eb5108e0794ae5ef9dd63ad3b7216fadbbb941`) posts to `/api/chat/completions` with the field (line 29, I-043a), and its last run passed for all four personas (`ok=True`, I-027a); but it checks the answer, not the sources returned. |
+| The same request without the field returns none. | **Not shown.** The test needs two POSTs to the chat-completions API, which this read-only inventory did not send. `verify/owui_client.py` 64 sends only `model` and `messages`, so the claim-verification loop does no retrieval (Open Issue 6). |
+
+## SYS-REQ-044
+
+Verdict: **stays `specified`**. No challenge records exist. Issue: [#66](https://github.com/svelderrainruiz/ecosystem/issues/66).
+
+| Condition | Evidence |
+|-----------|----------|
+| 100 % of closed challenges have the number of paid calls and the number of calls answered by local personas recorded. | **Not shown.** No challenge record was found on either machine or on GitHub. The workstation's weekly KPI report (`~/.local/state/ecosystem-control/kpi-report.txt`, the 7 days to 2026-11-30) counts chores and `agent_calls_avoided: 1008`, not paid and local calls per challenge (I-027a). Where the records live is Open Issue 7. |
+
+## SYS-REQ-045
+
+Verdict: **stays `specified`**. No statement without an overage is recorded.
+
+| Condition | Evidence |
+|-----------|----------|
+| One billing period's statement shows no overage charge. | **Not shown.** No billing statement is recorded. The laptop concentrator's status of 2026-12-04 14:11:46 shows the current period's billing section as `{"state":"over"}` (I-027b), the level that `concentrator/render.py` `billing_level` (46–50 at `7b7a088`) gives when the net amount is above zero or the credits used exceed those included ("over: paid beyond the included credits"). Only the level is recorded here, not an amount. |
 
 ## Inspection scripts
 
@@ -1907,4 +2057,354 @@ Output:
 ```
 14 sync-in-title=true npm-run-status=false status.json=false
 pull requests: 28; sync-in-title=false: 27
+```
+
+### I-026a: the planning, install and persona records on GitHub
+
+Rows: [SYS-REQ-026](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-026), [SYS-REQ-029](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-029), [SYS-REQ-040](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-040). Ran on the laptop on 2026-12-05, `gh` signed in as the owner; each command exited 0. The commands are listed with their output.
+
+Output:
+
+```
+$ gh issue view 482 -R svelderrainruiz/ecosystem-control --json state,createdAt,updatedAt,comments --jq '"\(.state) created \(.createdAt) updated \(.updatedAt) comments \(.comments | length)"'
+OPEN created 2026-12-01T12:13:55Z updated 2026-12-01T12:13:55Z comments 0
+$ gh issue view 482 -R svelderrainruiz/ecosystem-control --json body --jq '.body | test("Blocked by:\\*\\* installer delivery")'
+true
+$ gh issue view 38 -R svelderrainruiz/ecosystem --json createdAt --jq .createdAt
+2026-12-04T12:47:13Z
+$ gh issue view 341 -R svelderrainruiz/ecosystem-control --json title,state,updatedAt --jq '"\(.title) | \(.state) | updated \(.updatedAt)"'
+Demonstrate that the Ecosystem installer delivers a working runner on Windows | OPEN | updated 2026-11-25T18:36:09Z
+$ gh release list -R svelderrainruiz/ecosystem --limit 50 --json tagName --jq '[.[].tagName | select(test("^v[0-9]"))] | length'
+0
+$ gh search issues --owner svelderrainruiz "bake-off" --json repository,number --jq '.[] | "\(.repository.nameWithOwner)#\(.number)"'
+svelderrainruiz/ecosystem-control#482
+svelderrainruiz/ecosystem#38
+svelderrainruiz/ecosystem-control#42
+svelderrainruiz/ecosystem-control#480
+svelderrainruiz/ecosystem-control#22
+svelderrainruiz/ecosystem-control#506
+svelderrainruiz/labview-benchmark-actor#150
+$ gh pr view 49 -R svelderrainruiz/ecosystem-ops --json title,mergedAt,mergeCommit --jq '"\(.title) | merged \(.mergedAt) | \(.mergeCommit.oid)"'
+Record grant G22 (personas only if they augment the first one) | merged 2026-12-01T12:13:11Z | 4e51a65b63218024e8c8d2f5f553644a4521905e
+$ gh issue view 498 -R svelderrainruiz/ecosystem-control --json title,createdAt,body --jq '"\(.title) | created \(.createdAt) | names a capability of SYS-REQ-033 to 039: \(.body | test("frame-extract|hash-verify|hit-correlate|ui-state|ocr|frame-diff|chart-read|augment"; "i"))"'
+Concentrator v0.1.2: install the sandbox VS Code + benchmark actor persona entry | created 2026-12-01T16:10:35Z | names a capability of SYS-REQ-033 to 039: false
+$ gh issue view 24 -R svelderrainruiz/ecosystem --json title,createdAt,body --jq '"\(.title) | created \(.createdAt) | names a capability of SYS-REQ-033 to 039: \(.body | test("frame-extract|hash-verify|hit-correlate|ui-state|ocr|frame-diff|chart-read|augment"; "i"))"'
+Persona: read the canonical run-a79502ec capture through a derived, read-only folder | created 2026-12-04T07:02:44Z | names a capability of SYS-REQ-033 to 039: false
+```
+
+### I-027a: the workstation inventory
+
+Rows: [SYS-REQ-027](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-027), [SYS-REQ-028](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-028), [SYS-REQ-030](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-030), [SYS-REQ-031](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-031), [SYS-REQ-035](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-033-to-sys-req-039), [SYS-REQ-042](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-042), [SYS-REQ-044](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-044). Ran on the workstation on 2026-12-05, piped over SSH from the laptop and removed afterwards; exit code 0. `r` prints each command after `$ `, then its output with the home folder shortened to `~` and the user name of the data disk's mount replaced with `<redacted>`.
+
+```
+$ bash ~/.cache/i-027a.sh
+```
+
+`i-027a.sh`:
+
+```bash
+# SYS-REQ-026 to 045, batch 5: the workstation inventory. Read-only: systemctl, journalctl, ss, ollama, curl GET, find.
+# The home folder is shortened to ~ and the user name of the data mount replaced with <redacted>.
+r() { echo "\$ $*"; eval "$*" 2>&1 | sed -E "s#$HOME#~#g; s#/run/media/[^/]+/#/run/media/<redacted>/#g"; }
+date -u +%FT%TZ
+r 'systemctl list-units --all --no-pager --legend=no "open-webui*" "owui-*" "ollama*" "*doc-sync*"'
+r 'systemctl list-unit-files --no-pager --legend=no "*doc-sync*" | wc -l'
+r 'systemctl --user list-unit-files --no-pager --legend=no "*doc-sync*" | wc -l'
+r 'find /etc/systemd /opt /usr/local/bin ~/.config/systemd ~/.local/bin -iname "*doc-sync*" 2>/dev/null | wc -l'
+r 'crontab -l 2>/dev/null | grep -ci doc-sync'
+r 'systemctl list-timers --all --no-pager --legend=no "owui-*"'
+r 'systemctl cat owui-healthcheck.timer --no-pager | grep -E "^On|^Persistent"'
+r 'systemctl cat owui-healthcheck.service --no-pager | grep -E "^ExecStart"'
+r 'journalctl -u owui-healthcheck.service --no-pager -n 6 -o short-iso | grep "healthcheck:" | cut -d" " -f1,4-'
+r 'systemctl show open-webui.service -p ActiveState -p SubState --no-pager'
+r 'grep -oE "^OLLAMA_BASE_URL=[^ ]*" /run/media/*/Data1/open-webui-0134/open-webui.env'
+r 'curl -s -m 5 http://10.211.0.1:8080/api/version; echo'
+r 'curl -s -m 5 -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8080/api/version'
+r 'ss -ltnH "( sport = :11435 or sport = :11436 or sport = :11437 or sport = :11434 )" | awk "{print \$4}" | sort -u'
+r 'systemctl is-active ollama.service'
+r 'OLLAMA_HOST=127.0.0.1:11435 ollama list'
+r 'for m in qwen2.5vl:3b gemma4:e4b; do echo "$m: $(OLLAMA_HOST=127.0.0.1:11435 ollama show $m | sed -n "/Capabilities/,/^$/p" | tail -n +2 | xargs)"; done'
+r 'python3 --version; python3 -c "import importlib.util as u; print(\"nptdms importable:\", u.find_spec(\"nptdms\") is not None)"'
+r 'for r in ~ /run/media/*/Data1; do find "$r" -maxdepth 7 \( -name "northstar*.tdms" -o -iname "*bake*off*" -o -iname "*bakeoff*" -o -iname "*test-set*" -o -iname "*label*.json*" \) -not -path "*/node_modules/*" 2>/dev/null; done | sed -E "s#.*/\.copilot/session-state/.*#(a file of a Copilot session-state folder)#; s#.*/##" | sort | uniq -c'
+r 'cd ~/lba-200/test/fixtures/tdms/wei05-golden && git -C ~/lba-200 rev-parse HEAD && find . -type f | sort | xargs sha256sum | cut -c1-12,65-'
+r 'sed -n 1,6p ~/.local/state/ecosystem-control/kpi-report.txt'
+r 'cd ~/svelderrainruiz/projectbuddy && git rev-parse HEAD && python3 -c "import json; d = json.load(open(\"tools/north-star-a4/pilot-labels.json\")); print(sorted(d), sorted({k for v in d.values() for x in v for k in x}))"'
+```
+
+Output:
+
+```
+2026-12-05T01:46:00Z
+$ systemctl list-units --all --no-pager --legend=no "open-webui*" "owui-*" "ollama*" "*doc-sync*"
+  open-webui.service       loaded active   running Open WebUI (research transport instance, admitted-IP only)
+  owui-healthcheck.service loaded inactive dead    Hourly healthcheck for the Open WebUI intelligence-platform personas
+  owui-healthcheck.timer   loaded active   waiting Run the Open WebUI healthcheck hourly
+$ systemctl list-unit-files --no-pager --legend=no "*doc-sync*" | wc -l
+0
+$ systemctl --user list-unit-files --no-pager --legend=no "*doc-sync*" | wc -l
+0
+$ find /etc/systemd /opt /usr/local/bin ~/.config/systemd ~/.local/bin -iname "*doc-sync*" 2>/dev/null | wc -l
+0
+$ crontab -l 2>/dev/null | grep -ci doc-sync
+0
+$ systemctl list-timers --all --no-pager --legend=no "owui-*"
+Fri 2026-12-04 19:01:14 MST 15min Fri 2026-12-04 18:01:14 MST 44min ago owui-healthcheck.timer owui-healthcheck.service
+$ systemctl cat owui-healthcheck.timer --no-pager | grep -E "^On|^Persistent"
+OnBootSec=5min
+OnUnitActiveSec=1h
+Persistent=true
+$ systemctl cat owui-healthcheck.service --no-pager | grep -E "^ExecStart"
+ExecStart=/usr/bin/python3 /opt/owui-maintenance/owui-healthcheck.py
+$ journalctl -u owui-healthcheck.service --no-pager -n 6 -o short-iso | grep "healthcheck:" | cut -d" " -f1,4-
+2026-12-04T18:01:48-07:00 healthcheck: wei04-coder ok=True 5.2s
+2026-12-04T18:01:48-07:00 healthcheck: wei05-coder ok=True 3.2s
+2026-12-04T18:01:48-07:00 healthcheck: wei06-coder ok=True 4.0s
+2026-12-04T18:01:48-07:00 healthcheck: alw-judge-helper ok=True 22.0s
+$ systemctl show open-webui.service -p ActiveState -p SubState --no-pager
+ActiveState=active
+SubState=running
+$ grep -oE "^OLLAMA_BASE_URL=[^ ]*" /run/media/*/Data1/open-webui-0134/open-webui.env
+OLLAMA_BASE_URL=http://127.0.0.1:11435
+$ curl -s -m 5 http://10.211.0.1:8080/api/version; echo
+{"version":"0.13.4","deployment_id":""}
+$ curl -s -m 5 -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8080/api/version
+000
+$ ss -ltnH "( sport = :11435 or sport = :11436 or sport = :11437 or sport = :11434 )" | awk "{print \$4}" | sort -u
+10.211.0.1%enp134s0:11435
+127.0.0.1:11435
+127.0.0.1:11436
+127.0.0.1:11437
+$ systemctl is-active ollama.service
+inactive
+$ OLLAMA_HOST=127.0.0.1:11435 ollama list
+NAME                                  ID              SIZE      MODIFIED    
+gemma4:e4b                            dc35e8d9c606    6.6 GB    4 days ago     
+projectbuddy-cpu:qwen3-14b-t16        566ceaaf00b2    9.3 GB    2 weeks ago    
+qwen3:14b                             bdbd181c33f2    9.3 GB    2 weeks ago    
+projectbuddy-cpu:qwen3-30b-a3b-t16    66e19a96603f    18 GB     2 weeks ago    
+bespoke-minicheck:latest              66607904c165    4.7 GB    2 weeks ago    
+qwen3:30b-a3b                         ad815644918f    18 GB     2 weeks ago    
+qwen3:8b                              500a1f067a9f    5.2 GB    2 weeks ago    
+projectbuddy:0.1-qwen2.5-7b           c9cb1607f6eb    4.7 GB    2 weeks ago    
+qwen2.5vl:3b                          fb90415cde1e    3.2 GB    3 weeks ago    
+qwen3-vl:4b                           a1b29c246319    3.3 GB    3 weeks ago    
+qwen3-vl:2b                           0635d9d857d4    1.9 GB    3 weeks ago    
+llama3.1:8b                           46e0c10c039e    4.9 GB    3 weeks ago    
+qwen2.5-coder:7b                      dae161e27b0e    4.7 GB    3 weeks ago    
+qwen2.5:7b                            845dbda0ea48    4.7 GB    3 weeks ago    
+$ for m in qwen2.5vl:3b gemma4:e4b; do echo "$m: $(OLLAMA_HOST=127.0.0.1:11435 ollama show $m | sed -n "/Capabilities/,/^$/p" | tail -n +2 | xargs)"; done
+qwen2.5vl:3b: completion vision
+gemma4:e4b: completion vision audio tools thinking
+$ python3 --version; python3 -c "import importlib.util as u; print(\"nptdms importable:\", u.find_spec(\"nptdms\") is not None)"
+Python 3.14.4
+nptdms importable: False
+$ for r in ~ /run/media/*/Data1; do find "$r" -maxdepth 7 \( -name "northstar*.tdms" -o -iname "*bake*off*" -o -iname "*bakeoff*" -o -iname "*test-set*" -o -iname "*label*.json*" \) -not -path "*/node_modules/*" 2>/dev/null; done | sed -E "s#.*/\.copilot/session-state/.*#(a file of a Copilot session-state folder)#; s#.*/##" | sort | uniq -c
+     12 (a file of a Copilot session-state folder)
+     15 pilot-labels.json
+$ cd ~/lba-200/test/fixtures/tdms/wei05-golden && git -C ~/lba-200 rev-parse HEAD && find . -type f | sort | xargs sha256sum | cut -c1-12,65-
+bd919051f724be4de15459a8df29fa80d7abc630
+2fc120c2832c  ./golden.json
+584f97979cf0  ./input/frame-00001.png
+d70ae31eea8b  ./input/frame-00002.png
+6d089174832b  ./input/frame-00003.png
+ac6e783a4f74  ./input/frame-00004.png
+8c60504ded33  ./README.md
+eb79d94580ef  ./wei05-series/images-00001.tdms
+fdee165eafbe  ./wei05-series/images-00001.tdms_index
+$ sed -n 1,6p ~/.local/state/ecosystem-control/kpi-report.txt
+kpi report, window 7 days ending 2026-11-30T07:01Z
+chores_run: 1008
+chores_by_name: burn-alarm=1007, kpi-report=1
+agent_calls_avoided: 1008 (includes a lower bound)
+share_of_recurring_calls: 0.0343
+operator_interrupts: 17
+$ cd ~/svelderrainruiz/projectbuddy && git rev-parse HEAD && python3 -c "import json; d = json.load(open(\"tools/north-star-a4/pilot-labels.json\")); print(sorted(d), sorted({k for v in d.values() for x in v for k in x}))"
+0611fc21440acf7d3242743eb0502dba6b26cf42
+['TEST-109', 'TEST-111', 'TEST-118', 'TEST-119'] ['claim', 'kind', 'label', 'reason']
+```
+
+### I-041a: the workstation's Open WebUI personas and Knowledge bases
+
+Rows: [SYS-REQ-027](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-027), [SYS-REQ-028](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-028), [SYS-REQ-041](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-041), [SYS-REQ-042](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-042). Ran on the workstation on 2026-12-05, read from standard input; exit code 0. It sends only GETs, with the token that the hourly healthcheck already reads; the token is never printed. Open WebUI listens only on `10.211.0.1:8080`, not on `127.0.0.1` (I-027a). Each Knowledge base is shown with its name, file count and times and the first 12 hexadecimal digits of one SHA-256 over the sorted SHA-256 values that Open WebUI stores for its files, joined by newlines; no file name is shown, because some Knowledge bases hold documents of private repositories.
+
+```
+$ python3 - < i-041a.py
+```
+
+`i-041a.py`:
+
+```python
+# SYS-REQ-027, 028, 041, 043: the workstation's Open WebUI personas (workspace models) and Knowledge bases.
+# Read-only GETs with the token the hourly healthcheck already uses; the token is never printed.
+# Per Knowledge base it prints only its name, file count and times, and one SHA-256 over its files' sorted hashes;
+# no file name, because some Knowledge bases hold documents of private repositories.
+import datetime, hashlib, json, pathlib, urllib.request
+
+BASE = "http://10.211.0.1:8080"
+TOKEN = pathlib.Path("/etc/owui-commander.token").read_text(encoding="utf-8").strip()
+
+
+def get(path):
+    request = urllib.request.Request(BASE + path, headers={"Authorization": "Bearer " + TOKEN})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)
+
+
+def utc(seconds):
+    return datetime.datetime.fromtimestamp(seconds, datetime.UTC).strftime("%Y-%m-%dT%H:%MZ")
+
+
+print("version", get("/api/version")["version"])
+kbs = {k["id"]: k for k in get("/api/v1/knowledge/")["items"]}
+models = get("/api/v1/models/list")
+print(f"workspace models: {models['total']}")
+for m in models["items"]:
+    meta = m.get("meta") or {}
+    caps = meta.get("capabilities") or {}
+    names = [kbs.get(k.get("id"), {}).get("name", k.get("id")) for k in meta.get("knowledge") or []]
+    print(f"  {m['id']}: created {utc(m['created_at'])}, base {m['base_model_id']}, vision {caps.get('vision')}, knowledge {names}, params {sorted((m.get('params') or {}).keys())}")
+base_ids = sorted(d["id"] for d in get("/api/models")["data"] if "base_model_id" not in (d.get("info") or {}) or not d["info"].get("base_model_id"))
+print(f"base models offered: {len(base_ids)}")
+print(f"knowledge bases: {len(kbs)}")
+for k in kbs.values():
+    files = get(f"/api/v1/knowledge/{k['id']}/files")
+    hashes = sorted(f.get("hash") or (f.get("meta") or {}).get("file_hash") or "" for f in files["items"])
+    aggregate = hashlib.sha256("\n".join(hashes).encode("ascii")).hexdigest()[:12]
+    print(f"  {k['name']}: created {utc(k['created_at'])}, updated {utc(k['updated_at'])}, file_count {k['file_count']}, listed {len(files['items'])} of {files['total']}, files without a hash {hashes.count('')}, sha256 of the sorted file hashes {aggregate}")
+```
+
+Output:
+
+```
+version 0.13.4
+workspace models: 4
+  alw-judge-helper: created 2026-11-30T17:37Z, base qwen3:8b, vision None, knowledge ['alw-judge-docs'], params ['system']
+  wei05-coder: created 2026-11-30T16:02Z, base qwen2.5-coder:7b, vision None, knowledge ['wei05-docs'], params ['system']
+  wei06-coder: created 2026-11-30T16:02Z, base qwen2.5-coder:7b, vision None, knowledge ['wei06-docs'], params ['system']
+  wei04-coder: created 2026-11-30T16:02Z, base qwen2.5-coder:7b, vision None, knowledge ['wei04-docs'], params ['system']
+base models offered: 14
+knowledge bases: 4
+  alw-judge-docs: created 2026-11-30T17:35Z, updated 2026-11-30T17:35Z, file_count 6, listed 6 of 6, files without a hash 0, sha256 of the sorted file hashes 776bfc218914
+  wei06-docs: created 2026-11-30T16:00Z, updated 2026-11-30T16:00Z, file_count 4, listed 4 of 4, files without a hash 0, sha256 of the sorted file hashes 11b469d5aa07
+  wei05-docs: created 2026-11-30T16:00Z, updated 2026-11-30T16:00Z, file_count 4, listed 4 of 4, files without a hash 0, sha256 of the sorted file hashes ae6f13595536
+  wei04-docs: created 2026-11-30T16:00Z, updated 2026-11-30T16:00Z, file_count 9, listed 9 of 9, files without a hash 0, sha256 of the sorted file hashes 52056685ebb4
+```
+
+### I-043a: the healthcheck passes the Knowledge base field
+
+Rows: [SYS-REQ-043](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-043). Ran on the workstation on 2026-12-05, as I-027a; exit code 0.
+
+```
+$ bash ~/.cache/i-043a.sh
+```
+
+`i-043a.sh`:
+
+```bash
+r() { echo "\$ $*"; eval "$*" 2>&1 | sed -E "s#$HOME#~#g; s#/run/media/[^/]+/#/run/media/<redacted>/#g"; }
+date -u +%FT%TZ
+r 'sha256sum /opt/owui-maintenance/owui-healthcheck.py'
+r 'grep -n "\"files\"\|/api/chat/completions" /opt/owui-maintenance/owui-healthcheck.py'
+```
+
+Output:
+
+```
+2026-12-05T01:57:54Z
+$ sha256sum /opt/owui-maintenance/owui-healthcheck.py
+66d7fda3765303affc44216426eb5108e0794ae5ef9dd63ad3b7216fadbbb941  /opt/owui-maintenance/owui-healthcheck.py
+$ grep -n "\"files\"\|/api/chat/completions" /opt/owui-maintenance/owui-healthcheck.py
+29:        "files": [{"type": "collection", "id": persona["kb"]}],
+33:        f"{BASE_URL}/api/chat/completions", data=body, method="POST",
+```
+
+### I-027b: the laptop inventory
+
+Rows: [SYS-REQ-026](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-026), [SYS-REQ-027](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-027), [SYS-REQ-028](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-028), [SYS-REQ-029](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-029), [SYS-REQ-030](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-030), [SYS-REQ-031](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-031), [SYS-REQ-041](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-041), [SYS-REQ-045](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-045). Ran on the laptop on 2026-12-05 (PowerShell 7.6.10); exit code 0. `Probe` prints each command after `PS> `, then its output with the home folder shortened to `~` and the user and host names replaced with `<redacted>`. File names that match the bake-off, test-set and label patterns, other than `northstar*.tdms`, are counted and not listed, because the laptop holds customer documents; so are the files of `~\owui-experiment` and of the concentrator's canonical folder. The billing section is shown as its level only.
+
+```
+PS> pwsh -NoProfile -File i-027b.ps1
+```
+
+`i-027b.ps1`:
+
+```powershell
+# SYS-REQ-026 to 045, batch 5: the laptop inventory. Read-only; prints names, counts, versions, ports and hashes only.
+# The home folder is shortened to ~, and the user and host names are replaced with <redacted>.
+function Probe([string]$cmd) {
+    "PS> $cmd"
+    (Invoke-Expression $cmd 2>&1 | Out-String -Width 200).TrimEnd().Replace($env:USERPROFILE, '~').Replace($env:USERNAME, '<redacted>').Replace($env:COMPUTERNAME, '<redacted>')
+}
+(Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+Probe 'ollama --version'
+Probe 'ollama list'
+Probe 'foreach ($m in "qwen2.5vl:3b", "gemma4:e4b") { $null = (ollama show $m | Out-String) -match "(?s)Capabilities\s*\r?\n(.*?)\r?\n\s*\r?\n"; "${m}: " + (($Matches[1] -split "\s+" | Where-Object { $_ }) -join " ") }'
+Probe 'Get-NetTCPConnection -State Listen -LocalPort 11434, 8080, 3000 -ErrorAction SilentlyContinue | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort) $((Get-Process -Id $_.OwningProcess).ProcessName)" }'
+Probe '"open-webui on PATH: " + [bool](Get-Command open-webui -ErrorAction SilentlyContinue); python -B -c "import importlib.util as u; print(''open_webui importable:'', u.find_spec(''open_webui'') is not None)"'
+Probe '$u = [uri](Get-Content "$env:LOCALAPPDATA\Ecosystem\concentrator.json" -Raw | ConvertFrom-Json).thirdparty_owui_url; "thirdparty_owui_url: scheme $($u.Scheme), port $($u.Port), loopback $($u.IsLoopback)"'
+Probe 'nvidia-smi --query-gpu=name,memory.total --format=csv,noheader'
+Probe 'python -B -c "import sys, nptdms, numpy; print(sys.version.split()[0], ''nptdms'', nptdms.__version__, ''numpy'', numpy.__version__)"'
+Probe '"EcosystemRunner uninstall key: " + (Test-Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\EcosystemRunner")'
+Probe '$f = Get-ChildItem $env:USERPROFILE, D:\ -Recurse -Depth 6 -Force -File -ErrorAction SilentlyContinue -Include "northstar*.tdms", "*bakeoff*", "*bake-off*", "*test-set*", "*testset*", "*label*.json*" | Where-Object FullName -NotMatch "\\node_modules\\|\\\.git\\|\\\.copilot\\"; $n = @($f | Where-Object Name -Like "northstar*.tdms"); "northstar*.tdms: $($n.Count) files, largest $(($n | Measure-Object Length -Maximum).Maximum) bytes, outside a wei05-* or lba-* run folder: $(@($n | Where-Object FullName -NotMatch "\\(wei05|lba)-[^\\]+\\").Count)"; $n | ForEach-Object { (Get-FileHash $_.FullName).Hash.Substring(0, 12).ToLower() } | Group-Object -NoElement | ForEach-Object { "  $($_.Count) x sha256 $($_.Name)" }; "other matches (bake-off, test-set, testset or label file names): $(@($f | Where-Object Name -NotLike "northstar*.tdms").Count), not listed"'
+Probe '(Get-ChildItem $env:USERPROFILE -Directory -Recurse -Depth 3 -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "knowledge|open-?webui|owui" -and $_.FullName -notmatch "\\node_modules\\|\\\.git\\|\\site-packages\\" }).FullName'
+Probe '(Get-ChildItem "$env:USERPROFILE\owui-experiment" -Recurse -File).Count'
+Probe 'Get-ChildItem "$env:LOCALAPPDATA\Ecosystem\canonical" -Recurse -File | Group-Object Extension -NoElement | ForEach-Object { "$($_.Count) $($_.Name)" }'
+Probe '$s = Get-Content "$env:LOCALAPPDATA\Ecosystem\status\status.json" -Raw | ConvertFrom-Json; "$($s.date) $($s.time) view=$($s.view) version=$($s.version) billing=$($s.sections.billing | ConvertTo-Json -Compress)"'
+```
+
+Output:
+
+```
+2026-12-05T01:53:19Z
+PS> ollama --version
+ollama version is 0.40.16
+Warning: client version is 0.40.19
+PS> ollama list
+NAME                           ID              SIZE      MODIFIED    
+deepseek-v4.1-flash:cloud      4ac3801a8d7e    -         4 days ago     
+gemma4:12b                     6114515d63c1    8.0 GB    6 days ago     
+gemma4:e4b                     dc35e8d9c606    6.6 GB    9 days ago     
+qwen2.5vl:3b                   fb90415cde1e    3.2 GB    9 days ago     
+qwen3:14b                      bdbd181c33f2    9.3 GB    2 weeks ago    
+qwen3:8b                       500a1f067a9f    5.2 GB    2 weeks ago    
+bespoke-minicheck:latest       66607904c165    4.7 GB    2 weeks ago    
+projectbuddy:0.1-qwen2.5-7b    c8b2b3b117a6    4.7 GB    2 weeks ago    
+qwen2.5-coder:7b               dae161e27b0e    4.7 GB    2 weeks ago    
+qwen2.5:7b                     845dbda0ea48    4.7 GB    2 weeks ago    
+llama3.1:8b                    46e0c10c039e    4.9 GB    2 weeks ago
+PS> foreach ($m in "qwen2.5vl:3b", "gemma4:e4b") { $null = (ollama show $m | Out-String) -match "(?s)Capabilities\s*\r?\n(.*?)\r?\n\s*\r?\n"; "${m}: " + (($Matches[1] -split "\s+" | Where-Object { $_ }) -join " ") }
+qwen2.5vl:3b: completion vision
+gemma4:e4b: completion vision audio tools thinking levels false, true default true
+PS> Get-NetTCPConnection -State Listen -LocalPort 11434, 8080, 3000 -ErrorAction SilentlyContinue | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort) $((Get-Process -Id $_.OwningProcess).ProcessName)" }
+127.0.0.1:11434 ollama
+PS> "open-webui on PATH: " + [bool](Get-Command open-webui -ErrorAction SilentlyContinue); python -B -c "import importlib.util as u; print('open_webui importable:', u.find_spec('open_webui') is not None)"
+open-webui on PATH: False
+open_webui importable: False
+PS> $u = [uri](Get-Content "$env:LOCALAPPDATA\Ecosystem\concentrator.json" -Raw | ConvertFrom-Json).thirdparty_owui_url; "thirdparty_owui_url: scheme $($u.Scheme), port $($u.Port), loopback $($u.IsLoopback)"
+thirdparty_owui_url: scheme https, port 443, loopback False
+PS> nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
+NVIDIA RTX PRO 1000 Blackwell Generation Laptop GPU, 8151 MiB
+PS> python -B -c "import sys, nptdms, numpy; print(sys.version.split()[0], 'nptdms', nptdms.__version__, 'numpy', numpy.__version__)"
+3.14.4 nptdms 1.14.0 numpy 2.5.5
+PS> "EcosystemRunner uninstall key: " + (Test-Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\EcosystemRunner")
+EcosystemRunner uninstall key: False
+PS> $f = Get-ChildItem $env:USERPROFILE, D:\ -Recurse -Depth 6 -Force -File -ErrorAction SilentlyContinue -Include "northstar*.tdms", "*bakeoff*", "*bake-off*", "*test-set*", "*testset*", "*label*.json*" | Where-Object FullName -NotMatch "\\node_modules\\|\\\.git\\|\\\.copilot\\"; $n = @($f | Where-Object Name -Like "northstar*.tdms"); "northstar*.tdms: $($n.Count) files, largest $(($n | Measure-Object Length -Maximum).Maximum) bytes, outside a wei05-* or lba-* run folder: $(@($n | Where-Object FullName -NotMatch "\\(wei05|lba)-[^\\]+\\").Count)"; $n | ForEach-Object { (Get-FileHash $_.FullName).Hash.Substring(0, 12).ToLower() } | Group-Object -NoElement | ForEach-Object { "  $($_.Count) x sha256 $($_.Name)" }; "other matches (bake-off, test-set, testset or label file names): $(@($f | Where-Object Name -NotLike "northstar*.tdms").Count), not listed"
+northstar*.tdms: 32 files, largest 5833 bytes, outside a wei05-* or lba-* run folder: 0
+  19 x sha256 223bf788e1e7
+  4 x sha256 5a0d8851ea8f
+  2 x sha256 6b9a1e257844
+  4 x sha256 d3f7058f16b6
+  1 x sha256 e44fe8ee1be9
+  2 x sha256 f035bc3076a3
+other matches (bake-off, test-set, testset or label file names): 4, not listed
+PS> (Get-ChildItem $env:USERPROFILE -Directory -Recurse -Depth 3 -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "knowledge|open-?webui|owui" -and $_.FullName -notmatch "\\node_modules\\|\\\.git\\|\\site-packages\\" }).FullName
+~\owui-experiment
+PS> (Get-ChildItem "$env:USERPROFILE\owui-experiment" -Recurse -File).Count
+31
+PS> Get-ChildItem "$env:LOCALAPPDATA\Ecosystem\canonical" -Recurse -File | Group-Object Extension -NoElement | ForEach-Object { "$($_.Count) $($_.Name)" }
+3 .json
+3 .jsonl
+1 .txt
+PS> $s = Get-Content "$env:LOCALAPPDATA\Ecosystem\status\status.json" -Raw | ConvertFrom-Json; "$($s.date) $($s.time) view=$($s.view) version=$($s.version) billing=$($s.sections.billing | ConvertTo-Json -Compress)"
+2026-12-04 14:11:46 view=public version=0.3.0 billing={"state":"over"}
 ```
