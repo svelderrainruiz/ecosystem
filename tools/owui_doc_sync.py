@@ -107,7 +107,9 @@ def wiki_page_base(wiki_url):
 def run_git(args, timeout, cwd=None):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     try:
-        result = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+        # Git writes paths as UTF-8 bytes; the locale codepage (e.g. cp1252) would garble non-ASCII names.
+        result = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, encoding="utf-8",
+                                errors="replace", timeout=timeout)
     except FileNotFoundError as error:
         raise SyncError("git is not on PATH") from error
     except subprocess.TimeoutExpired as error:
@@ -127,10 +129,15 @@ def outside_clone(path, root):
         return True
 
 
-def git_symlinks(clone, timeout):
-    """Paths git records as symlinks (mode 120000); with core.symlinks=false they check out as plain files."""
+def git_regular_files(clone, timeout):
+    """Posix paths git records as regular files (mode 100644 or 100755); symlinks (120000) and the rest are left out."""
     listing = run_git(["ls-files", "-s", "-z"], timeout, cwd=clone)
-    return {entry.split("\t", 1)[1] for entry in listing.split("\0") if entry.startswith("120000 ")}
+    regular = set()
+    for entry in listing.split("\0"):
+        meta, tab, path = entry.partition("\t")
+        if tab and meta.split(" ", 1)[0] in ("100644", "100755"):
+            regular.add(path)
+    return regular
 
 
 def fetch_wiki(wiki_url, workdir, timeout):
@@ -140,17 +147,17 @@ def fetch_wiki(wiki_url, workdir, timeout):
             timeout)
     commit = run_git(["rev-parse", "HEAD"], timeout, cwd=clone).strip()
     root = clone.resolve()
-    linked = git_symlinks(clone, timeout)
+    regular = git_regular_files(clone, timeout)
     base = wiki_page_base(wiki_url)
     pages = []
     for path in sorted(clone.rglob("*")):
         rel = path.relative_to(clone)
         if rel.parts[0] == ".git" or path.suffix.lower() not in WIKI_EXTENSIONS:
             continue
-        if rel.as_posix() in linked or outside_clone(path, root):
-            log(f"skipped wiki path {rel.as_posix()}: a symlink or outside the clone")
+        if rel.as_posix() not in regular or outside_clone(path, root) or not path.is_file():
+            log(f"skipped wiki path {rel.as_posix()}: not a regular file in the wiki commit")
             continue
-        if not path.is_file() or path.stem.lower() in WIKI_SPECIAL:
+        if path.stem.lower() in WIKI_SPECIAL:
             continue
         try:
             text = path.read_text(encoding="utf-8")

@@ -367,6 +367,27 @@ class TestOwuiDocSync(unittest.TestCase):
         git(self.fx.wiki, "commit", "-q", "-m", "add a symlink entry")
         self.assert_symlinked_page_skipped(secret)
 
+    def test_build_allows_only_regular_files_with_non_ascii_names(self):
+        # A cp1252-decoded listing garbles these names; the allow-list must still drop the link and keep the page.
+        (self.fx.wiki / "Café-Ñote.md").write_text("Non-ASCII regular page.\n", encoding="utf-8")
+        self.fx.commit("add a non-ASCII page")
+        secret = "/etc/owui-commander.token"
+        blob = subprocess.run([GIT, "hash-object", "-w", "--stdin"], cwd=self.fx.wiki, input=secret,
+                              check=True, capture_output=True, text=True).stdout.strip()
+        git(self.fx.wiki, "update-index", "--add", "--cacheinfo", f"120000,{blob},Ünï.md")
+        git(self.fx.wiki, "commit", "-q", "-m", "add a non-ASCII symlink entry")
+        code, out, err = self.fx.run("build", "--out", self.fx.bundle, "--wiki-url", self.fx.wiki, "--site-url",
+                                     self.fx.site_url, "--timeout", 10)
+        self.assertEqual(code, 0, out + err)
+        manifest = json.loads((self.fx.bundle / "manifest.json").read_text(encoding="utf-8"))
+        wiki_paths = sorted(e["wiki_path"] for e in manifest["files"] if e["source_type"] == "wiki")
+        self.assertEqual(wiki_paths, ["Café-Ñote.md", "Home.md", "Second-Page.md", "tests/INST-TC-001.md"])
+        self.assertIn("Non-ASCII regular page.", (self.fx.bundle / "wiki_Caf_-_ote.md").read_text(encoding="utf-8"))
+        for page in self.fx.bundle.iterdir():
+            self.assertNotIn(secret, page.read_text(encoding="utf-8"))
+        self.assertIn("skipped wiki path Ünï.md", err)
+        self.assertNotIn(secret, out + err)
+
     def test_outside_clone_checks_symlinks_and_resolved_containment(self):
         root = Path(self.fx.tmp.name).resolve() / "clone"
 
