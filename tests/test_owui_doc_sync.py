@@ -15,6 +15,7 @@ import tempfile
 import threading
 import unittest
 import urllib.parse
+import urllib.request
 import uuid
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -55,8 +56,42 @@ class Server:
 
 
 class QuietFiles(SimpleHTTPRequestHandler):
+    authorized = []
+
     def log_message(self, *args):
         pass
+
+    def do_GET(self):
+        if self.headers.get("Authorization") is not None:
+            QuietFiles.authorized.append(self.path)
+        super().do_GET()
+
+
+def recording_handler(routes, log):
+    """A server that logs (method, path, Authorization) and answers routes[path without the query] = (code, location
+    or JSON body)."""
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def answer(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            log.append((self.command, self.path, self.headers.get("Authorization")))
+            code, value = routes.get(urllib.parse.urlsplit(self.path).path, (404, {"detail": "not found"}))
+            data = b"" if 300 <= code < 400 else json.dumps(value).encode()
+            self.send_response(code)
+            if 300 <= code < 400:
+                self.send_header("Location", value)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        do_GET = do_POST = answer
+
+    return Handler
 
 
 class FakeOpenWebUI:
@@ -328,6 +363,8 @@ class TestOwuiDocSync(unittest.TestCase):
     def setUp(self):
         self.fx = Fixture()
         self.addCleanup(self.fx.close)
+        QuietFiles.authorized.clear()
+        self.addCleanup(lambda: self.assertEqual(QuietFiles.authorized, [], "the site must never get the token"))
         self.addCleanup(lambda: self.assertEqual(self.fx.owui.renames, [], "the job must never rename a file"))
 
     def test_build_traces_every_file_to_one_source_page(self):
@@ -514,6 +551,57 @@ class TestOwuiDocSync(unittest.TestCase):
                 ods.http_get(site + path, 10, site)
         with self.assertRaisesRegex(ods.SyncError, "refusing to fetch"):
             ods.http_get("http://elsewhere.invalid/ecosystem-site/", 10, "http://elsewhere.invalid/ecosystem-site/")
+
+    def test_api_client_refuses_a_cross_origin_redirect_and_sends_it_nothing(self):
+        target_log, source_log = [], []
+        target = Server(recording_handler({"/api/v1/knowledge/": (200, {"items": [], "total": 0})}, target_log))
+        self.addCleanup(target.close)
+        routes = {}
+        source = Server(recording_handler(routes, source_log))
+        self.addCleanup(source.close)
+        routes.update({"/api/v1/knowledge/": (302, target.url + "/api/v1/knowledge/"),
+                       "/api/v1/files/": (307, target.url + "/api/v1/files/")})
+        client = ods.OpenWebUI(source.url, TOKEN, 10)
+        for method, path in (("GET", "/api/v1/knowledge/"), ("POST", "/api/v1/files/")):
+            with self.subTest(method=method), self.assertRaisesRegex(ods.SyncError, "refusing a redirect") as caught:
+                client.request(method, path, {} if method == "POST" else None)
+            self.assertNotIn(TOKEN, str(caught.exception))
+        self.assertEqual(target_log, [])
+        self.assertEqual(len(source_log), 2)
+        self.fx.build()
+        code, out, err = self.fx.run("sync", "--bundle", self.fx.bundle, "--base-url", source.url, "--token-file",
+                                     self.fx.token_file, "--timeout", 10)
+        self.assertEqual(code, 1)
+        self.assertIn("refusing a redirect", out + err)
+        self.assertNotIn(TOKEN, out + err)
+        self.assertEqual(target_log, [])
+
+    def test_api_client_refuses_a_scheme_downgrade_on_the_same_host(self):
+        handler = ods.ApiRedirectHandler("https://owui.example.invalid")
+        request = urllib.request.Request("https://owui.example.invalid/api/v1/knowledge/",
+                                         headers={"Authorization": f"Bearer {TOKEN}"})
+        for url in ("http://owui.example.invalid/api/v1/knowledge/", "http://owui.example.invalid:443/x",
+                    "https://owui.example.invalid:8443/x", "https://other.example.invalid/x",
+                    "ftp://owui.example.invalid/x"):
+            fp = io.BytesIO()
+            with self.subTest(url=url), self.assertRaisesRegex(ods.SyncError, "refusing a redirect"):
+                handler.redirect_request(request, fp, 302, "Found", {}, url)
+            self.assertTrue(fp.closed)
+        followed = handler.redirect_request(request, io.BytesIO(), 307, "Temporary Redirect", {},
+                                            "https://OWUI.example.invalid:443/api/v1/knowledge/")
+        self.assertEqual(followed.get_header("Authorization"), f"Bearer {TOKEN}")
+        self.assertEqual(ods.origin("http://Host.example"), ods.origin("HTTP://host.example:80/x"))
+
+    def test_api_client_follows_a_same_origin_redirect_with_the_token(self):
+        log = []
+        routes = {"/api/v1/knowledge/": (307, "/api/v1/knowledge/moved"),
+                  "/api/v1/knowledge/moved": (200, {"items": [], "total": 0})}
+        server = Server(recording_handler(routes, log))
+        self.addCleanup(server.close)
+        self.assertEqual(ods.OpenWebUI(server.url, TOKEN, 10).request("GET", "/api/v1/knowledge/"),
+                         {"items": [], "total": 0})
+        self.assertEqual(log, [("GET", "/api/v1/knowledge/", f"Bearer {TOKEN}"),
+                               ("GET", "/api/v1/knowledge/moved", f"Bearer {TOKEN}")])
 
     def test_under_site_refuses_encoded_traversal(self):
         site = "https://example.github.io/ecosystem-site/"

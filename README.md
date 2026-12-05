@@ -63,9 +63,10 @@ and id in the summary's `unlinked_left`; an admin can delete them by hand in Ope
 Knowledge base uses them.
 
 The Open WebUI address comes from `--base-url` or `OWUI_BASE_URL`, and the API token from `--token-file` (default
-`/etc/owui-commander.token`); the token is never printed. The last output line is a JSON summary (`added`,
-`updated`, `removed`, `unchanged`, `relinked`, `reindexed`, `own_user_known`, `unlinked_left`, `name_differs` and
-the source heads); any failure exits 1.
+`/etc/owui-commander.token`); the token is never printed, is sent only to the Open WebUI origin (a redirect to
+another scheme, host or port, https to http included, is refused and not followed), and never to the site. The
+last output line is a JSON summary (`added`, `updated`, `removed`, `unchanged`, `relinked`, `reindexed`,
+`own_user_known`, `unlinked_left`, `name_differs` and the source heads); any failure exits 1.
 It needs `git` on `PATH`. The endpoints are those of Open WebUI 0.13.4: `GET /api/v1/knowledge/`,
 `POST /api/v1/knowledge/create`, `GET /api/v1/knowledge/{id}/files`, `POST /api/v1/knowledge/{id}/file/add`,
 `.../file/update` and `.../file/remove?delete_file=false`, `GET` and `POST /api/v1/files/`,

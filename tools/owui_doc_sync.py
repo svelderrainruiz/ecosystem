@@ -33,9 +33,11 @@ entries, links and every redirect hop must be https pages under the site, with n
 segment, backslash, encoded `/` or `\\`, or NUL at any level of percent-decoding.
 
 The Open WebUI base URL comes from `--base-url` or `OWUI_BASE_URL`; there is no default. The API token is read from
-`--token-file` (default `/etc/owui-commander.token`) and is never printed. The last line on standard output is one JSON
-summary: `ok`, the counts `added`, `updated`, `removed`, `unchanged`, `relinked` and `reindexed`, `own_user_known`,
-`unlinked_left` and `name_differs` (count and files), and the source heads. Any failure exits 1.
+`--token-file` (default `/etc/owui-commander.token`) and is never printed. It is sent only to the base URL's
+origin: an Open WebUI redirect to another scheme (https to http included), host or port is refused, not followed.
+Site requests never carry it. The last line on standard output is one JSON summary: `ok`, the counts `added`,
+`updated`, `removed`, `unchanged`, `relinked` and `reindexed`, `own_user_known`, `unlinked_left` and `name_differs`
+(count and files), and the source heads. Any failure exits 1.
 
 Python standard library only. Endpoints are those of Open WebUI 0.13.4 (routers/knowledge.py and routers/files.py).
 """
@@ -653,13 +655,49 @@ def load_bundle(bundle):
 # ---------------------------------------------------------------- Open WebUI
 
 
+DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def origin(url):
+    """(scheme, host, port) with a lowercase scheme and host and the scheme's default port filled in; None if the URL
+    has no http(s) scheme or host, or a bad port."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        scheme = parts.scheme.lower()
+        port = parts.port or DEFAULT_PORTS.get(scheme)
+    except ValueError:
+        return None
+    if scheme not in DEFAULT_PORTS or not parts.hostname:
+        return None
+    return scheme, parts.hostname.lower(), port
+
+
+class ApiRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follow an Open WebUI redirect, which carries the token, only within the base URL's origin: another scheme
+    (https to http included), host or port is refused and never requested."""
+
+    def __init__(self, base_url):
+        super().__init__()
+        self.origin = origin(base_url)
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if self.origin is None or origin(newurl) != self.origin:
+            fp.close()
+            raise SyncError(f"{req.get_method()} {req.full_url}: refusing a redirect to {newurl}, which is not on the "
+                            f"Open WebUI origin; the token is never sent there", code)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class OpenWebUI:
     """The Open WebUI 0.13.4 Knowledge and Files endpoints that the sync uses (see the README)."""
 
     def __init__(self, base_url, token, timeout):
         self.base_url = base_url.rstrip("/")
+        if origin(self.base_url) is None:
+            raise SyncError(f"the Open WebUI base URL must be an http(s) URL with a host: {base_url}")
         self._token = token
         self.timeout = timeout
+        self._opener = urllib.request.build_opener(ApiRedirectHandler(self.base_url))
 
     def redact(self, text):
         return text.replace(self._token, "***") if self._token else text
@@ -672,7 +710,7 @@ class OpenWebUI:
             headers["Content-Type"] = content_type
         request = urllib.request.Request(self.base_url + path, data=body, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with self._opener.open(request, timeout=self.timeout) as response:
                 data = response.read()
         except urllib.error.HTTPError as error:
             with error:
