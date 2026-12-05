@@ -1,4 +1,5 @@
 import copy
+import http.client
 import io
 import json
 import tempfile
@@ -241,10 +242,15 @@ class RequirementsSnapshotTest(unittest.TestCase):
                     f"{left} DEMO-REQ-1 | Escaped \\| pipe | Proven | T-1\n"
                     "| DEMO-REQ-2 | Another row | Planned | - |\n"
                     "DEMO-REQ-3 | Final row | Implemented | T-3\n"
+                    f"{left} DEMO-REQ-4 | Omitted trailing test cell | Planned {right}\n"
                 )
                 rows = requirements(markdown, table, status_map(self.scale))
-                self.assertEqual([row["id"] for row in rows], ["DEMO-REQ-1", "DEMO-REQ-2", "DEMO-REQ-3"])
-                self.assertEqual([row["testIds"] for row in rows], [["T-1"], [], ["T-3"]])
+                self.assertEqual([row["id"] for row in rows], ["DEMO-REQ-1", "DEMO-REQ-2", "DEMO-REQ-3", "DEMO-REQ-4"])
+                self.assertEqual([row["testIds"] for row in rows], [["T-1"], [], ["T-3"], []])
+        self.assertEqual(
+            requirements("| ID | Status | TestID |\n| --- | --- | --- |\n| DEMO-REQ-1 |\n", table, status_map(self.scale)),
+            [{"id": "DEMO-REQ-1", "status": "", "normalized": "other", "testIds": []}],
+        )
 
     def test_transport_closes_http_error_responses_before_reporting_failure(self):
         response = io.BytesIO(b"not found")
@@ -256,6 +262,17 @@ class RequirementsSnapshotTest(unittest.TestCase):
             self.assertTrue(response.closed)
         finally:
             error.close()
+
+    def test_interrupted_http_response_is_unreadable_evidence_and_is_closed(self):
+        class InterruptedResponse(io.BytesIO):
+            def read(self, size=-1):
+                raise http.client.IncompleteRead(b"{", 10)
+
+        response = InterruptedResponse()
+        with patch("tools.requirements_snapshot.urllib.request.urlopen", return_value=response):
+            with self.assertRaisesRegex(ReadError, "could not complete"):
+                PublicGitHub({"fixture/L3"}).get("fixture/L3")
+        self.assertTrue(response.closed)
 
     def test_surface_lint_mode_checks_trace_ids_without_network_or_output_files(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -12,6 +12,7 @@ import argparse
 import base64
 import binascii
 import csv
+import http.client
 import io
 import json
 import re
@@ -124,7 +125,7 @@ def table_rows(text, format_name, columns):
     header, found = None, False
     for line in text.splitlines():
         cells = markdown_cells(line)
-        if len(cells) < 2:
+        if len(cells) < 2 and not (header is not None and line.strip().startswith("|")):
             header = None
             continue
         if set(columns).issubset(cells):
@@ -132,10 +133,11 @@ def table_rows(text, format_name, columns):
                 raise TableError("requirements table has duplicate columns")
             header, found = cells, True
         elif header is not None:
-            if all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells):
+            if cells and all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells):
                 continue
-            if len(cells) != len(header):
+            if len(cells) > len(header):
                 raise TableError("requirements table has a malformed Markdown row")
+            cells.extend([""] * (len(header) - len(cells)))
             yield dict(zip(header, cells))
     if not found:
         raise TableError("requirements table has no declared header")
@@ -196,7 +198,7 @@ class PublicGitHub:
         except urllib.error.HTTPError as error:
             error.close()
             raise ReadError(f"GitHub read failed with HTTP {error.code}") from error
-        except (urllib.error.URLError, TimeoutError, OSError) as error:
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as error:
             raise ReadError("GitHub read could not complete") from error
         if len(payload) > MAX_RESPONSE:
             raise ReadError("GitHub response exceeded the read limit")
