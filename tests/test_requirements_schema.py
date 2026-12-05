@@ -329,11 +329,12 @@ class SnapshotSchema(unittest.TestCase):
             "2026-12-05T13:00:00Z\n", "2026-99-99T99:99:99Z", "2026-02-29T13:00:00Z",
             "2024-02-30T13:00:00Z", "2024-04-31T13:00:00Z", "2024-13-01T13:00:00Z",
             "2024-12-01T24:00:00Z", "2024-12-01T13:60:00Z", "2024-12-01T13:00:60Z",
+            "1900-02-29T13:00:00Z", "2100-02-29T13:00:00Z",
         ):
             value = snapshot()
             value["builtAt"] = built_at
             self.assertInvalid(value, "$.builtAt: ")
-        for built_at in ("2024-02-29T13:00:00Z", "2000-02-29T13:00:00Z"):
+        for built_at in ("2024-02-29T13:00:00Z", "2000-02-29T13:00:00Z", "2400-02-29T13:00:00Z"):
             value = snapshot()
             value["builtAt"] = built_at
             self.assertValid(value)
@@ -345,6 +346,13 @@ class SnapshotSchema(unittest.TestCase):
         ])])
         self.assertValid(value)
         self.assertEqual(value["members"][0]["rows"][0]["status"], written)
+
+    def test_status_rejects_line_breaks_and_carriage_returns(self):
+        for written in ("Implemented\n", "Imple\nmented", "Implemented\r"):
+            value = snapshot(members=[member(rows=[
+                {"id": "LBA-REQ-001", "status": written, "normalized": "partial", "testIds": []}
+            ])])
+            self.assertInvalid(value, "$.members[0].rows[0].status: ")
 
     def test_counts_are_non_negative_integers(self):
         for count in (True, -1, 1.5, "1", -1.0):
