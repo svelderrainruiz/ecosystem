@@ -232,18 +232,22 @@ class FakeOpenWebUI:
             if method == "POST" and parts[2:] == ["file", "add"]:
                 if form["file_id"] not in self.files:
                     return 400, {"detail": "not found"}
-                file_hash = self.files[form["file_id"]]["meta"]["file_hash"]
-                if any(self.files[f]["meta"]["file_hash"] == file_hash for f in kb["files"] if f != form["file_id"]):
-                    return 400, {"detail": "Duplicate content detected."}
-                if form["file_id"] not in kb["files"]:
+                # knowledge.py:1560-1591: link, then index; a failed index unlinks a file it just linked.
+                linked = form["file_id"] not in kb["files"]
+                if linked:
                     kb["files"].append(form["file_id"])
-                    kb["indexed"].append(form["file_id"])
+                if not self.index(kb, form["file_id"]):
+                    if linked:
+                        kb["files"].remove(form["file_id"])
+                    return 400, {"detail": self.DUPLICATE}
                 return 200, {"id": kb["id"], "files": [self.public(form["file_id"])]}
             if method == "POST" and parts[2:] == ["file", "update"]:
                 if form["file_id"] not in kb["files"]:
                     return 400, {"detail": "not found"}
-                if form["file_id"] not in kb["indexed"]:
-                    kb["indexed"].append(form["file_id"])
+                # knowledge.py:1662-1676: drop the file's own vectors, then index it again.
+                kb["indexed"] = [f for f in kb["indexed"] if f != form["file_id"]]
+                if not self.index(kb, form["file_id"]):
+                    return 400, {"detail": self.DUPLICATE}
                 return 200, {"id": kb["id"], "files": [self.public(form["file_id"])]}
             if method == "POST" and parts[2:] == ["file", "remove"]:
                 if form["file_id"] not in kb["files"]:
@@ -256,6 +260,23 @@ class FakeOpenWebUI:
                                  if f != form["file_id"] and self.files[f]["hash"] != text_hash]
                 return 200, {"id": kb["id"], "files": []}
         return 404, {"detail": f"no route {method} {path}"}
+
+    DUPLICATE = "Duplicate content detected. Please provide unique content to proceed."  # constants.py:112
+
+    def index(self, kb, file_id):
+        """process_file into the Knowledge base's vectors: refused when another file's vectors there carry the same
+        extracted-text hash, file.hash (retrieval.py:1390-1408, 1437-1441, 1817), not the upload's meta.file_hash."""
+        text_hash = self.files[file_id]["hash"]
+        if any(f != file_id and self.files[f]["hash"] == text_hash for f in kb["indexed"]):
+            return False
+        if file_id not in kb["indexed"]:
+            kb["indexed"].append(file_id)
+        return True
+
+    def edit_content(self, file_id, data):
+        """For test set-up: an edit in the UI, like files.py:750-805. It changes the text and file.hash and
+        re-indexes the file in every Knowledge base that links it; meta (file_hash and the client's data) stays."""
+        self.files[file_id].update(content=data, hash=hashlib.sha256(data).hexdigest())
 
     def delete(self, file_id):
         """For test set-up: like files.py:1052-1069, deleting a file also unlinks it from every Knowledge base."""
@@ -571,6 +592,52 @@ class TestOwuiDocSync(unittest.TestCase):
         self.assertEqual(ods.normalise_text(wiki), "- item\n\n  ```py\n  a  \n\n\n  b\t\n  ```py  \n  ```\n\nprose\n")
         self.assertEqual(ods.page_document("u", "```\nk = '  '  \n\n\n```"),
                          b"Source: u\n\n```\nk = '  '  \n\n\n```\n")
+
+    def test_blank_lines_in_preformatted_code_survive_end_to_end(self):
+        cases = {
+            "<pre><code>\n\n\nx = 1\n\n\n\ny = 2\n\n\n</code></pre>": "\n\n\nx = 1\n\n\n\ny = 2\n\n",
+            "<pre><code>\n\n\n</code></pre>": "\n\n",
+            '<pre><code><span class="line">a</span>\n<span class="line"></span>\n<span class="line"></span>\n'
+            '<span class="line">b</span></code></pre>': "a\n\n\nb",
+            "<pre>a<br><br><br>b</pre>": "a\n\n\nb",
+            "<pre>a<br/><br/>b</pre>": "a\n\nb",
+            "<pre>a\n<br>b</pre>": "a\n\nb",
+        }
+        for markup, code in cases.items():
+            with self.subTest(markup=markup):
+                _title, text = ods.html_to_text(f"<main><p>p</p>\n\n\n{markup}<p>q</p></main>")
+                self.assertEqual(ods.page_document("u", text), f"Source: u\n\np\n\n```\n{code}\n```\n\nq\n".encode())
+
+    def test_crawl_follows_same_site_redirects_from_their_final_url(self):
+        root = "/ecosystem-site/"
+        pages = {root: '<main><a href="guide">g</a> <a href="guide/">g</a> <a href="old">o</a></main>',
+                 root + "guide/": '<main>guide <a href="intro/">i</a></main>',
+                 root + "guide/intro/": "<main>intro</main>", root + "new/": "<main>new</main>"}
+        moved = {root + "guide": (301, root + "guide/"), root + "old": (302, "new/")}
+
+        class Site(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                code, location = moved.get(self.path, (200 if self.path in pages else 404, None))
+                body = b"" if location else pages.get(self.path, "").encode()
+                self.send_response(code)
+                if location:
+                    self.send_header("Location", location)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = Server(Site)
+        self.addCleanup(server.close)
+        site = server.url + root
+        method, fetched = ods.fetch_site(site, 10)
+        self.assertEqual(method, "crawl")
+        self.assertEqual({name: record["source_url"] for name, _data, record in fetched},
+                         {"site_index.md": site, "site_guide.md": site + "guide/",
+                          "site_guide__intro.md": site + "guide/intro/", "site_new.md": site + "new/"})
 
     def test_site_redirects_stay_under_the_site(self):
         class Redirects(BaseHTTPRequestHandler):
@@ -896,6 +963,26 @@ class TestOwuiDocSync(unittest.TestCase):
         expected = {e["name"]: (self.fx.bundle / e["name"]).read_bytes() for e in manifest["files"]}
         self.assertEqual(self.fx.owui.kb_contents("ecosystem-public"), expected)
 
+    def test_sync_unlinks_a_file_with_the_same_text_before_it_adds_the_page(self):
+        manifest = self.fx.build()
+        kb_id = self.fx.owui.add_kb("ecosystem-public")
+        home = (self.fx.bundle / "wiki_Home.md").read_bytes()
+        # Other bytes, same extracted text: Open WebUI refuses a second file with that text hash in the Knowledge
+        # base's vectors, so the page can only be added after this file is unlinked.
+        other = self.fx.owui.add_file(kb_id, "Home.txt", home.replace(b"\n", b"\r\n"), user_id="u2")
+        self.fx.owui.files[other]["hash"] = hashlib.sha256(home).hexdigest()
+        code, summary, output = self.fx.sync()
+        self.assertEqual(code, 0, output)
+        self.assertEqual((summary["added"], summary["removed"]), (len(manifest["files"]), 1))
+        kb = self.fx.owui.kbs[kb_id]
+        self.assertNotIn(other, kb["files"])
+        self.assertEqual(sorted(kb["indexed"]), sorted(kb["files"]))
+        self.fx.owui.kbs[kb_id]["files"].append(other)
+        self.fx.owui.kbs[kb_id]["indexed"].append(other)
+        page = next(f for f in kb["files"] if self.fx.owui.files[f]["meta"]["name"] == "wiki_Home.md")
+        self.assertEqual(self.fx.owui.route("POST", f"/api/v1/knowledge/{kb_id}/file/update", {},
+                                            json.dumps({"file_id": page}).encode(), {})[0], 400)
+
     def test_sync_reindexes_a_kept_file_whose_text_a_removed_copy_shared(self):
         self.fx.build()
         self.assertEqual(self.fx.sync()[0], 0)
@@ -920,8 +1007,7 @@ class TestOwuiDocSync(unittest.TestCase):
         entry = next(e for e in manifest["files"] if e["name"] == "wiki_Home.md")
         self.assertEqual(self.fx.owui.files[home]["meta"]["data"]["sha256"], entry["sha256"])
         edited = b"Edited in the UI.\n"
-        self.fx.owui.files[home].update(content=edited, hash=hashlib.sha256(edited).hexdigest())
-        self.fx.owui.files[home]["meta"]["file_hash"] = hashlib.sha256(edited).hexdigest()
+        self.fx.owui.edit_content(home, edited)
         self.fx.owui.requests.clear()
         code, summary, output = self.fx.sync()
         self.assertEqual(code, 0, output)

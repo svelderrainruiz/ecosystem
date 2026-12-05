@@ -248,6 +248,11 @@ class SiteRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 def http_get(url, timeout, site_url):
+    return fetch_url(url, timeout, site_url)[:4]
+
+
+def fetch_url(url, timeout, site_url):
+    """GET a site URL; returns (status, content type, body, charset, final URL after any redirect)."""
     if not allowed_hop(url, site_url):
         raise SyncError(f"refusing to fetch {url}, which is not an https page under {site_url}")
     opener = urllib.request.build_opener(SiteRedirectHandler(site_url))
@@ -258,10 +263,13 @@ def http_get(url, timeout, site_url):
             if len(data) > MAX_BYTES:
                 raise SyncError(f"GET {url}: more than {MAX_BYTES} bytes")
             charset = response.headers.get_content_charset() or "utf-8"
-            return response.status, response.headers.get_content_type(), data, charset
+            final = response.geturl()
+            if not allowed_hop(final, site_url):
+                raise SyncError(f"GET {url}: ended at {final}, which is not an https page under {site_url}")
+            return response.status, response.headers.get_content_type(), data, charset, final
     except urllib.error.HTTPError as error:
         error.close()
-        return error.code, "", b"", "utf-8"
+        return error.code, "", b"", "utf-8", url
     except (urllib.error.URLError, TimeoutError, OSError) as error:
         raise SyncError(f"GET {url}: {getattr(error, 'reason', error)}") from error
 
@@ -355,14 +363,18 @@ class LinkParser(html.parser.HTMLParser):
 
 
 def crawl_site(site_url, timeout):
-    pages, queue, seen = [], [site_url], {site_url}
+    """Follow same-site links from the root. A page reached through a redirect (say /guide to /guide/) counts once,
+    under its final URL, and its relative links resolve against that URL, as a browser's do."""
+    pages, queue, seen, done = [], [site_url], {site_url}, set()
     while queue:
-        url = queue.pop(0)
-        status, content_type, data, charset = http_get(url, timeout, site_url)
+        requested = queue.pop(0)
+        status, content_type, data, charset, url = fetch_url(requested, timeout, site_url)
         if status != 200:
-            raise SyncError(f"GET {url}: HTTP {status}")
-        if content_type != "text/html":
+            raise SyncError(f"GET {requested}: HTTP {status}")
+        seen.add(url)
+        if content_type != "text/html" or url in done:
             continue
+        done.add(url)
         pages.append(url)
         if len(pages) > MAX_PAGES:
             raise SyncError(f"crawl of {site_url} found more than {MAX_PAGES} pages")
@@ -434,7 +446,10 @@ class HTMLToText(html.parser.HTMLParser):
             if self.pre == 1:
                 self.emit(f"\n\n{PRE_FENCE}\n")
         elif self.pre:
-            if tag in self.BLOCK or tag == "br":
+            if tag == "br":
+                # Each <br> in preformatted text is a line break of its own, so <br><br> leaves a blank line.
+                self.emit("\x00")
+            elif tag in self.BLOCK:
                 self.pre_break()
         elif re.fullmatch(r"h[1-6]", tag):
             self.emit("\n\n" + "#" * int(tag[1]) + " ")
@@ -457,7 +472,7 @@ class HTMLToText(html.parser.HTMLParser):
     def handle_startendtag(self, tag, attrs):
         if not self.skip_tag and tag == "br":
             if self.pre:
-                self.pre_break()
+                self.emit("\x00")
             else:
                 self.emit("\n")
 
