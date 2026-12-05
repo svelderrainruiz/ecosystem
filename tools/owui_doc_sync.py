@@ -117,18 +117,40 @@ def run_git(args, timeout, cwd=None):
     return result.stdout
 
 
+def outside_clone(path, root):
+    """True when path is a symlink or resolves outside root (an already resolved clone directory)."""
+    if path.is_symlink():
+        return True
+    try:
+        return not path.resolve().is_relative_to(root)
+    except (OSError, RuntimeError):
+        return True
+
+
+def git_symlinks(clone, timeout):
+    """Paths git records as symlinks (mode 120000); with core.symlinks=false they check out as plain files."""
+    listing = run_git(["ls-files", "-s", "-z"], timeout, cwd=clone)
+    return {entry.split("\t", 1)[1] for entry in listing.split("\0") if entry.startswith("120000 ")}
+
+
 def fetch_wiki(wiki_url, workdir, timeout):
     """Shallow-clone the wiki head; return (commit, [(name, document bytes, record)])."""
     clone = Path(workdir) / "wiki"
-    run_git(["clone", "--quiet", "--depth", "1", "--no-tags", wiki_url, str(clone)], timeout)
+    run_git(["clone", "--quiet", "-c", "core.symlinks=false", "--depth", "1", "--no-tags", wiki_url, str(clone)],
+            timeout)
     commit = run_git(["rev-parse", "HEAD"], timeout, cwd=clone).strip()
+    root = clone.resolve()
+    linked = git_symlinks(clone, timeout)
     base = wiki_page_base(wiki_url)
     pages = []
     for path in sorted(clone.rglob("*")):
         rel = path.relative_to(clone)
-        if rel.parts[0] == ".git" or not path.is_file() or path.suffix.lower() not in WIKI_EXTENSIONS:
+        if rel.parts[0] == ".git" or path.suffix.lower() not in WIKI_EXTENSIONS:
             continue
-        if path.stem.lower() in WIKI_SPECIAL:
+        if rel.as_posix() in linked or outside_clone(path, root):
+            log(f"skipped wiki path {rel.as_posix()}: a symlink or outside the clone")
+            continue
+        if not path.is_file() or path.stem.lower() in WIKI_SPECIAL:
             continue
         try:
             text = path.read_text(encoding="utf-8")

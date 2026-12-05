@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -335,6 +336,54 @@ class TestOwuiDocSync(unittest.TestCase):
         self.assertEqual(manifest["sources"]["site"]["discovery"], "crawl")
         site = sorted(e["source_url"] for e in manifest["files"] if e["source_type"] == "site")
         self.assertEqual(site, sorted(self.fx.site_url + rel for rel in SITE_PAGES))
+
+    def assert_symlinked_page_skipped(self, secret):
+        manifest = self.fx.build()
+        self.assertNotIn("wiki_Leak.md", {e["name"] for e in manifest["files"]})
+        for page in self.fx.bundle.iterdir():
+            self.assertNotIn(secret, page.read_text(encoding="utf-8"))
+        _code, out, err = self.fx.run("build", "--out", self.fx.bundle, "--wiki-url", self.fx.wiki, "--site-url",
+                                      self.fx.site_url, "--timeout", 10)
+        self.assertIn("skipped wiki path Leak.md", err)
+        self.assertNotIn(secret, out + err)
+
+    def test_build_skips_a_symlinked_wiki_page(self):
+        secret = "SECRET-OUTSIDE-THE-WIKI"
+        target = Path(self.fx.tmp.name) / "outside.token"
+        target.write_text(secret + "\n", encoding="utf-8")
+        try:
+            os.symlink(target, self.fx.wiki / "Leak.md")
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"os.symlink is unavailable: {error}")
+        self.fx.commit("add a symlinked page")
+        self.assert_symlinked_page_skipped(secret)
+
+    def test_build_skips_a_page_git_records_as_a_symlink(self):
+        # Works without os.symlink: the index entry alone makes Leak.md a symlink (mode 120000).
+        secret = "outside.token"
+        blob = subprocess.run([GIT, "hash-object", "-w", "--stdin"], cwd=self.fx.wiki, input=f"../{secret}",
+                              check=True, capture_output=True, text=True).stdout.strip()
+        git(self.fx.wiki, "update-index", "--add", "--cacheinfo", f"120000,{blob},Leak.md")
+        git(self.fx.wiki, "commit", "-q", "-m", "add a symlink entry")
+        self.assert_symlinked_page_skipped(secret)
+
+    def test_outside_clone_checks_symlinks_and_resolved_containment(self):
+        root = Path(self.fx.tmp.name).resolve() / "clone"
+
+        class FakePath:
+            def __init__(self, resolved, link=False):
+                self.resolved, self.link = resolved, link
+
+            def is_symlink(self):
+                return self.link
+
+            def resolve(self):
+                return self.resolved
+
+        self.assertFalse(ods.outside_clone(FakePath(root / "Home.md"), root))
+        self.assertTrue(ods.outside_clone(FakePath(root / "Home.md", link=True), root))
+        self.assertTrue(ods.outside_clone(FakePath(root.parent / "outside.token"), root))
+        self.assertTrue(ods.outside_clone(FakePath(root.parent / "clone-sibling" / "x.md"), root))
 
     def test_build_fails_on_a_missing_page(self):
         shutil.rmtree(self.fx.site / "b")
