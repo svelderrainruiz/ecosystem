@@ -1,0 +1,10 @@
+{
+  "schema": "ecosystem-requirements-status-scale@1",
+  "description": "SYS-REQ-068: each written status maps to one normalized status. Matching ignores case and surrounding white space; any other value maps to the fallback and is kept verbatim.",
+  "scale": {
+    "verified": ["Verified", "Proven"],
+    "partial": ["Partial", "Implemented"],
+    "specified": ["specified", "Planned", "Proposed", "Draft"]
+  },
+  "fallback": "other"
+}
