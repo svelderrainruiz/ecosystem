@@ -11,7 +11,10 @@
 - G25 asks for a major revision of LBA and of the ecosystem. The revision brings DRS to DIAdem license holders through LBA. It also lets a reviewer see each member repository's requirements status and API confidence level.
 - DRS converts LBA captures to TDMS and lays them out in DIAdem VIEW. It runs on the operator's laptop (DRS ADR-0013). It signs nothing and gates no LBA release (DRS ADR-0016).
 - Each member writes its requirement status in its own words: LBA `Proven`, DRS `Implemented`, this SyRS `Verified`. The concentrator counts the statuses per member on the laptop (SYS-REQ-053). Nothing shows them per requirement, and nothing says how far a member's API is specified, tested or verified.
-- repo-standards-review (RSR) gives each repository a heuristic confidence. RSR calls a confidence verified only after a semantic audit by at least two independent model families, and reports the two numbers separately.
+- assurance-learning-workbench (ALW) reviews the ecosystem's repositories on the workstation.
+  - Its judge reads the requirement tables that a repository names in its `alw-judge.json`. It posts its verdict on each change as the check run `alw-judge`, concluded `success`, `failure` or `action_required`.
+  - Its reviewer tier labels claims with two independent blind passes, and a third pass settles their disagreements. ALW keeps the tier inactive until it is calibrated.
+  - repo-standards-review (RSR) stays the repository standard that the members' consumer kit follows. ALW runs a pinned RSR inside its own gates.
 
 ## Decision
 
@@ -46,16 +49,16 @@
    | L1 | Specified | at least one traced requirement, and every traced ID is a row of that table |
    | L2 | Tested | L1; every traced requirement names a TestID, and every check run on the snapshot commit concluded `success`, `neutral` or `skipped` |
    | L3 | Evidenced | L2, and every traced requirement's normalized status is `verified` |
-   | L4 | Audited | L3, and a semantic audit of the element by at least two independent model families is recorded |
+   | L4 | Audited | L3, and an ALW audit of the element by at least two independent model families is recorded |
 
    - **Member level:** the member's level is the lowest level of its elements, shown with the number of elements at each level.
    - **No surface file:** a member with no readable API surface file is `UNKNOWN`, with the reason.
-   - **Heuristic label:** every level below L4 is labelled `heuristic`, so no level below L4 is called verified, although L3 needs every traced requirement to be `verified`. Until the audit record format exists (phase 2), no element reaches L4.
-   - **RSR's number:** where RSR gives a repository a heuristic confidence, the local snapshot shows it beside the member's level, never merged into it.
+   - **Heuristic label:** every level below L4 is labelled `heuristic`, so no level below L4 is called verified,    although L3 needs every traced requirement to be `verified`. Until ALW's audit record format exists (phase 2), no element reaches L4.
+      - **ALW's conclusion:** each member also shows the conclusion of the `alw-judge` check run on its snapshot commit, or `none` when there is no such run. It is shown beside the member's level, never merged into it. L2 already counts the run, as it counts every check run.
 7. **The API surface file.** Each member declares its API in `docs/requirements/api-surface.csv`, with the header `ApiID,Kind,Name,ReqIDs,TestIDs`.
    - `Kind` is one of `command`, `setting`, `mcp-tool`, `cli`, `file-format`, `http` or `library`.
    - `ReqIDs` and `TestIDs` hold IDs separated by `;`.
-   - Phase 2 proposes the file to the RSR standard, so that the consumer kit checks it.
+   - Phase 2 proposes the file to ALW's repository file `alw-judge.json`, so that ALW's judge checks it on each change.
 8. **No DIAdem gate.** No release gate of any member needs DIAdem. A check that needs DIAdem runs by hand on a license holder's machine and is recorded without data (SYS-REQ-072).
 
 ## Phases and release order
@@ -69,7 +72,7 @@
 | 1, build | DRS's snapshot converter, whose tests run in CI | the laptop |
 | 1, build | DRS's Ecosystem Review VIEW layout | the laptop, with DIAdem |
 | 1, build | LBA's DIAdem detection and commands | the laptop, with DIAdem |
-| 2, audit | The audit record format, proposed to RSR; L4 | the workstation |
+| 2, audit | The audit record format, proposed to ALW; ALW's audits; L4 | the workstation |
 
 The work packages, their hosts and their checks are in the commander's private delegation plan.
 
@@ -78,7 +81,7 @@ Release order: DRS v0.1.0, then LBA 3.0.0, which pins it, then a release of this
 ## Consequences
 
 - An LBA 3.0.0 user without DIAdem sees no new command. The version is major because the operator scoped the revision as major; no command or setting is removed.
-- Every confidence that the station shows is heuristic until phase 2 records audits.
+- Every confidence that the station shows is heuristic until phase 2 records audits. L4 also waits for ALW to calibrate its reviewer tier.
 - A member without `api-surface.csv` shows `UNKNOWN`. The gap stays visible instead of being guessed.
 - The public snapshot names no private repository. The local snapshot names private repositories only on the operator's laptop.
 - DIAdem checks are manual, so DRS's VIEW layouts will be proven by hand, as T-015 will be (its success path is not yet verified).
@@ -88,7 +91,8 @@ Release order: DRS v0.1.0, then LBA 3.0.0, which pins it, then a release of this
 - **Make DRS a third LBA reviewer station.** Rejected: DRS ADR-0016 keeps it out of LBA's signing, and a gate on licensed software would hold every release on one machine.
 - **Download DRS on first use instead of carrying it.** Rejected: it needs the network at first use and adds a second trust path for the same bytes.
 - **Compute the levels inside DIAdem.** Rejected: one builder in CI is testable on hosted runners; DIAdem only shows the result.
-- **Use RSR's heuristic confidence as the level.** Rejected: it is RSR's own score of a whole repository, not of each API element, and RSR forbids calling it verified.
+- **Use ALW's conclusion as the level.** Rejected: it judges one change to a whole repository, not each API element. The snapshot shows it beside the level instead.
+- **Let RSR review the members and record the audits.** Rejected by the operator on 2026-12-05: ALW is the ecosystem's review workbench. RSR is the standard that ALW pins, and ALW's design keeps RSR's own judgment behind ALW.
 
 ## Open
 
