@@ -857,22 +857,34 @@ class OpenWebUI:
             raise SyncError(f"{method} {path}: response is not a JSON object")
         return result
 
-    def paged(self, path):
-        """Every item of a paged list ({"items": [...], "total": n}, knowledge.py:176-224 and 1374, files.py:524-544),
-        each checked with check_item."""
-        items, page = [], 1
+    def paged(self, path, kind):
+        """Every item of a paged list ({"items": [...], "total": n}, knowledge.py:176-224 and 1374, files.py:524-544;
+        total counts the whole query, models/files.py:266-272), each checked with check_item(kind). Both fields must
+        be there on every page, total must be a count that stays the same, and the pages must deliver exactly total
+        items: a missing field, a short list or an extra item is a SyncError, never a smaller list."""
+        items, page, expected = [], 1, None
         while True:
             separator = "&" if "?" in path else "?"
             where = f"GET {path}{separator}page={page}"
             result = self.request_object("GET", f"{path}{separator}page={page}")
-            batch, total = result.get("items", []), result.get("total", 0)
+            if "items" not in result or "total" not in result:
+                raise SyncError(f"{where}: the answer lacks items or total")
+            batch, total = result["items"], result["total"]
             if not isinstance(batch, list):
                 raise SyncError(f"{where}: items is not a list")
             if not isinstance(total, int) or isinstance(total, bool) or total < 0:
                 raise SyncError(f"{where}: total is not a count")
-            items.extend(check_item(item, where) for item in batch)
-            if not batch or len(items) >= total:
+            if expected is None:
+                expected = total
+            elif total != expected:
+                raise SyncError(f"{where}: total changed from {expected} to {total} between pages")
+            items.extend(check_item(item, where, kind) for item in batch)
+            if len(items) > total:
+                raise SyncError(f"{where}: {len(items)} items, more than the total {total}")
+            if len(items) == total:
                 return items
+            if not batch:
+                raise SyncError(f"{where}: the pages end after {len(items)} items, fewer than the total {total}")
             page += 1
             if page > 10000:
                 raise SyncError(f"GET {path}: too many pages")
@@ -897,13 +909,13 @@ class OpenWebUI:
         return None
 
     def knowledge_bases(self):
-        return self.paged("/api/v1/knowledge/")
+        return self.paged("/api/v1/knowledge/", "knowledge")
 
     def create_knowledge(self, name):
         return self.request("POST", "/api/v1/knowledge/create", {"name": name, "description": KB_DESCRIPTION})
 
     def knowledge_files(self, kb_id):
-        return self.paged(f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/files")
+        return self.paged(f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/files", "file")
 
     def upload(self, name, data, metadata):
         """Upload and process a file synchronously (files.py:296); return (file id, processing status)."""
@@ -941,34 +953,47 @@ class OpenWebUI:
         self.request("POST", f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/file/update", {"file_id": file_id})
 
     def files(self):
-        return self.paged("/api/v1/files/?content=false")
+        return self.paged("/api/v1/files/?content=false", "file")
 
 
-def check_item(item, where):
-    """Check a Knowledge base or file record from a list before anything reads it: an object with a non-empty string
-    id, string-or-null name, filename, hash and user_id, and a meta that is null or an object with a string-or-null
-    name and file_hash. meta.data may be anything: remote_hash and ours read it only when it is an object. 0.13.4
-    sends no other shapes (models/files.py:52-102, models/knowledge.py:83-97 and 183-192)."""
-    if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"]:
-        raise SyncError(f"{where}: an item is not an object with a string id")
-    meta = item.get("meta")
-    if meta is not None and not isinstance(meta, dict):
-        raise SyncError(f"{where}: item {item['id']!r} has a meta that is not an object")
-    for record, key in ((item, "name"), (item, "filename"), (item, "hash"), (item, "user_id"), (meta or {}, "name"),
-                        (meta or {}, "file_hash")):
-        if record.get(key) is not None and not isinstance(record[key], str):
-            raise SyncError(f"{where}: item {item['id']!r} has a {key} that is not a string")
+def check_item(item, where, kind):
+    """Check a Knowledge base ("knowledge") or file ("file") record from a list before anything reads it. Every field
+    the job reads must be present, not defaulted: a Knowledge base has string id, user_id and name
+    (models/knowledge.py:83-97); a file has string id, user_id and filename and a hash that is a string or null
+    (models/files.py:77-84; FileUserResponse, models/knowledge.py:176-180, adds no field the job reads), and a meta
+    that is null or an object whose name and file_hash, if present, are strings or null (models/files.py:52-58).
+    meta.data may be anything: remote_hash and ours read it only when it is an object."""
+    if not isinstance(item, dict):
+        raise SyncError(f"{where}: an item is not an object")
+    for key in ("id", "user_id"):
+        if not isinstance(item.get(key), str) or not item[key]:
+            raise SyncError(f"{where}: an item has no {key} string")
+    name_key = "name" if kind == "knowledge" else "filename"
+    if not isinstance(item.get(name_key), str):
+        raise SyncError(f"{where}: item {item['id']!r} has no {name_key} string")
+    if kind == "file":
+        for key in ("hash", "meta"):
+            if key not in item:
+                raise SyncError(f"{where}: item {item['id']!r} has no {key}")
+        if item["hash"] is not None and not isinstance(item["hash"], str):
+            raise SyncError(f"{where}: item {item['id']!r} has a hash that is not a string")
+        meta = item["meta"]
+        if meta is not None and not isinstance(meta, dict):
+            raise SyncError(f"{where}: item {item['id']!r} has a meta that is not an object")
+        for key in ("name", "file_hash"):
+            if (meta or {}).get(key) is not None and not isinstance(meta[key], str):
+                raise SyncError(f"{where}: item {item['id']!r} has a meta.{key} that is not a string")
     return item
 
 
 def remote_name(item):
-    return (item.get("meta") or {}).get("name") or item.get("filename") or ""
+    return (item["meta"] or {}).get("name") or item["filename"]
 
 
 def remote_hash(item):
     """The sha256 of the bundle file: the one this job stored in the upload metadata, else meta.file_hash (the sha256
     of the uploaded bytes, files.py:438-461)."""
-    meta = item.get("meta") or {}
+    meta = item["meta"] or {}
     data = meta.get("data") or {}
     own = data.get("sha256") if isinstance(data, dict) else None
     return own if isinstance(own, str) and own else meta.get("file_hash")
@@ -977,8 +1002,8 @@ def remote_hash(item):
 def ours(item, kb_name, own_id):
     """True only for a file the job's own user uploaded with the job's metadata: metadata alone can be spoofed by any
     uploader (files.py:360/459 store the client's metadata as is), so the uploader id must match too."""
-    data = (item.get("meta") or {}).get("data") or {}
-    return (bool(own_id) and item.get("user_id") == own_id and isinstance(data, dict)
+    data = (item["meta"] or {}).get("data") or {}
+    return (bool(own_id) and item["user_id"] == own_id and isinstance(data, dict)
             and data.get("owner") == OWNER and data.get("kb") == kb_name)
 
 
@@ -1017,8 +1042,8 @@ def plan_sync(files, remote, orphans):
     plan["remove"] = [item for item in remote if item["id"] not in used]
     # Removing a file also deletes every vector with its extracted-text hash (knowledge.py:1751-1755), so a kept file
     # with the same text loses its vectors and must be indexed again.
-    removed_text = {item.get("hash") for item in plan["remove"]} - {None, ""}
-    plan["reindex"] = [item for item in kept if item.get("hash") in removed_text]
+    removed_text = {item["hash"] for item in plan["remove"]} - {None, ""}
+    plan["reindex"] = [item for item in kept if item["hash"] in removed_text]
     removed_names = {remote_name(item) for item in plan["remove"]}
     new = {*plan["upload"], *(name for name, _item in plan["relink"])}
     plan["updated"] = sorted(new & removed_names)
@@ -1028,7 +1053,7 @@ def plan_sync(files, remote, orphans):
 def sync(client, files, kb_name, dry_run, summary):
     """Make the Knowledge base hold exactly the bundle's files. The job never deletes a file object: removing only
     unlinks, and its own uploads that end up unlinked are listed in the summary for an admin to purge."""
-    matches = [kb for kb in client.knowledge_bases() if kb.get("name") == kb_name]
+    matches = [kb for kb in client.knowledge_bases() if kb["name"] == kb_name]
     if len(matches) > 1:
         raise SyncError(f"{len(matches)} Knowledge bases are named {kb_name!r}; refusing to choose one")
     kb_id = matches[0]["id"] if matches else None
@@ -1072,11 +1097,11 @@ def sync(client, files, kb_name, dry_run, summary):
         if not kb_id:
             print(f"PLAN create Knowledge base {kb_name!r}")
         for item in plan["remove"]:
-            print(f"PLAN unlink {remote_name(item)} ({item.get('id')})")
+            print(f"PLAN unlink {remote_name(item)} ({item['id']})")
         for item in plan["reindex"]:
-            print(f"PLAN reindex {remote_name(item)} ({item.get('id')})")
+            print(f"PLAN reindex {remote_name(item)} ({item['id']})")
         for name, item in plan["relink"]:
-            print(f"PLAN relink {name} ({item.get('id')})")
+            print(f"PLAN relink {name} ({item['id']})")
         for name in plan["upload"]:
             print(f"PLAN {'update' if name in updated else 'add'} {name}")
         new = [*plan["upload"], *(name for name, _item in plan["relink"])]

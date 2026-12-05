@@ -72,7 +72,8 @@ another scheme, host or port, https to http included, is refused and not followe
 last output line is a JSON summary (`added`, `updated`, `removed`, `unchanged`, `relinked`, `reindexed`,
 `own_user_known`, `unlinked_left`, `name_differs` and the source heads); any failure exits 1 with a summary whose
 `ok` is false and whose `error` says why. That includes a manifest or an Open WebUI answer of the wrong shape
-(not a JSON object, invalid UTF-8, a field of the wrong type), which is checked where it is read.
+(not a JSON object, invalid UTF-8, a missing field or one of the wrong type, a paged list that does not
+deliver exactly its `total`), which is checked where it is read.
 It needs `git` on `PATH`. The endpoints are those of Open WebUI 0.13.4: `GET /api/v1/knowledge/`,
 `POST /api/v1/knowledge/create`, `GET /api/v1/knowledge/{id}/files`, `POST /api/v1/knowledge/{id}/file/add`,
 `.../file/update` and `.../file/remove?delete_file=false`, `GET` and `POST /api/v1/files/`,

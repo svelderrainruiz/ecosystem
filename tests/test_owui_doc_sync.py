@@ -174,7 +174,7 @@ class FakeOpenWebUI:
                         return self.reply(401, {"detail": "Not authenticated"})
                     if fake.fail and fake.fail(method, url.path):
                         return self.reply(500, {"detail": f"boom {self.headers.get('Authorization')}"})
-                    raw = fake.raw(method, url.path) if fake.raw else None
+                    raw = fake.raw(method, url.path, query) if fake.raw else None
                     if raw is None:
                         code, result = fake.route(method, url.path, query, body, self.headers)
                 if raw is not None:
@@ -213,7 +213,8 @@ class FakeOpenWebUI:
                 return 403, {"detail": "action prohibited"}
             return 200, {"id": self.user_id, "email": "t@example.invalid", "name": "t", "role": "admin"}
         if method == "GET" and path == "/api/v1/knowledge/":
-            return 200, self.page([{k: kb[k] for k in ("id", "name", "description")} for kb in self.kbs.values()],
+            return 200, self.page([{"user_id": self.user_id, **{k: kb[k] for k in ("id", "name", "description")}}
+                                   for kb in self.kbs.values()],
                                   query)
         if method == "POST" and path == "/api/v1/knowledge/create":
             form = json.loads(body)
@@ -838,26 +839,59 @@ class TestOwuiDocSync(unittest.TestCase):
         self.fx.build()
         kb_id = self.fx.owui.add_kb("ecosystem-public")
         self.fx.owui.add_file(kb_id, "x.md", b"x")
-        lists = ["/api/v1/knowledge/", f"/api/v1/knowledge/{kb_id}/files", "/api/v1/files/"]
+        state = json.dumps([self.fx.owui.kbs, self.fx.owui.files], default=lambda data: data.decode())
+        # Fields the job reads, per list: a Knowledge base list, then the two file lists.
+        lists = {"/api/v1/knowledge/": ("id", "user_id", "name"),
+                 f"/api/v1/knowledge/{kb_id}/files": ("id", "user_id", "filename", "hash", "meta"),
+                 "/api/v1/files/": ("id", "user_id", "filename", "hash", "meta")}
+
+        def item(n, **change):
+            return {"id": f"i{n}", "user_id": "u9", "name": f"n{n}", "filename": f"n{n}", "hash": None, "meta": None,
+                    **change}
+
         shapes = {**BAD_JSON,
+                  "no items and no total": {},
+                  "no total": {"items": []},
+                  "no items": {"total": 3},
+                  "total true": {"items": [], "total": True},
+                  "a total not a count": {"items": [item(1)], "total": "1"},
+                  "a negative total": {"items": [], "total": -1},
+                  "total higher than the items, one page": {"items": [], "total": 3},
+                  "total higher than the items, pages": [{"items": [item(1)], "total": 3}, {"items": [], "total": 3}],
+                  "total lower than the items": {"items": [item(1), item(2)], "total": 1},
+                  "total changed between pages": [{"items": [item(1)], "total": 2}, {"items": [item(2)], "total": 3}],
                   "items not a list": {"items": "x", "total": 1},
                   "an item not an object": {"items": [1], "total": 1},
-                  "an id not a string": {"items": [{"id": 5}], "total": 1},
-                  "meta not an object": {"items": [{"id": "a", "meta": []}], "total": 1},
-                  "a meta name not a string": {"items": [{"id": "a", "meta": {"name": ["n"]}}], "total": 1},
-                  "a hash not a string": {"items": [{"id": "a", "hash": {}}], "total": 1},
-                  "a total not a count": {"items": [{"id": "a"}], "total": "2"}}
-        for path in lists:
-            for label, shape in shapes.items():
+                  "an id not a string": {"items": [item(1, id=5)], "total": 1},
+                  "meta not an object": {"items": [item(1, meta=[])], "total": 1},
+                  "a meta name not a string": {"items": [item(1, meta={"name": ["n"]})], "total": 1},
+                  "a hash not a string": {"items": [item(1, hash={})], "total": 1}}
+        for path, fields in lists.items():
+            cases = dict(shapes)
+            for field in fields:
+                missing = item(1)
+                del missing[field]
+                cases[f"an item without {field}"] = {"items": [missing], "total": 1}
+            for label, shape in cases.items():
+                if label in ("meta not an object", "a meta name not a string", "a hash not a string") \
+                        and "name" in fields:
+                    continue  # a Knowledge base record has no hash or meta the job reads
                 with self.subTest(path=path, answer=label):
-                    body = shape if isinstance(shape, bytes) else json.dumps(shape).encode()
+                    pages = [shape if isinstance(shape, bytes) else json.dumps(shape).encode()
+                             for shape in (shape if isinstance(shape, list) else [shape])]
                     self.fx.owui.requests.clear()
-                    self.fx.owui.raw = lambda method, got, path=path, body=body: (
-                        body if method == "GET" and got == path else None)
+                    kbs, files = json.loads(state)
+                    for record in files.values():
+                        record["content"] = record["content"].encode()
+                    self.fx.owui.kbs, self.fx.owui.files = kbs, files
+                    self.fx.owui.raw = lambda method, got, query, path=path, pages=pages: (
+                        pages[min(int(query.get("page", 1)), len(pages)) - 1]
+                        if method == "GET" and got == path else None)
                     self.assert_failure_summary(*self.fx.sync())
                     self.assertEqual(self.writes(), [])
+                    self.assertEqual(len(self.fx.owui.kbs), 1)
         # An answer to a write: the processing status of a new upload.
-        self.fx.owui.raw = lambda method, got: b"[]" if got.endswith("/process/status") else None
+        self.fx.owui.raw = lambda method, got, query: b"[]" if got.endswith("/process/status") else None
         self.fx.owui.kbs[kb_id]["files"].clear()
         code, summary, output = self.fx.sync()
         self.assert_failure_summary(code, summary, output)
