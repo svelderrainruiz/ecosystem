@@ -1,0 +1,250 @@
+import copy
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+from tests.test_requirements_schema import Validator, load
+from tools.requirements_snapshot import (
+    ROOT, SURFACE, PublicGitHub, ReadError, SnapshotError, api_surface, build_member,
+    build_snapshot, check_summary, main, requirements, source_members, status_map,
+)
+
+SHA = "1" * 40
+BUILDER = "b" * 40
+NOW = "2026-01-01T00:00:00Z"
+TABLE = {"path": "docs/requirements.csv", "format": "csv",
+         "columns": {"id": "ReqID", "status": "Status", "testIds": "TestID"}}
+REQUIREMENTS = "ReqID,Statement,Status,TestID\nDEMO-REQ-1,Not exported,Proven,T-1\nDEMO-REQ-2,Not exported,Planned,\nDEMO-REQ-3,Not exported,Implemented,T-3\nDEMO-REQ-4,Not exported,Retired,\n"
+API_HEADER = "ApiID,Kind,Name,ReqIDs,TestIDs\n"
+SURFACES = {
+    "L0": API_HEADER + "command.zero,command,Public zero,DEMO-REQ-404,\n",
+    "L1": API_HEADER + "command.one,command,Public one,DEMO-REQ-2,\n",
+    "L2": API_HEADER + "command.two,command,Public two,DEMO-REQ-3,T-3\n",
+    "L3": API_HEADER + "command.three,command,Public three,DEMO-REQ-1,T-1\n",
+}
+
+
+def sources(*names):
+    return {"schema": "ecosystem-requirements-sources@1", "members": [
+        {"repository": f"fixture/{name}", "visibility": "public", "tables": [copy.deepcopy(TABLE)],
+         "commit": "this is deliberately not the snapshot commit"} for name in names
+    ]}
+
+
+def check(name="unit", conclusion="success", status="completed", id=1):
+    return {"id": id, "name": name, "status": status, "conclusion": conclusion}
+
+
+class StubGitHub:
+    def __init__(self):
+        self.calls = []
+        self.surface = dict(SURFACES)
+        self.check_runs = [check()]
+        self.private = False
+        self.metadata_error = False
+        self.table_error = False
+
+    def repository(self, repository):
+        self.calls.append(("metadata", repository))
+        if self.metadata_error:
+            raise ReadError("default branch could not be read")
+        return {"private": self.private, "visibility": "private" if self.private else "public",
+                "full_name": repository, "default_branch": "default-branch-from-github"}
+
+    def commit(self, repository, branch):
+        self.calls.append(("commit", repository, branch))
+        return SHA
+
+    def text(self, repository, path, commit):
+        self.calls.append(("text", repository, path, commit))
+        if path == TABLE["path"]:
+            if self.table_error:
+                raise ReadError("requirements file not readable")
+            return REQUIREMENTS
+        if path != SURFACE:
+            raise AssertionError("unexpected file read")
+        name = repository.split("/")[1]
+        if name not in self.surface:
+            raise ReadError("no API surface at this commit")
+        return self.surface[name]
+
+    def checks(self, repository, commit):
+        self.calls.append(("checks", repository, commit))
+        if isinstance(self.check_runs, Exception):
+            raise self.check_runs
+        return self.check_runs
+
+
+class RequirementsSnapshotTest(unittest.TestCase):
+    def setUp(self):
+        self.scale = load("status-scale.json")
+        self.validator = Validator(load("ecosystem-requirements.schema.json"))
+
+    def snapshot(self, names, client=None):
+        client = client or StubGitHub()
+        value = build_snapshot(sources(*names), self.scale, client, BUILDER, NOW)
+        self.assertEqual(self.validator.errors(self.validator.root, value), [])
+        return value
+
+    def test_levels_default_branch_pins_and_reviewed_fixture_snapshot(self):
+        client = StubGitHub()
+        client.surface["mixed"] = API_HEADER + "".join(value.split("\n", 1)[1] for value in SURFACES.values())
+        value = self.snapshot(["L0", "L1", "L2", "L3", "mixed", "missing"], client)
+        self.assertEqual([m["level"] for m in value["members"]], ["L0", "L1", "L2", "L3", "L0", "UNKNOWN"])
+        self.assertEqual(value["members"][4]["distribution"], {"L0": 1, "L1": 1, "L2": 1, "L3": 1, "L4": 0})
+        self.assertEqual(value["members"][5]["state"], "read")
+        self.assertNotIn("Not exported", json.dumps(value))
+        self.assertEqual(value["members"][0]["rows"][-1]["normalized"], "other")
+        self.assertEqual(value["members"][0]["rows"][-1]["status"], "Retired")
+        for member in value["members"]:
+            self.assertEqual(member["commit"], SHA)
+            self.assertEqual(member["label"], "heuristic")
+            self.assertEqual(member["distribution"]["L4"], 0)
+        for call in client.calls:
+            if call[0] == "commit":
+                self.assertEqual(call[-1], "default-branch-from-github")
+            if call[0] in {"text", "checks"}:
+                self.assertEqual(call[-1], SHA)
+        value["builtAt"] = "<now>"
+        actual = json.dumps(value, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
+        approved = ROOT / "tests" / "approvals" / "snapshot-fixtures.approved.json"
+        received = approved.with_name("snapshot-fixtures.received.json")
+        expected = approved.read_text(encoding="utf-8") if approved.exists() else ""
+        if actual != expected:
+            received.parent.mkdir(parents=True, exist_ok=True)
+            received.write_text(actual, encoding="utf-8", newline="\n")
+            before, after = expected.splitlines(), actual.splitlines()
+            first = next((i for i in range(max(len(before), len(after)))
+                          if (before[i:i + 1] != after[i:i + 1])), 0)
+            self.fail(f"snapshot fixtures: first difference at line {first + 1}; review the received file")
+        received.unlink(missing_ok=True)
+
+    def test_missing_and_pending_ci_cannot_promote_tested_claims(self):
+        for runs, expected_ci, expected_level in [
+            ([], "none", "L1"), ([check(status="in_progress", conclusion=None)], "pending", "L1"),
+            ([check(conclusion="failure")], "failed", "L1"),
+            ([check(conclusion="neutral"), check(name="optional", conclusion="skipped", id=2)], "passed", "L3"),
+        ]:
+            with self.subTest(runs=runs):
+                client = StubGitHub()
+                client.check_runs = runs
+                member = self.snapshot(["L3"], client)["members"][0]
+                self.assertEqual(member["ci"]["state"], expected_ci)
+                self.assertEqual(member["level"], expected_level)
+        client = StubGitHub()
+        client.check_runs = ReadError("check evidence unavailable")
+        error_output = io.StringIO()
+        with redirect_stderr(error_output):
+            member = self.snapshot(["L3"], client)["members"][0]
+        self.assertEqual(member["ci"], {"state": "unknown", "checkRuns": 0})
+        self.assertEqual(member["level"], "L1")
+        self.assertIn("check evidence unavailable", error_output.getvalue())
+
+    def test_alw_is_separate_but_its_check_counts_in_ci_and_cannot_grant_l4(self):
+        client = StubGitHub()
+        client.check_runs = [check(), check("alw-judge", "failure", id=2)]
+        member = self.snapshot(["L3"], client)["members"][0]
+        self.assertEqual(member["alw"], {"conclusion": "failure"})
+        self.assertEqual(member["ci"], {"state": "failed", "checkRuns": 2})
+        self.assertEqual(member["level"], "L1")
+        client.check_runs = [check(), check("alw-judge", "success", id=3)]
+        member = self.snapshot(["L3"], client)["members"][0]
+        self.assertEqual(member["alw"], {"conclusion": "success"})
+        self.assertEqual(member["level"], "L3")
+        client.check_runs = [check("alw-judge")]
+        member = self.snapshot(["L3"], client)["members"][0]
+        self.assertEqual(member["ci"], {"state": "passed", "checkRuns": 1})
+        self.assertEqual(member["level"], "L3")
+
+    def test_unreadable_requirements_and_metadata_are_explicitly_unknown(self):
+        for failure in ("table_error", "metadata_error"):
+            client = StubGitHub()
+            setattr(client, failure, True)
+            member = self.snapshot(["L3"], client)["members"][0]
+            self.assertEqual((member["state"], member["level"]), ("unknown", "UNKNOWN"))
+            self.assertTrue(member["stateReason"])
+            self.assertEqual(member["rows"], [])
+            self.assertEqual("commit" in member, failure == "table_error")
+
+    def test_empty_malformed_and_untraced_surfaces_are_not_promoted(self):
+        for content in (API_HEADER, "wrong,header\n", API_HEADER + 'command.bad,command,Bad,DEMO-REQ-1,"T-1'):
+            with self.subTest(content=content):
+                client = StubGitHub()
+                client.surface["L3"] = content
+                member = self.snapshot(["L3"], client)["members"][0]
+                self.assertEqual((member["state"], member["level"]), ("read", "UNKNOWN"))
+                self.assertTrue(member["levelReason"])
+        client = StubGitHub()
+        client.surface["L0"] = API_HEADER + "command.untraced,command,Untraced,,\n"
+        self.assertEqual(self.snapshot(["L0"], client)["members"][0]["level"], "L0")
+
+    def test_unlisted_and_private_members_are_refused_before_file_reads(self):
+        client = StubGitHub()
+        with self.assertRaisesRegex(SnapshotError, "not in"):
+            build_member("fixture/unlisted", source_members(sources("L3")), client, status_map(self.scale))
+        self.assertEqual(client.calls, [])
+        client.private = True
+        with self.assertRaisesRegex(SnapshotError, "non-public"):
+            self.snapshot(["L3"], client)
+        self.assertEqual(client.calls, [("metadata", "fixture/L3")])
+        declared = sources("L3")
+        declared["members"][0]["visibility"] = "private"
+        with self.assertRaisesRegex(SnapshotError, "public"):
+            build_snapshot(declared, self.scale, client, BUILDER, NOW)
+
+    def test_statuses_and_declared_columns_preserve_only_required_metadata(self):
+        table = {**TABLE, "columns": {"id": "ID", "status": "Written", "testIds": "Tests"}}
+        parsed = requirements('ID,Written,Tests\nDEMO-REQ-1,"  pRoVeN  ","T-1;T-2"\nDEMO-REQ-2,Retired,\n',
+                              table, status_map(self.scale))
+        self.assertEqual(parsed, [
+            {"id": "DEMO-REQ-1", "status": "  pRoVeN  ", "normalized": "verified", "testIds": ["T-1", "T-2"]},
+            {"id": "DEMO-REQ-2", "status": "Retired", "normalized": "other", "testIds": []},
+        ])
+        markdown = "| ID | Statement | Status | TestID |\n|---|---|---|---|\n| DEMO-REQ-3 | Never export \\| this | Implemented | `T-3` |\n"
+        rows = requirements(markdown, {"format": "markdown", "columns": {"id": "ID", "status": "Status", "testIds": "TestID"}},
+                            status_map(self.scale))
+        self.assertEqual(rows, [{"id": "DEMO-REQ-3", "status": "Implemented", "normalized": "partial", "testIds": ["T-3"]}])
+        with self.assertRaisesRegex(SnapshotError, "duplicate"):
+            api_surface(API_HEADER + "same,cli,First,,\nsame,cli,Second,,\n")
+
+    def test_transport_is_anonymous_get_only_and_pages_all_checks(self):
+        client = PublicGitHub({"fixture/L3"})
+        with patch("tools.requirements_snapshot.urllib.request.urlopen", return_value=io.BytesIO(b'{"public":true}')) as opened:
+            self.assertEqual(client.get("fixture/L3"), {"public": True})
+        request = opened.call_args.args[0]
+        self.assertEqual(request.get_method(), "GET")
+        self.assertIsNone(request.data)
+        self.assertIsNone(request.get_header("Authorization"))
+        with patch.object(client, "get", side_effect=[
+            {"total_count": 101, "check_runs": [check(id=i) for i in range(100)]},
+            {"total_count": 101, "check_runs": [check(id=100)]},
+        ]) as getter:
+            self.assertEqual(check_summary(client.checks("fixture/L3", SHA))[0]["checkRuns"], 101)
+        self.assertTrue(getter.call_args_list[1].args[1].endswith("page=2"))
+        with patch("tools.requirements_snapshot.urllib.request.urlopen") as opened:
+            with self.assertRaisesRegex(SnapshotError, "not in"):
+                client.get("fixture/unlisted")
+            opened.assert_not_called()
+
+    def test_surface_lint_mode_checks_trace_ids_without_network_or_output_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            table, surface = root / "requirements.csv", root / "api.csv"
+            table.write_text(REQUIREMENTS, encoding="utf-8")
+            surface.write_text(SURFACES["L3"], encoding="utf-8")
+            with patch("tools.requirements_snapshot.urllib.request.urlopen") as opened:
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(main(["--check-surface", str(surface), str(table)]), 0)
+                surface.write_text(SURFACES["L0"], encoding="utf-8")
+                with redirect_stderr(io.StringIO()):
+                    self.assertEqual(main(["--check-surface", str(surface), str(table)]), 1)
+                opened.assert_not_called()
+            self.assertEqual({p.name for p in root.iterdir()}, {"requirements.csv", "api.csv"})
+
+
+if __name__ == "__main__":
+    unittest.main()

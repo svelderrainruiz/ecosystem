@@ -79,6 +79,28 @@ The work packages, their hosts and their checks are in the commander's private d
 
 Release order: DRS v0.1.0, then LBA 3.0.0, which pins it, then a release of this repository. That release carries the public snapshot, and the concentrator's partner choice moves its LBA pin to 3.0.0. Each release is a deployment that needs the operator's own approval (G2).
 
+### Public builder
+
+From a clean checkout, `python -m tools.requirements_snapshot --out ecosystem-requirements.json` writes a new
+local snapshot; it will not overwrite an existing file. It makes anonymous, GET-only GitHub reads for the public
+members in [sources.json](../../requirements/sources.json), resolves each default branch once, and reads every
+table, API surface and check run at that full commit. It uploads nothing and refuses a repository reported as
+non-public or outside the allowlist.
+
+`python -m tools.requirements_snapshot --check-surface API_CSV REQUIREMENTS_TABLE` checks one local surface
+against a CSV or Markdown requirements table without network access. The table uses `ReqID` (CSV) or `ID`
+(Markdown), `Status` and `TestID` columns.
+
+Missing or malformed member data stays explicitly unknown. Absent, pending or unreadable CI evidence cannot
+raise an element above L1. A failed `alw-judge` run counts against L2 like any other failed check, but its
+separately reported conclusion is not an API level and a successful run cannot grant L4.
+
+The builder's [fixture approval baseline](../../tests/approvals/snapshot-fixtures.approved.json) covers
+L0-L3, a mixed member, a missing surface and an unrecognized written status. Tests replace only `builtAt`
+with `<now>` and compare canonical JSON. Missing or different baselines fail and write an ignored received
+file; a baseline change requires an explicit PR explaining and reviewing the difference. Publication,
+member surface declarations and the concentrator's private local snapshot remain separate work.
+
 ## Consequences
 
 - An LBA 3.0.0 user without DIAdem sees no new command. The version is major because the operator scoped the revision as major; no command or setting is removed.
