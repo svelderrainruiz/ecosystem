@@ -35,18 +35,21 @@ REG_314 = Reg("HKCU", "HKCU\\Software\\Python", "PythonCore", "3.14", WIN_HOME +
 
 class FakeProbe:
     def __init__(self, outputs, versions, registrations=(), home=WIN_HOME, names=("alice", "LAPTOP-7"), links=None,
-                 path_dirs=(), listing=None, long_paths=None, short_paths=None):
+                 path="", listing=None, long_paths=None, short_paths=None, implementations=None):
         self.outputs = dict(outputs)
         self.versions = dict(versions)
         self.regs = list(registrations)
         self._home, self._names = home, set(names)
         self.links = dict(links or {})
-        self.dirs, self.listing = list(path_dirs), dict(listing or {})
+        self._path, self.listing = path, dict(listing or {})
+        self.implementations = dict(implementations or {})
         self.long_paths, self.short_paths = dict(long_paths or {}), dict(short_paths or {})
 
     def run(self, argv):
         if argv[1:] == ["--version"]:
             return (0, self.versions[argv[0]]) if argv[0] in self.versions else (None, "FileNotFoundError")
+        if argv[1:] == ["-c", chp.IMPLEMENTATION]:
+            return (0, self.implementations.get(argv[0], "cpython\n")) if argv[0] in self.versions else (None, "FileNotFoundError")
         return self.outputs[tuple(argv)]
 
     def run_stdout(self, argv):
@@ -55,8 +58,8 @@ class FakeProbe:
     def registrations(self):
         return self.regs
 
-    def path_dirs(self):
-        return self.dirs
+    def path(self):
+        return self._path
 
     def listdir(self, folder):
         return self.listing.get(folder, [])
@@ -80,11 +83,12 @@ class FakeProbe:
         return self._names
 
 
-def laptop(py_0p=PY_0P, where=WHERE, regs=(REG_314,), extra_versions=None):
+def laptop(py_0p=PY_0P, where=WHERE, regs=(REG_314,), extra_versions=None, py_0p_exit=0, where_exit=0):
     versions = {p: "Python 3.14.4\n" for p in where.split()}
     versions[CORE] = "Python 3.14.4\n"
     versions.update(extra_versions or {})
-    return FakeProbe({("py", "-0p"): (0, py_0p), ("where.exe", "python", "python3", "py"): (0, where)}, versions, regs)
+    return FakeProbe({("py", "-0p"): (py_0p_exit, py_0p), ("where.exe", "python", "python3", "py"): (where_exit, where)},
+                     versions, regs)
 
 
 def run(probe, system):
@@ -118,13 +122,39 @@ class TestWindows(unittest.TestCase):
         self.assertIn("FAIL  PEP 514 HKLM\\Software\\WOW6432Node\\Python\\PythonCore\\3.13-32: "
                       "C:\\Program Files (x86)\\Python313-32\\python.exe: Python 3.13.5 (exit 0), not Python 3.14.4", lines)
 
-    def test_a_registration_of_another_company_is_not_cpython(self):
+    def test_another_companys_cpython_3_14_4_passes(self):
+        # PEP 514's Company names the distributor; the interpreter itself says what it is.
         conda = "C:\\conda\\python.exe"
-        code, lines = run(laptop(py_0p=PY_0P + f" -V:ContinuumAnalytics/Anaconda314-64  {conda}\n",
+        reg = Reg("HKLM", "HKLM\\Software\\Python", "ContinuumAnalytics", "Anaconda314-64", "C:\\conda", None)
+        code, lines = run(laptop(py_0p=PY_0P + f" -V:ContinuumAnalytics/Anaconda314-64  {conda}\n", regs=(REG_314, reg),
                                  extra_versions={conda: "Python 3.14.4\n"}), "win32")
-        self.assertEqual(code, 1)
-        self.assertIn("FAIL  py -0p -V:ContinuumAnalytics/Anaconda314-64: C:\\conda\\python.exe: "
-                      "company ContinuumAnalytics, not CPython (PythonCore)", lines)
+        self.assertEqual((code, lines[-1]), (0, "RESULT: PASS"))
+        self.assertIn("OK    py -0p -V:ContinuumAnalytics/Anaconda314-64: C:\\conda\\python.exe: Python 3.14.4", lines)
+        self.assertIn("OK    PEP 514 HKLM\\Software\\Python\\ContinuumAnalytics\\Anaconda314-64: C:\\conda\\python.exe: "
+                      "Python 3.14.4", lines)
+
+    def test_an_interpreter_whose_implementation_is_pypy_fails(self):
+        pypy = "C:\\pypy\\python.exe"
+        probe = laptop(where=WHERE + pypy + "\n", extra_versions={pypy: "Python 3.14.4\n"})
+        probe.implementations = {pypy: "pypy\n"}
+        code, lines = run(probe, "win32")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("FAIL  where.exe: C:\\pypy\\python.exe: Python 3.14.4, but implementation pypy (exit 0), not cpython",
+                      lines)
+
+    def test_a_failing_py_0p_fails_even_with_entries_listed(self):
+        code, lines = run(laptop(py_0p_exit=1), "win32")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("OK    py -0p -V:3.14[-64]: ~\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe: Python 3.14.4",
+                      lines)
+        self.assertIn("FAIL  py -0p: exit 1: -V:3.14[-64] *   ~\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe", lines)
+
+    def test_where_exe_finding_nothing_is_normal_but_an_error_fails(self):
+        code, lines = run(laptop(where="", where_exit=1), "win32")
+        self.assertEqual((code, lines[-1]), (0, "RESULT: PASS"))
+        code, lines = run(laptop(where="", where_exit=2), "win32")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("FAIL  where.exe: exit 2, not 0 (found) or 1 (none found)", lines)
 
     def test_a_wrong_version_on_path_fails(self):
         old = "C:\\Tools\\Python311\\python.exe"
@@ -167,11 +197,12 @@ class TestWindows(unittest.TestCase):
 class TestLinux(unittest.TestCase):
     HOME = "/home/alice"
 
-    def probe(self, which, versions, links, minors=("python3.14",)):
+    def probe(self, which, versions, links, minors=("python3.14",), path="/usr/local/bin:/usr/bin:/bin", listing=None,
+              which_exit=1):
         names = ["python", "python3", *minors]
-        return FakeProbe({("which", "-a", *names): (1, which)}, versions, home=self.HOME, links=links,
-                         path_dirs=["/usr/local/bin", "/usr/bin", "/bin"],
-                         listing={"/usr/bin": [*minors, "python3", "python3.14-config"]})
+        return FakeProbe({("which", "-a", *names): (which_exit, which)}, versions, home=self.HOME, links=links,
+                         path=path,
+                         listing=listing or {"/usr/bin": [*minors, "python3", "python3.14-config"]})
 
     def test_the_os_owned_python3_and_the_python3_n_it_links_to_are_excluded(self):
         # The workstation: /usr/bin/python3 links to /usr/bin/python3.14; /bin links to /usr/bin.
@@ -201,6 +232,27 @@ class TestLinux(unittest.TestCase):
         code, lines = run(self.probe(which, versions, links), "linux")
         self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
         self.assertIn("FAIL  which -a: ~/.local/bin/python: Python 3.13.1 (exit 0), not Python 3.14.4", lines)
+
+    def test_an_empty_path_entry_is_the_current_folder(self):
+        links = {"/usr/bin/python3": "/usr/bin/python3.14", "/usr/bin/python3.14": "/usr/bin/python3.14"}
+        which = "/usr/bin/python3\n/usr/bin/python3.14\n./python3.12\n"
+        versions = {"/usr/bin/python3": "Python 3.14.4\n", "/usr/bin/python3.14": "Python 3.14.4\n",
+                    "./python3.12": "Python 3.12.3\n"}
+        listing = {"/usr/bin": ["python3", "python3.14"], ".": ["python3.12"]}
+        code, lines = run(self.probe(which, versions, links, minors=("python3.12", "python3.14"), path="/usr/bin:/bin:",
+                                     listing=listing), "linux")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("FAIL  which -a: ./python3.12: Python 3.12.3 (exit 0), not Python 3.14.4", lines)
+
+    def test_which_failing_other_than_by_finding_nothing_fails(self):
+        links = {"/usr/bin/python3": "/usr/bin/python3.14", "/usr/bin/python3.14": "/usr/bin/python3.14"}
+        which = "/usr/bin/python3\n/usr/bin/python3.14\n"
+        versions = {p: "Python 3.14.4\n" for p in which.split()}
+        code, lines = run(self.probe(which, versions, links, which_exit=0), "linux")
+        self.assertEqual((code, lines[-1]), (0, "RESULT: PASS"))
+        code, lines = run(self.probe(which, versions, links, which_exit=-9), "linux")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("FAIL  which -a: killed by signal 9, not 0 (found) or 1 (some not found)", lines)
 
 
 if __name__ == "__main__":

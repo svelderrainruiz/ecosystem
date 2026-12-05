@@ -10,9 +10,13 @@ It applies the row's fit criterion as written:
   that `where.exe` finds on PATH prints `Python 3.14.4` for `--version`. The PEP 514 keys under HKCU and HKLM
   Software\\Python, and HKLM Software\\WOW6432Node\\Python, are read too: a key with an InstallPath is a registration and
   its interpreter must print `Python 3.14.4`; a key without one (an orphaned key, left by an uninstall) is a WARN line
-  and does not fail, because `py -0p` ignores it. A registration of a company other than PythonCore is not CPython.
+  and does not fail, because `py -0p` ignores it.
 - On Linux, every `python`, `python3` and `python3.N` on PATH (`which -a`) prints `Python 3.14.4`, except the OS-owned
-  `/usr/bin/python3` and the `/usr/bin/python3.N` it links to.
+  `/usr/bin/python3` and the `/usr/bin/python3.N` it links to. An empty PATH entry is the current folder.
+
+Each interpreter judged must also be CPython: `sys.implementation.name` must be `cpython`. A PEP 514 Company names the
+distributor, not the implementation, so it is not judged. `py -0p` failing, or `where.exe` or `which` failing other than
+by finding nothing (exit 1), is a FAIL line.
 
 It prints one line per interpreter found, with its version, then `RESULT: PASS` or `RESULT: FAIL`. Paths in the user's
 home folder start with `~`, and the user name and host name are never printed. On Windows a path is expanded to its long
@@ -33,6 +37,7 @@ from collections import namedtuple
 WANTED = "Python 3.14.4"
 TIMEOUT = 30
 SHOWN = 120
+IMPLEMENTATION = "import sys; print(sys.implementation.name)"
 
 Line = namedtuple("Line", "level source path detail")
 # One PEP 514 key: hive label ("HKCU", "HKLM", "HKLM (32-bit)"), its root, company, tag, and the InstallPath key's
@@ -98,8 +103,8 @@ class Probe:
                             found.append(Registration(hive, f"{hive}\\{path}", company, tag, install_path, executable))
         return found
 
-    def path_dirs(self):
-        return [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]
+    def path(self):
+        return os.environ.get("PATH", "")
 
     def listdir(self, folder):
         try:
@@ -173,6 +178,11 @@ def _value(winreg, key, name):
     return value if isinstance(value, str) else None
 
 
+def path_dirs(path, sep=":"):
+    """The folders of a PATH value; an empty entry is the current folder, as the shell searches it."""
+    return [d or "." for d in path.split(sep)] if path else []
+
+
 def first_line(text):
     for line in (text or "").splitlines():
         if line.strip():
@@ -187,9 +197,19 @@ def version_line(probe, source, path):
     if code is None:
         return Line("FAIL", source, path, f"cannot be started ({text})")
     version = first_line(text)
-    if code == 0 and version == WANTED:
-        return Line("OK", source, path, version)
-    return Line("FAIL", source, path, f"{version or 'prints nothing'} (exit {code}), not {WANTED}")
+    if code != 0 or version != WANTED:
+        return Line("FAIL", source, path, f"{version or 'prints nothing'} (exit {code}), not {WANTED}")
+    code, text = probe.run([path, "-c", IMPLEMENTATION])
+    if code is None:
+        return Line("FAIL", source, path, f"{version}, but its implementation cannot be read ({text})")
+    implementation = first_line(text)
+    if code != 0 or implementation != "cpython":
+        return Line("FAIL", source, path, f"{version}, but implementation {implementation or 'unknown'} (exit {code}), not cpython")
+    return Line("OK", source, path, version)
+
+
+def exit_status(code):
+    return f"killed by signal {-code}" if code < 0 else f"exit {code}"
 
 
 def check_windows(probe):
@@ -198,7 +218,6 @@ def check_windows(probe):
     if code is None:
         lines.append(Line("FAIL", "py -0p", "", f"py cannot be started ({text}), so the PEP 514 registrations are unknown"))
     else:
-        listed = 0
         for raw in text.splitlines():
             if not raw.strip() or "no installed python" in raw.lower():
                 continue
@@ -206,20 +225,15 @@ def check_windows(probe):
             if not m:
                 lines.append(Line("FAIL", "py -0p", "", f"line not understood: {first_line(raw)}"))
                 continue
-            listed += 1
-            tag = m["tag"] + (m["arch"] or "")
-            company = m["tag"].split("/", 1)[0] if "/" in m["tag"] else "PythonCore"
-            source = f"py -0p -V:{tag}"
-            if company != "PythonCore":
-                lines.append(Line("FAIL", source, m["path"], f"company {company}, not CPython (PythonCore)"))
-            else:
-                lines.append(version_line(probe, source, m["path"]))
-        if code != 0 and not listed:
-            lines.append(Line("FAIL", "py -0p", "", f"exit {code}: {first_line(text) or 'no output'}"))
+            lines.append(version_line(probe, f"py -0p -V:{m['tag']}{m['arch'] or ''}", m["path"]))
+        if code != 0:
+            lines.append(Line("FAIL", "py -0p", "", f"{exit_status(code)}: {first_line(text) or 'no output'}"))
 
     code, text = probe.run_stdout(["where.exe", "python", "python3", "py"])
     if code is None:
         lines.append(Line("FAIL", "where.exe", "", f"where.exe cannot be started ({text})"))
+    elif code not in (0, 1):
+        lines.append(Line("FAIL", "where.exe", "", f"{exit_status(code)}, not 0 (found) or 1 (none found)"))
     for raw in (text.splitlines() if code is not None else []):
         path = raw.strip()
         if not path:
@@ -243,8 +257,6 @@ def check_windows(probe):
         exe = reg.executable or (ntpath.join(reg.install_path, "python.exe") if reg.install_path else "")
         if not exe:
             lines.append(Line("WARN", source, "", "InstallPath names no folder, which py -0p ignores; not counted"))
-        elif reg.company != "PythonCore":
-            lines.append(Line("FAIL", source, exe, f"company {reg.company}, not CPython (PythonCore)"))
         elif not probe.exists(exe):
             lines.append(Line("WARN", source, exe, "the registered interpreter does not exist; not counted"))
         else:
@@ -258,11 +270,13 @@ def _version_key(name):
 
 def check_linux(probe):
     lines = []
-    minors = {n for d in probe.path_dirs() for n in probe.listdir(d) if PYTHON3_N.fullmatch(n)}
+    minors = {n for d in path_dirs(probe.path()) for n in probe.listdir(d) if PYTHON3_N.fullmatch(n)}
     names = ["python", "python3", *sorted(minors, key=_version_key)]
     code, text = probe.run_stdout(["which", "-a", *names])
     if code is None:
         return [Line("FAIL", "which -a", "", f"which cannot be started ({text})")]
+    if code not in (0, 1):
+        lines.append(Line("FAIL", "which -a", "", f"{exit_status(code)}, not 0 (found) or 1 (some not found)"))
     os_target = probe.realpath(OS_OWNED) if probe.exists(OS_OWNED) else None
     for raw in text.splitlines():
         path = raw.strip()
