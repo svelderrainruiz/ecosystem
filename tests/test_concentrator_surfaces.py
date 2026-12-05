@@ -441,6 +441,9 @@ class TestShortcuts(unittest.TestCase):
         (status / "status.json").write_text("{}", encoding="utf-8")
         (status / "status.html").write_text("", encoding="utf-8")
         (status / "server.json").write_text("{}", encoding="utf-8")
+        leftovers = [folder / ".concentrator-k1ll3d.tmp" for folder in (status, self.menu, self.cfg_path.parent)]
+        for path in leftovers:
+            path.write_text("half", encoding="utf-8")
         canonical_dir = config.canonical_dir(self.cfg_path)
         for folder in (config.sandbox_kit_dir(self.cfg_path), config.sandbox_exchange_dir(self.cfg_path), config.secrets_dir(self.cfg_path),
                        canonical_dir, canonical_dir.with_name("canonical.new")):
@@ -448,12 +451,22 @@ class TestShortcuts(unittest.TestCase):
             (folder / "file").write_text("x", encoding="utf-8")
         canonical_dir.with_name("canonical.lock").write_bytes(b"")
         done = shortcuts.remove(self.cfg_path, self.env)
-        self.assertEqual(len([d for d in done if d.startswith("removed")]), 16)
+        self.assertEqual(len([d for d in done if d.startswith("removed")]), 19)
+        self.assertTrue(all(f"removed {path}" in done for path in leftovers))
         self.assertFalse(self.menu.exists())
         self.assertEqual(list(self.startup.iterdir()), [])
         # The kit cache, the exchange, the canonical folder and its build lock go; the configuration and the sandbox key stay.
         self.assertEqual(sorted(p.name for p in self.cfg_path.parent.iterdir()), ["concentrator.json", "secrets"])
         self.assertTrue((config.secrets_dir(self.cfg_path) / "file").is_file())
+
+    def test_remove_takes_only_the_concentrators_own_staging_files(self):
+        status = config.status_dir(self.cfg_path)
+        status.mkdir(parents=True)
+        names = [".concentrator-x.tmp", "other.tmp", ".concentrator-x.txt", "concentrator-x.tmp"]
+        for name in names:
+            (status / name).write_text("x", encoding="utf-8")
+        shortcuts.remove(self.cfg_path, self.env)
+        self.assertEqual(sorted(p.name for p in status.iterdir()), sorted(names[1:]))
 
     def test_default_folders_are_the_users_own(self):
         start = Path("/a", "Microsoft", "Windows", "Start Menu", "Programs")
@@ -499,6 +512,8 @@ class TestNsis(unittest.TestCase):
         removed = re.findall(r'RMDir /r "\$LOCALAPPDATA\\Ecosystem([^"]*)"', self.text)
         self.assertEqual(removed, ["\\sandbox-kit", "\\sandbox-exchange", "\\canonical"])
         self.assertIn('Delete "$LOCALAPPDATA\\Ecosystem\\canonical.lock"', self.text)
+        staging = re.findall(r'Delete "([^"]*)\\\.concentrator-\*\.tmp"', self.text)
+        self.assertEqual(staging, ["$SMPROGRAMS\\Ecosystem", "$LOCALAPPDATA\\Ecosystem", "$LOCALAPPDATA\\Ecosystem\\status"])
 
     def test_stops_the_server_before_its_files_change(self):
         install, uninstall = self.text.split('Section "Install"')[1].split('Section "Uninstall"')

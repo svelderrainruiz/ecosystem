@@ -9,6 +9,7 @@ from pathlib import Path
 CONFIG_ENV = "ECOSYSTEM_CONCENTRATOR_CONFIG"
 CONFIG_NAME = "concentrator.json"
 SERVER_STATE_NAME = "server.json"
+STAGING_PREFIX, STAGING_SUFFIX = ".concentrator-", ".tmp"
 DEFAULT_PORT = 8765
 
 DEFAULTS = {
@@ -89,7 +90,7 @@ def write_atomic(path, data):
     """Replaces `path` through a staging file of this call's own, so concurrent writers never share a temporary name. The
     staging name does not borrow `path`'s name, so a long name or a `name:stream` cannot make it invalid or a stream."""
     path = Path(path)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".concentrator-", suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=STAGING_PREFIX, suffix=STAGING_SUFFIX)
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
