@@ -45,12 +45,12 @@
    | L0 | Unspecified | no traced requirement, or a traced ID that is not a row of the member's requirements table |
    | L1 | Specified | at least one traced requirement, and every traced ID is a row of that table |
    | L2 | Tested | L1; every traced requirement names a TestID, and every check run on the snapshot commit concluded `success`, `neutral` or `skipped` |
-   | L3 | Verified | L2, and every traced requirement's normalized status is `verified` |
+   | L3 | Evidenced | L2, and every traced requirement's normalized status is `verified` |
    | L4 | Audited | L3, and a semantic audit of the element by at least two independent model families is recorded |
 
    - **Member level:** the member's level is the lowest level of its elements, shown with the number of elements at each level.
    - **No surface file:** a member with no readable API surface file is `UNKNOWN`, with the reason.
-   - **Heuristic label:** every level below L4 is labelled `heuristic`. Until the audit record format exists (phase 2), no element reaches L4.
+   - **Heuristic label:** every level below L4 is labelled `heuristic`, so no level below L4 is called verified, although L3 needs every traced requirement to be `verified`. Until the audit record format exists (phase 2), no element reaches L4.
    - **RSR's number:** where RSR gives a repository a heuristic confidence, the local snapshot shows it beside the member's level, never merged into it.
 7. **The API surface file.** Each member declares its API in `docs/requirements/api-surface.csv`, with the header `ApiID,Kind,Name,ReqIDs,TestIDs`.
    - `Kind` is one of `command`, `setting`, `mcp-tool`, `cli`, `file-format`, `http` or `library`.
@@ -81,7 +81,7 @@ Release order: DRS v0.1.0, then LBA 3.0.0, which pins it, then a release of this
 - Every confidence that the station shows is heuristic until phase 2 records audits.
 - A member without `api-surface.csv` shows `UNKNOWN`. The gap stays visible instead of being guessed.
 - The public snapshot names no private repository. The local snapshot names private repositories only on the operator's laptop.
-- DIAdem checks are manual, so DRS's VIEW layouts are proven by hand, as T-015 is today.
+- DIAdem checks are manual, so DRS's VIEW layouts will be proven by hand, as T-015 will be (its success path is not yet verified).
 
 ## Alternatives
 
@@ -92,5 +92,5 @@ Release order: DRS v0.1.0, then LBA 3.0.0, which pins it, then a release of this
 
 ## Open
 
-- D15 is the operator's, because it touches the data boundary (SYS-REQ-032, SYS-REQ-050). Until he answers, the concentrator does not build the local snapshot. The public builder reads only public repositories and is not held.
+- D15 is the operator's, because it touches the data boundary (SYS-REQ-032, SYS-REQ-050). Until he ticks D15's first box, no release carries the public snapshot; until he ticks the second, the concentrator builds no local snapshot. Code and its tests on synthetic fixtures go ahead.
 - The developer-experience drafts DX-SYS-001 to DX-SYS-005 (ecosystem#74) stay drafts until the operator's feedback on using DIAdem and LBA. They enter the SyRS before the release of this repository.
