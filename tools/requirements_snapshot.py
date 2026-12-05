@@ -122,8 +122,17 @@ def table_rows(text, format_name, columns):
         return
     if format_name != "markdown":
         raise TableError("unsupported requirements table format")
-    header, found = None, False
+    header, found, fence = None, False, None
     for line in text.splitlines():
+        match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if fence is not None:
+            if (match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence)
+                    and not match.group(2).strip(" \t")):
+                fence = None
+            continue
+        if match and (match.group(1)[0] == "~" or "`" not in match.group(2)):
+            header, fence = None, match.group(1)
+            continue
         cells = markdown_cells(line)
         # A body row may contain just one bare cell; blank lines and new blocks end the table.
         if not line.strip() or re.match(

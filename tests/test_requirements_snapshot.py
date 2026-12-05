@@ -282,6 +282,35 @@ class RequirementsSnapshotTest(unittest.TestCase):
                     {"id": "DEMO-REQ-2", "status": "Planned", "normalized": "specified", "testIds": ["T-2"]},
                 ])
 
+    def test_fenced_examples_cannot_supply_or_duplicate_requirement_evidence(self):
+        example = "| ReqID | Status | TestID |\n| --- | --- | --- |\n| DEMO-REQ-1 | Proven | T-1 |\n"
+        for opening, closing in [("```markdown", "```"), ("~~~markdown", "~~~~"),
+                                 ("   ````text", "   ````")]:
+            for actual_id, level in [("DEMO-REQ-1", "L1"), ("DEMO-REQ-2", "L0")]:
+                with self.subTest(opening=opening, actual_id=actual_id):
+                    client = StubGitHub()
+                    original_text = client.text
+                    actual = example.replace("DEMO-REQ-1", actual_id).replace("Proven | T-1", "Planned | -")
+                    text = f"{opening}\n{example}{closing}\n\n{actual}"
+                    declaration = sources("L3")
+                    declaration["members"][0]["tables"][0]["format"] = "markdown"
+                    with patch.object(client, "text", side_effect=lambda repo, path, commit:
+                                      text if path == TABLE["path"] else original_text(repo, path, commit)):
+                        member = build_snapshot(declaration, self.scale, client, BUILDER, NOW)["members"][0]
+                    self.assertEqual(member["level"], level)
+                    self.assertEqual([row["id"] for row in member["rows"]], [actual_id])
+                    self.assertEqual(member["rows"][0]["testIds"], [])
+
+    def test_fences_require_matching_length_kind_and_bare_closing_line(self):
+        table = {"format": "markdown", "columns": {"id": "ID", "status": "Status", "testIds": "TestID"}}
+        example = "| ID | Status | TestID |\n| --- | --- | --- |\n| DEMO-REQ-1 | Proven | T-1 |\n"
+        for false_close in ["```", "~~~~", "````not-a-close"]:
+            with self.subTest(false_close=false_close):
+                text = f"````markdown\n{false_close}\n{example}````\n\n{example}"
+                self.assertEqual(len(requirements(text, table, status_map(self.scale))), 1)
+        with self.assertRaisesRegex(SnapshotError, "no declared header"):
+            requirements("```markdown\n" + example, table, status_map(self.scale))
+
     def test_transport_closes_http_error_responses_before_reporting_failure(self):
         response = io.BytesIO(b"not found")
         error = urllib.error.HTTPError("https://api.github.com/repos/fixture/L3", 404, "Not Found", {}, response)
