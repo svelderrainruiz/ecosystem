@@ -13,7 +13,7 @@
 - Each member writes its requirement status in its own words: LBA `Proven`, DRS `Implemented`, this SyRS `Verified`. The concentrator counts the statuses per member on the laptop (SYS-REQ-053). Nothing shows them per requirement, and nothing says how far a member's API is specified, tested or verified.
 - assurance-learning-workbench (ALW) reviews the ecosystem's repositories on the workstation.
   - Its judge reads the requirement tables that a repository names in its `alw-judge.json`. It posts its verdict on each change as the check run `alw-judge`, concluded `success`, `failure` or `action_required`.
-  - Its reviewer tier labels claims with two independent blind passes, and a third pass settles their disagreements. ALW keeps the tier inactive until it is calibrated.
+  - ALW's design admits a reviewer tier, which would audit claims, only after calibrating it against labels from two independent blind strong-reviewer passes and a third pass that settles their disagreements. No reviewer tier exists yet.
   - repo-standards-review (RSR) stays the repository standard that the members' consumer kit follows. ALW runs a pinned RSR inside its own gates.
 
 ## Decision
@@ -53,8 +53,9 @@
 
    - **Member level:** the member's level is the lowest level of its elements, shown with the number of elements at each level.
    - **No surface file:** a member with no readable API surface file is `UNKNOWN`, with the reason.
-   - **Heuristic label:** every level below L4 is labelled `heuristic`, so no level below L4 is called verified,    although L3 needs every traced requirement to be `verified`. Until ALW's audit record format exists (phase 2), no element reaches L4.
-      - **ALW's conclusion:** each member also shows the conclusion of the `alw-judge` check run on its snapshot commit, or `none` when there is no such run. It is shown beside the member's level, never merged into it. L2 already counts the run, as it counts every check run.
+   - **Heuristic label:** every level below L4 is labelled `heuristic`, so no level below L4 is called verified, although L3 needs every traced requirement to be `verified`. Until ALW's audit record format exists (phase 2), no element reaches L4.
+   - **Two model families:** D12 keeps the rule that an audit needs at least two independent model families. ALW is to run and record such audits.
+   - **ALW's conclusion:** each member also shows the conclusion of the `alw-judge` check run on its snapshot commit, or `none` when there is no such run. It is shown beside the member's level, never merged into it. L2 already counts the run, as it counts every check run.
 7. **The API surface file.** Each member declares its API in `docs/requirements/api-surface.csv`, with the header `ApiID,Kind,Name,ReqIDs,TestIDs`.
    - `Kind` is one of `command`, `setting`, `mcp-tool`, `cli`, `file-format`, `http` or `library`.
    - `ReqIDs` and `TestIDs` hold IDs separated by `;`.
@@ -81,7 +82,7 @@ Release order: DRS v0.1.0, then LBA 3.0.0, which pins it, then a release of this
 ## Consequences
 
 - An LBA 3.0.0 user without DIAdem sees no new command. The version is major because the operator scoped the revision as major; no command or setting is removed.
-- Every confidence that the station shows is heuristic until phase 2 records audits. L4 also waits for ALW to calibrate its reviewer tier.
+- Every confidence that the station shows is heuristic until phase 2 records audits. L4 also waits for ALW to have a calibrated reviewer tier.
 - A member without `api-surface.csv` shows `UNKNOWN`. The gap stays visible instead of being guessed.
 - The public snapshot names no private repository. The local snapshot names private repositories only on the operator's laptop.
 - DIAdem checks are manual, so DRS's VIEW layouts will be proven by hand, as T-015 will be (its success path is not yet verified).
@@ -92,7 +93,7 @@ Release order: DRS v0.1.0, then LBA 3.0.0, which pins it, then a release of this
 - **Download DRS on first use instead of carrying it.** Rejected: it needs the network at first use and adds a second trust path for the same bytes.
 - **Compute the levels inside DIAdem.** Rejected: one builder in CI is testable on hosted runners; DIAdem only shows the result.
 - **Use ALW's conclusion as the level.** Rejected: it judges one change to a whole repository, not each API element. The snapshot shows it beside the level instead.
-- **Let RSR review the members and record the audits.** Rejected by the operator on 2026-12-05: ALW is the ecosystem's review workbench. RSR is the standard that ALW pins, and ALW's design keeps RSR's own judgment behind ALW.
+- **Let RSR review the members and record the audits.** Rejected by the operator on 2026-12-05: ALW is the ecosystem's review workbench, and RSR stays the standard that ALW pins. ALW's farm design still says that in an RSR semantic audit RSR keeps the judgment and ALW supplies only retrieval; phase 2's proposal to ALW has to change that note.
 
 ## Open
 
