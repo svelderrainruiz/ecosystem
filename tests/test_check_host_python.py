@@ -62,7 +62,10 @@ class FakeProbe:
         return self._path
 
     def listdir(self, folder):
-        return self.listing.get(folder, [])
+        found = self.listing.get(folder, FileNotFoundError(folder))
+        if isinstance(found, OSError):
+            raise found
+        return found
 
     def realpath(self, path):
         return self.links.get(path, path)
@@ -81,6 +84,44 @@ class FakeProbe:
 
     def names(self):
         return self._names
+
+
+class FakeWinreg:
+    """winreg over a dict tree: a key is a dict of subkeys, with its values under "=" and an OSError standing for a key
+    that exists but cannot be opened; a value may be an OSError too."""
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE = "HKCU", "HKLM"
+    KEY_READ, KEY_WOW64_64KEY = 1, 2
+
+    class Key(dict):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def __init__(self, roots):
+        self.roots = roots
+
+    def OpenKey(self, key, sub, *_):
+        node = self.roots.get((key, sub), FileNotFoundError(sub)) if isinstance(key, str) else key
+        if not isinstance(key, str):
+            for part in sub.split("\\"):
+                node = node.get(part, FileNotFoundError(part)) if isinstance(node, dict) else node
+        if isinstance(node, OSError):
+            raise node
+        return self.Key(node)
+
+    def QueryInfoKey(self, key):
+        return len([k for k in key if k != "="]), len(key.get("=", {})), 0
+
+    def EnumKey(self, key, i):
+        return [k for k in key if k != "="][i]
+
+    def QueryValueEx(self, key, name):
+        value = key.get("=", {}).get(name, FileNotFoundError(name))
+        if isinstance(value, OSError):
+            raise value
+        return value, 1
 
 
 def laptop(py_0p=PY_0P, where=WHERE, regs=(REG_314,), extra_versions=None, py_0p_exit=0, where_exit=0):
@@ -171,6 +212,32 @@ class TestWindows(unittest.TestCase):
                       "no InstallPath: an orphaned key, which py -0p ignores; not counted", lines)
         self.assertEqual(sum(line.startswith("WARN  PEP 514") for line in lines), 2)
 
+    def test_an_unreadable_pep_514_key_fails_and_is_not_called_orphaned(self):
+        home_py = WIN_HOME + "\\AppData\\Local\\Python\\pythoncore-3.14-64"
+        winreg = FakeWinreg({
+            ("HKCU", "Software\\Python"): {"PythonCore": {
+                "3.11": {},
+                "3.12": {"InstallPath": PermissionError("3.12")},
+                "3.13": {"InstallPath": {"=": {"": "C:\\Py313", "ExecutablePath": PermissionError("ExecutablePath")}}},
+                "3.14": {"InstallPath": {"=": {"": home_py, "ExecutablePath": CORE}}},
+            }},
+            ("HKLM", "Software\\Python"): PermissionError("Software\\Python"),
+        })
+        regs = chp.read_registrations(winreg)
+        code, lines = run(laptop(regs=regs), "win32")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("WARN  PEP 514 HKCU\\Software\\Python\\PythonCore\\3.11: "
+                      "no InstallPath: an orphaned key, which py -0p ignores; not counted", lines)
+        self.assertIn("FAIL  PEP 514 HKCU\\Software\\Python\\PythonCore\\3.12: "
+                      "cannot be read (PermissionError): the registrations are unknown", lines)
+        self.assertIn("FAIL  PEP 514 HKCU\\Software\\Python\\PythonCore\\3.13: "
+                      "cannot be read (PermissionError): the registrations are unknown", lines)
+        self.assertIn("FAIL  PEP 514 HKLM\\Software\\Python: cannot be read (PermissionError): the registrations are unknown",
+                      lines)
+        self.assertIn("OK    PEP 514 HKCU\\Software\\Python\\PythonCore\\3.14: "
+                      "~\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe: Python 3.14.4", lines)
+        self.assertEqual(sum(line.startswith("WARN  PEP 514") for line in lines), 1)
+
     def test_a_user_or_host_name_outside_home_is_redacted(self):
         other = "D:\\alice\\py\\python.exe"
         share = "\\\\laptop-7\\tools\\python3.exe"
@@ -243,6 +310,25 @@ class TestLinux(unittest.TestCase):
                                      listing=listing), "linux")
         self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
         self.assertIn("FAIL  which -a: ./python3.12: Python 3.12.3 (exit 0), not Python 3.14.4", lines)
+
+    def test_an_empty_path_is_the_current_folder(self):
+        which = "./python3.12\n"
+        listing = {".": ["python3.12"]}
+        code, lines = run(self.probe(which, {"./python3.12": "Python 3.12.3\n"}, {}, minors=("python3.12",), path="",
+                                     listing=listing), "linux")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("FAIL  which -a: ./python3.12: Python 3.12.3 (exit 0), not Python 3.14.4", lines)
+
+    def test_a_path_folder_that_cannot_be_listed_fails_and_a_missing_one_is_skipped(self):
+        links = {"/usr/bin/python3": "/usr/bin/python3.14", "/usr/bin/python3.14": "/usr/bin/python3.14"}
+        which = "/usr/bin/python3\n/usr/bin/python3.14\n"
+        versions = {p: "Python 3.14.4\n" for p in which.split()}
+        listing = {"/usr/bin": ["python3", "python3.14"], "/opt/locked": PermissionError("/opt/locked")}
+        code, lines = run(self.probe(which, versions, links, path="/opt/missing:/opt/locked:/usr/bin", listing=listing),
+                          "linux")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("FAIL  PATH: cannot list /opt/locked (PermissionError): PATH inventory incomplete", lines)
+        self.assertFalse([line for line in lines if "/opt/missing" in line])
 
     def test_which_failing_other_than_by_finding_nothing_fails(self):
         links = {"/usr/bin/python3": "/usr/bin/python3.14", "/usr/bin/python3.14": "/usr/bin/python3.14"}

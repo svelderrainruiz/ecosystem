@@ -16,7 +16,8 @@ It applies the row's fit criterion as written:
 
 Each interpreter judged must also be CPython: `sys.implementation.name` must be `cpython`. A PEP 514 Company names the
 distributor, not the implementation, so it is not judged. `py -0p` failing, or `where.exe` or `which` failing other than
-by finding nothing (exit 1), is a FAIL line.
+by finding nothing (exit 1), is a FAIL line, and so is a PEP 514 key or a PATH folder that exists but cannot be read:
+only one that does not exist is skipped.
 
 It prints one line per interpreter found, with its version, then `RESULT: PASS` or `RESULT: FAIL`. Paths in the user's
 home folder start with `~`, and the user name and host name are never printed. On Windows a path is expanded to its long
@@ -41,8 +42,9 @@ IMPLEMENTATION = "import sys; print(sys.implementation.name)"
 
 Line = namedtuple("Line", "level source path detail")
 # One PEP 514 key: hive label ("HKCU", "HKLM", "HKLM (32-bit)"), its root, company, tag, and the InstallPath key's
-# default value and ExecutablePath value; install_path is None when the key has no InstallPath subkey.
-Registration = namedtuple("Registration", "hive root company tag install_path executable")
+# default value and ExecutablePath value; install_path is None when the key has no InstallPath subkey. error names the
+# exception when a key that exists cannot be read; company and tag are then "" if the failure is above them.
+Registration = namedtuple("Registration", "hive root company tag install_path executable error", defaults=(None,))
 
 # `py -0p`: " -V:3.14[-64] *   C:\...\python.exe" (install manager), " -V:3.14 *        C:\...\python.exe"
 # (the 3.11+ launcher), " -3.9-64        C:\...\python.exe" (older launchers).
@@ -80,37 +82,13 @@ class Probe:
     def registrations(self):
         import winreg
 
-        found = []
-        for hive, root, path in PEP514_ROOTS:
-            hkey = getattr(winreg, root)
-            try:
-                top = winreg.OpenKey(hkey, path, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY)
-            except OSError:
-                continue
-            with top:
-                for company in _subkeys(winreg, top):
-                    with winreg.OpenKey(top, company) as ckey:
-                        for tag in _subkeys(winreg, ckey):
-                            install_path = executable = None
-                            try:
-                                ikey = winreg.OpenKey(ckey, tag + r"\InstallPath")
-                            except OSError:
-                                pass
-                            else:
-                                with ikey:
-                                    install_path = _value(winreg, ikey, "") or ""
-                                    executable = _value(winreg, ikey, "ExecutablePath")
-                            found.append(Registration(hive, f"{hive}\\{path}", company, tag, install_path, executable))
-        return found
+        return read_registrations(winreg)
 
     def path(self):
-        return os.environ.get("PATH", "")
+        return os.environ.get("PATH", os.defpath)
 
     def listdir(self, folder):
-        try:
-            return os.listdir(folder)
-        except OSError:
-            return []
+        return os.listdir(folder)
 
     def realpath(self, path):
         return os.path.realpath(path)
@@ -160,27 +138,68 @@ def _win_path(function, path):
     return buf.value if 0 < got < size and buf.value else path
 
 
-def _subkeys(winreg, key):
-    i = 0
-    while True:
+def read_registrations(winreg):
+    """The PEP 514 keys, read through winreg (or a stand-in). Only a key or value that does not exist
+    (FileNotFoundError) is skipped or makes an orphaned key; any other error reading one is a Registration with error."""
+    found = []
+    for hive, root, path in PEP514_ROOTS:
+        where = f"{hive}\\{path}"
         try:
-            yield winreg.EnumKey(key, i)
-        except OSError:
-            return
-        i += 1
+            top = winreg.OpenKey(getattr(winreg, root), path, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            found.append(Registration(hive, where, "", "", None, None, type(exc).__name__))
+            continue
+        with top:
+            try:
+                companies = _subkeys(winreg, top)
+            except OSError as exc:
+                found.append(Registration(hive, where, "", "", None, None, type(exc).__name__))
+                continue
+            for company in companies:
+                try:
+                    with winreg.OpenKey(top, company) as ckey:
+                        tags = _subkeys(winreg, ckey)
+                        for tag in tags:
+                            try:
+                                install_path, executable = _install_path(winreg, ckey, tag)
+                            except OSError as exc:
+                                found.append(Registration(hive, where, company, tag, None, None, type(exc).__name__))
+                            else:
+                                found.append(Registration(hive, where, company, tag, install_path, executable))
+                except OSError as exc:
+                    found.append(Registration(hive, where, company, "", None, None, type(exc).__name__))
+    return found
+
+
+def _install_path(winreg, ckey, tag):
+    """(InstallPath's default value, its ExecutablePath); (None, None) when the tag has no InstallPath key."""
+    try:
+        ikey = winreg.OpenKey(ckey, tag + r"\InstallPath")
+    except FileNotFoundError:
+        return None, None
+    with ikey:
+        return _value(winreg, ikey, "") or "", _value(winreg, ikey, "ExecutablePath")
+
+
+def _subkeys(winreg, key):
+    """The names of a key's subkeys; any error reading them propagates."""
+    count = winreg.QueryInfoKey(key)[0]
+    return [winreg.EnumKey(key, i) for i in range(count)]
 
 
 def _value(winreg, key, name):
     try:
         value, _ = winreg.QueryValueEx(key, name)
-    except OSError:
+    except FileNotFoundError:
         return None
     return value if isinstance(value, str) else None
 
 
 def path_dirs(path, sep=":"):
-    """The folders of a PATH value; an empty entry is the current folder, as the shell searches it."""
-    return [d or "." for d in path.split(sep)] if path else []
+    """The folders of a PATH value. An empty entry, and so an empty PATH, is the current folder, as the shell has it."""
+    return [d or "." for d in path.split(sep)]
 
 
 def first_line(text):
@@ -248,7 +267,10 @@ def check_windows(probe):
             lines.append(Line("INFO", "where.exe", path, "not python.exe or python3.exe, not judged by the criterion"))
 
     for reg in probe.registrations():
-        source = f"PEP 514 {reg.root}\\{reg.company}\\{reg.tag}"
+        source = "PEP 514 " + "\\".join(part for part in (reg.root, reg.company, reg.tag) if part)
+        if reg.error:
+            lines.append(Line("FAIL", source, "", f"cannot be read ({reg.error}): the registrations are unknown"))
+            continue
         if reg.company == "PyLauncher":
             continue  # PEP 514 reserves this company for py.exe's own settings; it registers no interpreter
         if reg.install_path is None:
@@ -270,11 +292,18 @@ def _version_key(name):
 
 def check_linux(probe):
     lines = []
-    minors = {n for d in path_dirs(probe.path()) for n in probe.listdir(d) if PYTHON3_N.fullmatch(n)}
+    minors = set()
+    for folder in path_dirs(probe.path()):
+        try:
+            minors.update(n for n in probe.listdir(folder) if PYTHON3_N.fullmatch(n))
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as exc:
+            lines.append(Line("FAIL", "PATH", "", f"cannot list {folder} ({type(exc).__name__}): PATH inventory incomplete"))
     names = ["python", "python3", *sorted(minors, key=_version_key)]
     code, text = probe.run_stdout(["which", "-a", *names])
     if code is None:
-        return [Line("FAIL", "which -a", "", f"which cannot be started ({text})")]
+        return lines + [Line("FAIL", "which -a", "", f"which cannot be started ({text})")]
     if code not in (0, 1):
         lines.append(Line("FAIL", "which -a", "", f"{exit_status(code)}, not 0 (found) or 1 (some not found)"))
     os_target = probe.realpath(OS_OWNED) if probe.exists(OS_OWNED) else None
