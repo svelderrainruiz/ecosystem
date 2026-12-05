@@ -868,19 +868,61 @@ Verdict: **stays `specified`**. No persona session on the laptop, and no traffic
 | While the persona on the laptop reads frames, a capture of its outbound traffic holds 0 bytes of frame data, PNG, on-screen text or frame description. | **Not shown**: no persona on the laptop (SYS-REQ-027). |
 | Any other outbound payload is redacted metadata. | **Not shown**, as above. |
 
-## SYS-REQ-033 to SYS-REQ-039
+## SYS-REQ-033
 
-Verdict for each: **stays `specified`**. No labelled test set and no persona exist, so none of the seven capabilities can be scored. Issues: [#61](https://github.com/svelderrainruiz/ecosystem/issues/61), [#62](https://github.com/svelderrainruiz/ecosystem/issues/62).
+Verdict: **stays `specified`**. No labelled test set and no persona exist, so this capability cannot be scored. Issues: [#61](https://github.com/svelderrainruiz/ecosystem/issues/61), [#62](https://github.com/svelderrainruiz/ecosystem/issues/62).
 
-| Row | Condition | Evidence |
-|-----|-----------|----------|
-| SYS-REQ-033 | 100 % of the capture times in `ImageIndex` of the test north star decode to the recorded pixel SHA-256. | **Not shown**: no test north star with an `ImageIndex` (SYS-REQ-030), no reader. |
-| SYS-REQ-034 | A frame altered in one byte is refused in 100 % of cases; an unchanged frame is used. | **Not shown**: no reader. |
-| SYS-REQ-035 | Each hit of the test set gets a description; at least 90 % name the labelled application and window state. | **Not shown**: no labelled hits. The only label files found on the workstation are 15 copies of projectbuddy's `pilot-labels.json`, which label claims (`claim`, `kind`, `label`, `reason`), not frames, and 12 files of Copilot session-state folders (I-027a). |
-| SYS-REQ-036 | At least 90 % of the test frames: the labelled application and window state. | **Not shown**: no labelled frames. |
-| SYS-REQ-037 | A character error rate of at most 5 % over the labelled text. | **Not shown**: no labelled text. |
-| SYS-REQ-038 | At least 90 % of the labelled pairs: the labelled change; 100 % of identical pairs: no change. | **Not shown**: no labelled pairs. |
-| SYS-REQ-039 | At least 90 % of the points asked within 5 % of the axis range. | **Not shown**: no test north star with a metric group, no rendered charts. |
+| Condition | Evidence |
+|-----------|----------|
+| 100 % of the capture times in `ImageIndex` of the test north star decode to the recorded pixel SHA-256. | **Not shown**: no test north star with an `ImageIndex` (SYS-REQ-030), no reader. |
+
+## SYS-REQ-034
+
+Verdict: **stays `specified`**. No labelled test set and no persona exist, so this capability cannot be scored. Issues: [#61](https://github.com/svelderrainruiz/ecosystem/issues/61), [#62](https://github.com/svelderrainruiz/ecosystem/issues/62).
+
+| Condition | Evidence |
+|-----------|----------|
+| A frame altered in one byte is refused in 100 % of cases; an unchanged frame is used. | **Not shown**: no reader. |
+
+## SYS-REQ-035
+
+Verdict: **stays `specified`**. No labelled test set and no persona exist, so this capability cannot be scored. Issues: [#61](https://github.com/svelderrainruiz/ecosystem/issues/61), [#62](https://github.com/svelderrainruiz/ecosystem/issues/62).
+
+| Condition | Evidence |
+|-----------|----------|
+| Each hit of the test set gets a description; at least 90 % name the labelled application and window state. | **Not shown**: no labelled hits. The only label files found on the workstation are 15 copies of projectbuddy's `pilot-labels.json`, which label claims (`claim`, `kind`, `label`, `reason`), not frames, and 12 files of Copilot session-state folders (I-027a). |
+
+## SYS-REQ-036
+
+Verdict: **stays `specified`**. No labelled test set and no persona exist, so this capability cannot be scored. Issues: [#61](https://github.com/svelderrainruiz/ecosystem/issues/61), [#62](https://github.com/svelderrainruiz/ecosystem/issues/62).
+
+| Condition | Evidence |
+|-----------|----------|
+| At least 90 % of the test frames: the labelled application and window state. | **Not shown**: no labelled frames. |
+
+## SYS-REQ-037
+
+Verdict: **stays `specified`**. No labelled test set and no persona exist, so this capability cannot be scored. Issues: [#61](https://github.com/svelderrainruiz/ecosystem/issues/61), [#62](https://github.com/svelderrainruiz/ecosystem/issues/62).
+
+| Condition | Evidence |
+|-----------|----------|
+| A character error rate of at most 5 % over the labelled text. | **Not shown**: no labelled text. |
+
+## SYS-REQ-038
+
+Verdict: **stays `specified`**. No labelled test set and no persona exist, so this capability cannot be scored. Issues: [#61](https://github.com/svelderrainruiz/ecosystem/issues/61), [#62](https://github.com/svelderrainruiz/ecosystem/issues/62).
+
+| Condition | Evidence |
+|-----------|----------|
+| At least 90 % of the labelled pairs: the labelled change; 100 % of identical pairs: no change. | **Not shown**: no labelled pairs. |
+
+## SYS-REQ-039
+
+Verdict: **stays `specified`**. No labelled test set and no persona exist, so this capability cannot be scored. Issues: [#61](https://github.com/svelderrainruiz/ecosystem/issues/61), [#62](https://github.com/svelderrainruiz/ecosystem/issues/62).
+
+| Condition | Evidence |
+|-----------|----------|
+| At least 90 % of the points asked within 5 % of the axis range. | **Not shown**: no test north star with a metric group, no rendered charts. |
 
 ## SYS-REQ-040
 
@@ -927,7 +969,7 @@ Verdict: **stays `specified`**. No challenge records exist. Issue: [#66](https:/
 
 ## SYS-REQ-045
 
-Verdict: **stays `specified`**. No statement without an overage is recorded.
+Verdict: **stays `specified`**. No statement without an overage is recorded. Issue: [#66](https://github.com/svelderrainruiz/ecosystem/issues/66), whose challenge records this row is checked against together with a billing statement.
 
 | Condition | Evidence |
 |-----------|----------|
@@ -2094,7 +2136,7 @@ Persona: read the canonical run-a79502ec capture through a derived, read-only fo
 
 ### I-027a: the workstation inventory
 
-Rows: [SYS-REQ-027](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-027), [SYS-REQ-028](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-028), [SYS-REQ-030](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-030), [SYS-REQ-031](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-031), [SYS-REQ-035](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-033-to-sys-req-039), [SYS-REQ-042](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-042), [SYS-REQ-044](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-044). Ran on the workstation on 2026-12-05, piped over SSH from the laptop and removed afterwards; exit code 0. `r` prints each command after `$ `, then its output with the home folder shortened to `~` and the user name of the data disk's mount replaced with `<redacted>`.
+Rows: [SYS-REQ-027](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-027), [SYS-REQ-028](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-028), [SYS-REQ-030](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-030), [SYS-REQ-031](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-031), [SYS-REQ-035](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-035), [SYS-REQ-042](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-042), [SYS-REQ-044](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#sys-req-044). Ran on the workstation on 2026-12-05, piped over SSH from the laptop and removed afterwards; exit code 0. `r` prints each command after `$ `, then its output with the home folder shortened to `~` and the user name of the data disk's mount replaced with `<redacted>`.
 
 ```
 $ bash ~/.cache/i-027a.sh
