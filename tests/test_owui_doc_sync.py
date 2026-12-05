@@ -200,7 +200,9 @@ SITE_PAGES = {
     "a/": "<html><head><title>A</title></head><body><main><h2>Page A</h2><p>Alpha text.</p>"
           "<pre><code><div class='ec-line'>x = 1</div><div class='ec-line'>  y = 2</div></code></pre>"
           "<a href='../b/'>to b</a></main></body></html>",
-    "b/": "<html><head><title>B</title></head><body><main><p>Beta text.</p></main></body></html>",
+    "b/": "<html><head><title>B</title></head><body><main><p>Beta text.</p>"
+          "<div><a class='sl-link-button' href='../'>Install</a> <a class='sl-link-button' href='../a/'>Read</a>"
+          "<a href='../a/'><span>Disagree?</span></a></div><p><a href='../'>Own line</a></p></main></body></html>",
 }
 
 
@@ -315,6 +317,8 @@ class TestOwuiDocSync(unittest.TestCase):
         for dropped in ("SCRIPT-TEXT", "HEADER-TEXT", "NAV-TEXT", "FOOTER-TEXT"):
             self.assertNotIn(dropped, home)
         self.assertIn("# Welcome\n\nHello site & friends.\n\n- one\n- two\n\n```\nline 1\n  line 2\n```\n", home)
+        page_b = (self.fx.bundle / "site_b.md").read_text(encoding="utf-8")
+        self.assertIn("Beta text.\n\nInstall · Read · Disagree?\n\nOwn line\n", page_b)
         page_a = (self.fx.bundle / "site_a.md").read_text(encoding="utf-8")
         self.assertIn("## Page A\n\nAlpha text.\n\n```\nx = 1\n  y = 2\n```\n\nto b\n", page_a)
 

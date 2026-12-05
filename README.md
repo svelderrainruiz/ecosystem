@@ -73,7 +73,7 @@ retrieval stays on the laptop:
 python tools/owui_doc_sync.py run --base-url http://127.0.0.1:<port> --token-file <file holding the local API token>
 ```
 
-Run it with `--dry-run` first to see the plan.
+Run it with `--dry-run` first to see the plan. The laptop's hourly run is set up under ecosystem#62.
 
 ## Ecosystem concentrator
 

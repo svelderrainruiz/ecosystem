@@ -8,4 +8,4 @@ Type=oneshot
 User=sergio
 ExecStart=/usr/bin/python3 /opt/owui-maintenance/owui-doc-sync.py run --base-url http://10.211.0.1:8080 --token-file /etc/owui-commander.token
 NoNewPrivileges=true
-TimeoutStartSec=45min
+TimeoutStartSec=2h

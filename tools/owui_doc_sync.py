@@ -268,8 +268,11 @@ class HTMLToText(html.parser.HTMLParser):
         self.lists = 0
         self.title = []
         self.in_title = False
+        self.after_link = False
 
     def emit(self, text):
+        if "\n" in text or "\x00" in text or text.strip():
+            self.after_link = False
         self.all_parts.append(text)
         if self.main_depth:
             self.main_parts.append(text)
@@ -291,6 +294,9 @@ class HTMLToText(html.parser.HTMLParser):
         if tag == "main":
             self.main_depth += 1
             self.main_seen = True
+        if tag == "a" and self.after_link and not self.pre:
+            # Adjacent links (Starlight's link buttons) would otherwise run their texts together.
+            self.emit(" · ")
         if tag == "pre":
             self.pre += 1
             if self.pre == 1:
@@ -354,6 +360,8 @@ class HTMLToText(html.parser.HTMLParser):
             self.emit(" |")
         elif tag in self.BLOCK:
             self.emit("\n\n")
+        if tag == "a" and not self.pre:
+            self.after_link = True
         if tag == "main" and self.main_depth:
             self.emit("\n")
             self.main_depth -= 1
