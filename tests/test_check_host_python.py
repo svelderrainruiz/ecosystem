@@ -1,0 +1,187 @@
+"""ecosystem#37: the host check of SYS-REQ-006, tools/check-host-python.py. Each test feeds the check recorded outputs of
+`py -0p`, `where.exe`, the PEP 514 keys and `which -a` through a fake probe, so the tests run on any host."""
+import importlib.util
+import io
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_script():
+    spec = importlib.util.spec_from_file_location("check_host_python", ROOT / "tools" / "check-host-python.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+chp = load_script()
+Reg = chp.Registration
+
+WIN_HOME = "C:\\Users\\alice"
+CORE = WIN_HOME + "\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe"
+# The laptop on 4 Dec 2026, with the user folder renamed.
+PY_0P = f" -V:3.14[-64] *   {CORE}\n"
+WHERE = "\n".join([
+    WIN_HOME + "\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe",
+    WIN_HOME + "\\AppData\\Local\\Python\\bin\\python.exe",
+    WIN_HOME + "\\AppData\\Local\\Microsoft\\WindowsApps\\python3.exe",
+    WIN_HOME + "\\AppData\\Local\\Python\\bin\\python3.exe",
+    WIN_HOME + "\\AppData\\Local\\Microsoft\\WindowsApps\\py.exe",
+]) + "\n"
+REG_314 = Reg("HKCU", "HKCU\\Software\\Python", "PythonCore", "3.14", WIN_HOME + "\\AppData\\Local\\Python\\pythoncore-3.14-64",
+              CORE)
+
+
+class FakeProbe:
+    def __init__(self, outputs, versions, registrations=(), home=WIN_HOME, names=("alice", "LAPTOP-7"), links=None,
+                 path_dirs=(), listing=None):
+        self.outputs = dict(outputs)
+        self.versions = dict(versions)
+        self.regs = list(registrations)
+        self._home, self._names = home, set(names)
+        self.links = dict(links or {})
+        self.dirs, self.listing = list(path_dirs), dict(listing or {})
+
+    def run(self, argv):
+        if argv[1:] == ["--version"]:
+            return (0, self.versions[argv[0]]) if argv[0] in self.versions else (None, "FileNotFoundError")
+        return self.outputs[tuple(argv)]
+
+    def run_stdout(self, argv):
+        return self.outputs[tuple(argv)]
+
+    def registrations(self):
+        return self.regs
+
+    def path_dirs(self):
+        return self.dirs
+
+    def listdir(self, folder):
+        return self.listing.get(folder, [])
+
+    def realpath(self, path):
+        return self.links.get(path, path)
+
+    def exists(self, path):
+        return path in self.versions or path in self.links
+
+    def home(self):
+        return self._home
+
+    def names(self):
+        return self._names
+
+
+def laptop(py_0p=PY_0P, where=WHERE, regs=(REG_314,), extra_versions=None):
+    versions = {p: "Python 3.14.4\n" for p in where.split()}
+    versions[CORE] = "Python 3.14.4\n"
+    versions.update(extra_versions or {})
+    return FakeProbe({("py", "-0p"): (0, py_0p), ("where.exe", "python", "python3", "py"): (0, where)}, versions, regs)
+
+
+def run(probe, system):
+    out = io.StringIO()
+    code = chp.main(probe=probe, system=system, out=out)
+    return code, out.getvalue().splitlines()
+
+
+class TestWindows(unittest.TestCase):
+    def test_the_laptop_passes_with_paths_under_home_shortened(self):
+        code, lines = run(laptop(), "win32")
+        self.assertEqual(lines[-1], "RESULT: PASS")
+        self.assertEqual(code, 0)
+        self.assertIn("OK    py -0p -V:3.14[-64]: ~\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe: Python 3.14.4", lines)
+        self.assertEqual(sum(line.startswith("OK    where.exe: ~\\AppData\\") for line in lines), 4)
+        self.assertTrue(any(line.startswith("INFO  where.exe: ~\\") and "py.exe" in line for line in lines))
+        self.assertFalse([line for line in lines if "alice" in line.lower() or "laptop-7" in line.lower()])
+
+    def test_a_second_registration_fails(self):
+        old = "C:\\Python312\\python.exe"
+        code, lines = run(laptop(py_0p=PY_0P + f" -V:3.12 *        {old}\n", extra_versions={old: "Python 3.12.10\n"}),
+                          "win32")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("FAIL  py -0p -V:3.12: C:\\Python312\\python.exe: Python 3.12.10 (exit 0), not Python 3.14.4", lines)
+
+    def test_a_second_registration_in_the_registry_fails(self):
+        old = "C:\\Program Files (x86)\\Python313-32"
+        reg = Reg("HKLM", "HKLM\\Software\\WOW6432Node\\Python", "PythonCore", "3.13-32", old, None)
+        code, lines = run(laptop(regs=(REG_314, reg), extra_versions={old + "\\python.exe": "Python 3.13.5\n"}), "win32")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("FAIL  PEP 514 HKLM\\Software\\WOW6432Node\\Python\\PythonCore\\3.13-32: "
+                      "C:\\Program Files (x86)\\Python313-32\\python.exe: Python 3.13.5 (exit 0), not Python 3.14.4", lines)
+
+    def test_a_registration_of_another_company_is_not_cpython(self):
+        conda = "C:\\conda\\python.exe"
+        code, lines = run(laptop(py_0p=PY_0P + f" -V:ContinuumAnalytics/Anaconda314-64  {conda}\n",
+                                 extra_versions={conda: "Python 3.14.4\n"}), "win32")
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL  py -0p -V:ContinuumAnalytics/Anaconda314-64: C:\\conda\\python.exe: "
+                      "company ContinuumAnalytics, not CPython (PythonCore)", lines)
+
+    def test_a_wrong_version_on_path_fails(self):
+        old = "C:\\Tools\\Python311\\python.exe"
+        code, lines = run(laptop(where=old + "\n" + WHERE, extra_versions={old: "Python 3.11.9\n"}), "win32")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("FAIL  where.exe: C:\\Tools\\Python311\\python.exe: Python 3.11.9 (exit 0), not Python 3.14.4", lines)
+
+    def test_an_orphaned_key_warns_and_does_not_fail(self):
+        regs = (Reg("HKCU", "HKCU\\Software\\Python", "PythonCore", "3.11", None, None), REG_314,
+                Reg("HKCU", "HKCU\\Software\\Python", "PythonCore", "3.12", None, None))
+        code, lines = run(laptop(regs=regs), "win32")
+        self.assertEqual((code, lines[-1]), (0, "RESULT: PASS"))
+        self.assertIn("WARN  PEP 514 HKCU\\Software\\Python\\PythonCore\\3.11: "
+                      "no InstallPath: an orphaned key, which py -0p ignores; not counted", lines)
+        self.assertEqual(sum(line.startswith("WARN  PEP 514") for line in lines), 2)
+
+    def test_a_user_or_host_name_outside_home_is_redacted(self):
+        other = "D:\\alice\\py\\python.exe"
+        share = "\\\\laptop-7\\tools\\python3.exe"
+        code, lines = run(laptop(where=WHERE + other + "\n" + share + "\n",
+                                 extra_versions={other: "Python 3.14.4\n", share: "Python 3.14.4\n"}), "win32")
+        self.assertEqual(code, 0)
+        self.assertIn("OK    where.exe: D:\\<redacted>\\py\\python.exe: Python 3.14.4", lines)
+        self.assertIn("OK    where.exe: \\\\<redacted>\\tools\\python3.exe: Python 3.14.4", lines)
+
+
+class TestLinux(unittest.TestCase):
+    HOME = "/home/alice"
+
+    def probe(self, which, versions, links, minors=("python3.14",)):
+        names = ["python", "python3", *minors]
+        return FakeProbe({("which", "-a", *names): (1, which)}, versions, home=self.HOME, links=links,
+                         path_dirs=["/usr/local/bin", "/usr/bin", "/bin"],
+                         listing={"/usr/bin": [*minors, "python3", "python3.14-config"]})
+
+    def test_the_os_owned_python3_and_the_python3_n_it_links_to_are_excluded(self):
+        # The workstation: /usr/bin/python3 links to /usr/bin/python3.14; /bin links to /usr/bin.
+        links = {"/usr/bin/python3": "/usr/bin/python3.14", "/usr/bin/python3.14": "/usr/bin/python3.14", "/bin": "/usr/bin"}
+        which = "/usr/bin/python3\n/bin/python3\n/usr/bin/python3.14\n/bin/python3.14\n"
+        versions = {p: "Python 3.12.3\n" for p in which.split()}
+        code, lines = run(self.probe(which, versions, links), "linux")
+        self.assertEqual((code, lines[-1]), (0, "RESULT: PASS"))
+        self.assertEqual(sum(line.startswith("EXCL  which -a: ") for line in lines), 4)
+        self.assertIn("EXCL  which -a: /usr/bin/python3: the OS-owned /usr/bin/python3, excluded by the criterion: "
+                      "Python 3.12.3 (exit 0), not Python 3.14.4", lines)
+
+    def test_another_python3_n_in_usr_bin_is_not_excluded(self):
+        links = {"/usr/bin/python3": "/usr/bin/python3.14", "/usr/bin/python3.14": "/usr/bin/python3.14"}
+        which = "/usr/bin/python3\n/usr/bin/python3.12\n/usr/bin/python3.14\n"
+        versions = {"/usr/bin/python3": "Python 3.14.4\n", "/usr/bin/python3.14": "Python 3.14.4\n",
+                    "/usr/bin/python3.12": "Python 3.12.3\n"}
+        code, lines = run(self.probe(which, versions, links, minors=("python3.12", "python3.14")), "linux")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("FAIL  which -a: /usr/bin/python3.12: Python 3.12.3 (exit 0), not Python 3.14.4", lines)
+
+    def test_a_wrong_version_elsewhere_on_path_fails_and_home_is_shortened(self):
+        links = {"/usr/bin/python3": "/usr/bin/python3.14", "/usr/bin/python3.14": "/usr/bin/python3.14"}
+        which = "/home/alice/.local/bin/python\n/usr/bin/python3\n/usr/bin/python3.14\n"
+        versions = {"/home/alice/.local/bin/python": "Python 3.13.1\n", "/usr/bin/python3": "Python 3.14.4\n",
+                    "/usr/bin/python3.14": "Python 3.14.4\n"}
+        code, lines = run(self.probe(which, versions, links), "linux")
+        self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
+        self.assertIn("FAIL  which -a: ~/.local/bin/python: Python 3.13.1 (exit 0), not Python 3.14.4", lines)
+
+
+if __name__ == "__main__":
+    unittest.main()

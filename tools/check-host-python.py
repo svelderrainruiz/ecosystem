@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""The host check of SYS-REQ-006: an ecosystem host has no Python interpreter other than CPython 3.14.4 on its PATH or
+registered under PEP 514 (docs/installer-spec/syrs.md).
+
+  python tools/check-host-python.py
+
+It applies the row's fit criterion as written:
+
+- On Windows, `py -0p` (the PEP 514 registrations) lists only CPython 3.14.4, and every `python.exe` and `python3.exe`
+  that `where.exe` finds on PATH prints `Python 3.14.4` for `--version`. The PEP 514 keys under HKCU and HKLM
+  Software\\Python, and HKLM Software\\WOW6432Node\\Python, are read too: a key with an InstallPath is a registration and
+  its interpreter must print `Python 3.14.4`; a key without one (an orphaned key, left by an uninstall) is a WARN line
+  and does not fail, because `py -0p` ignores it. A registration of a company other than PythonCore is not CPython.
+- On Linux, every `python`, `python3` and `python3.N` on PATH (`which -a`) prints `Python 3.14.4`, except the OS-owned
+  `/usr/bin/python3` and the `/usr/bin/python3.N` it links to.
+
+It prints one line per interpreter found, with its version, then `RESULT: PASS` or `RESULT: FAIL`. Paths in the user's
+home folder start with `~`, and the user name and host name are never printed. Exit 0 on PASS, 1 on FAIL.
+
+Everything the check reads from the host goes through a Probe, so tests feed it recorded outputs instead.
+"""
+import ntpath
+import os
+import posixpath
+import re
+import socket
+import subprocess
+import sys
+from collections import namedtuple
+
+# SYS-REQ-006's fit criterion names the version itself; it is the content of .python-version (SYS-REQ-005).
+WANTED = "Python 3.14.4"
+TIMEOUT = 30
+SHOWN = 120
+
+Line = namedtuple("Line", "level source path detail")
+# One PEP 514 key: hive label ("HKCU", "HKLM", "HKLM (32-bit)"), its root, company, tag, and the InstallPath key's
+# default value and ExecutablePath value; install_path is None when the key has no InstallPath subkey.
+Registration = namedtuple("Registration", "hive root company tag install_path executable")
+
+# `py -0p`: " -V:3.14[-64] *   C:\...\python.exe" (install manager), " -V:3.14 *        C:\...\python.exe"
+# (the 3.11+ launcher), " -3.9-64        C:\...\python.exe" (older launchers).
+PY_LINE = re.compile(r"^\s*-(?:V:)?(?P<tag>[^\s\[]+)(?P<arch>\[[^\]]*\])?(?:\s+\*)?\s+(?P<path>\S.*?)\s*$")
+PYTHON3_N = re.compile(r"python3\.[0-9]+")
+OS_OWNED = "/usr/bin/python3"
+PEP514_ROOTS = (
+    ("HKCU", "HKEY_CURRENT_USER", r"Software\Python"),
+    ("HKLM", "HKEY_LOCAL_MACHINE", r"Software\Python"),
+    ("HKLM", "HKEY_LOCAL_MACHINE", r"Software\WOW6432Node\Python"),
+)
+
+
+class Probe:
+    """The real host. Each method is replaced in tests."""
+
+    def run(self, argv):
+        """(exit code, stdout and stderr joined), or (None, reason) when the program cannot be started."""
+        try:
+            done = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                  timeout=TIMEOUT, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return None, type(exc).__name__
+        return done.returncode, (done.stdout or "") + (done.stderr or "")
+
+    def run_stdout(self, argv):
+        """Like run, but stdout only, for tools whose stderr is a note (`where.exe`, `which`)."""
+        try:
+            done = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                  timeout=TIMEOUT, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return None, type(exc).__name__
+        return done.returncode, done.stdout or ""
+
+    def registrations(self):
+        import winreg
+
+        found = []
+        for hive, root, path in PEP514_ROOTS:
+            hkey = getattr(winreg, root)
+            try:
+                top = winreg.OpenKey(hkey, path, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY)
+            except OSError:
+                continue
+            with top:
+                for company in _subkeys(winreg, top):
+                    with winreg.OpenKey(top, company) as ckey:
+                        for tag in _subkeys(winreg, ckey):
+                            install_path = executable = None
+                            try:
+                                ikey = winreg.OpenKey(ckey, tag + r"\InstallPath")
+                            except OSError:
+                                pass
+                            else:
+                                with ikey:
+                                    install_path = _value(winreg, ikey, "") or ""
+                                    executable = _value(winreg, ikey, "ExecutablePath")
+                            found.append(Registration(hive, f"{hive}\\{path}", company, tag, install_path, executable))
+        return found
+
+    def path_dirs(self):
+        return [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]
+
+    def listdir(self, folder):
+        try:
+            return os.listdir(folder)
+        except OSError:
+            return []
+
+    def realpath(self, path):
+        return os.path.realpath(path)
+
+    def exists(self, path):
+        return os.path.lexists(path)
+
+    def home(self):
+        return os.path.expanduser("~")
+
+    def names(self):
+        """The user name and host name, which the output must never show."""
+        names = {os.environ.get(v, "") for v in ("USERNAME", "USER", "LOGNAME", "COMPUTERNAME", "HOSTNAME")}
+        try:
+            import getpass
+            names.add(getpass.getuser())
+        except Exception:  # getpass raises OSError or KeyError where no user name is known
+            pass
+        names.add(socket.gethostname())
+        names.add(socket.gethostname().split(".")[0])
+        names.add(posixpath.basename(self.home().replace("\\", "/").rstrip("/")))
+        return {n for n in names if n and n not in ("~", ".", "/")}
+
+
+def _subkeys(winreg, key):
+    i = 0
+    while True:
+        try:
+            yield winreg.EnumKey(key, i)
+        except OSError:
+            return
+        i += 1
+
+
+def _value(winreg, key, name):
+    try:
+        value, _ = winreg.QueryValueEx(key, name)
+    except OSError:
+        return None
+    return value if isinstance(value, str) else None
+
+
+def first_line(text):
+    for line in (text or "").splitlines():
+        if line.strip():
+            line = line.strip()
+            return line if len(line) <= SHOWN else line[:SHOWN - 1] + "…"
+    return ""
+
+
+def version_line(probe, source, path):
+    """The line of one interpreter that the criterion judges: OK when `--version` prints exactly WANTED."""
+    code, text = probe.run([path, "--version"])
+    if code is None:
+        return Line("FAIL", source, path, f"cannot be started ({text})")
+    version = first_line(text)
+    if code == 0 and version == WANTED:
+        return Line("OK", source, path, version)
+    return Line("FAIL", source, path, f"{version or 'prints nothing'} (exit {code}), not {WANTED}")
+
+
+def check_windows(probe):
+    lines = []
+    code, text = probe.run_stdout(["py", "-0p"])
+    if code is None:
+        lines.append(Line("FAIL", "py -0p", "", f"py cannot be started ({text}), so the PEP 514 registrations are unknown"))
+    else:
+        listed = 0
+        for raw in text.splitlines():
+            if not raw.strip() or "no installed python" in raw.lower():
+                continue
+            m = PY_LINE.match(raw)
+            if not m:
+                lines.append(Line("FAIL", "py -0p", "", f"line not understood: {first_line(raw)}"))
+                continue
+            listed += 1
+            tag = m["tag"] + (m["arch"] or "")
+            company = m["tag"].split("/", 1)[0] if "/" in m["tag"] else "PythonCore"
+            source = f"py -0p -V:{tag}"
+            if company != "PythonCore":
+                lines.append(Line("FAIL", source, m["path"], f"company {company}, not CPython (PythonCore)"))
+            else:
+                lines.append(version_line(probe, source, m["path"]))
+        if code != 0 and not listed:
+            lines.append(Line("FAIL", "py -0p", "", f"exit {code}: {first_line(text) or 'no output'}"))
+
+    code, text = probe.run_stdout(["where.exe", "python", "python3", "py"])
+    if code is None:
+        lines.append(Line("FAIL", "where.exe", "", f"where.exe cannot be started ({text})"))
+    for raw in (text.splitlines() if code is not None else []):
+        path = raw.strip()
+        if not path:
+            continue
+        name = ntpath.basename(path).lower()
+        if name in ("python.exe", "python3.exe"):
+            lines.append(version_line(probe, "where.exe", path))
+        elif name == "py.exe":
+            got = version_line(probe, "where.exe", path)
+            lines.append(Line("INFO", "where.exe", path, f"the launcher, not judged by the criterion: {got.detail}"))
+        else:
+            lines.append(Line("INFO", "where.exe", path, "not python.exe or python3.exe, not judged by the criterion"))
+
+    for reg in probe.registrations():
+        source = f"PEP 514 {reg.root}\\{reg.company}\\{reg.tag}"
+        if reg.company == "PyLauncher":
+            continue  # PEP 514 reserves this company for py.exe's own settings; it registers no interpreter
+        if reg.install_path is None:
+            lines.append(Line("WARN", source, "", "no InstallPath: an orphaned key, which py -0p ignores; not counted"))
+            continue
+        exe = reg.executable or (ntpath.join(reg.install_path, "python.exe") if reg.install_path else "")
+        if not exe:
+            lines.append(Line("WARN", source, "", "InstallPath names no folder, which py -0p ignores; not counted"))
+        elif reg.company != "PythonCore":
+            lines.append(Line("FAIL", source, exe, f"company {reg.company}, not CPython (PythonCore)"))
+        elif not probe.exists(exe):
+            lines.append(Line("WARN", source, exe, "the registered interpreter does not exist; not counted"))
+        else:
+            lines.append(version_line(probe, source, exe))
+    return lines
+
+
+def _version_key(name):
+    return int(name.rsplit(".", 1)[1])
+
+
+def check_linux(probe):
+    lines = []
+    minors = {n for d in probe.path_dirs() for n in probe.listdir(d) if PYTHON3_N.fullmatch(n)}
+    names = ["python", "python3", *sorted(minors, key=_version_key)]
+    code, text = probe.run_stdout(["which", "-a", *names])
+    if code is None:
+        return [Line("FAIL", "which -a", "", f"which cannot be started ({text})")]
+    os_target = probe.realpath(OS_OWNED) if probe.exists(OS_OWNED) else None
+    for raw in text.splitlines():
+        path = raw.strip()
+        if not path:
+            continue
+        name = posixpath.basename(path)
+        # The folder is resolved, the file is not: /bin/python3 is /usr/bin/python3 where /bin links to /usr/bin.
+        placed = posixpath.join(probe.realpath(posixpath.dirname(path)), name)
+        if os_target and (placed == OS_OWNED or (
+                posixpath.dirname(placed) == "/usr/bin" and PYTHON3_N.fullmatch(name)
+                and probe.realpath(placed) == os_target)):
+            got = version_line(probe, "which -a", path)
+            what = "the OS-owned /usr/bin/python3" if placed == OS_OWNED else "the /usr/bin/python3.N it links to"
+            lines.append(Line("EXCL", "which -a", path, f"{what}, excluded by the criterion: {got.detail}"))
+        else:
+            lines.append(version_line(probe, "which -a", path))
+    return lines
+
+
+def redact(text, home, names, windows):
+    if home:
+        home = home.rstrip("\\/")
+        pattern = re.escape(home) + r"(?=[\\/]|$)"
+        text = re.sub(pattern, "~", text, flags=re.I if windows else 0)
+    for name in sorted(names, key=len, reverse=True):
+        text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", "<redacted>", text, flags=re.I)
+    return text
+
+
+def main(argv=None, probe=None, system=None, out=None):
+    probe = probe or Probe()
+    system = system or sys.platform
+    out = out or sys.stdout
+    windows = system == "win32"
+    if windows:
+        lines = check_windows(probe)
+    elif system.startswith("linux"):
+        lines = check_linux(probe)
+    else:
+        lines = [Line("FAIL", "host", "", f"no check for {system}; SYS-REQ-006 has one for Windows and Linux")]
+    home, names = probe.home(), probe.names()
+    print(f"SYS-REQ-006 host check ({'Windows' if windows else system}): each interpreter must print {WANTED}", file=out)
+    for line in lines:
+        where = f"{line.path}: " if line.path else ""
+        print(redact(f"{line.level:<4}  {line.source}: {where}{line.detail}", home, names, windows), file=out)
+    failed = any(line.level == "FAIL" for line in lines)
+    print(f"RESULT: {'FAIL' if failed else 'PASS'}", file=out)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
