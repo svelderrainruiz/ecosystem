@@ -15,15 +15,20 @@ none; each page's `<main>` (or `<body>`) becomes plain Markdown text, without na
 Each file starts with `Source: <page URL>`, and nothing else in it depends on the run, so an unchanged page gives the
 same bytes and the same sha256.
 
-`sync` makes the Knowledge base named `--kb` (default `ecosystem-public`) hold exactly the bundle's files: it creates
-the Knowledge base if no Knowledge base has that name, uploads a file that is new, replaces one whose sha256 changed
-(upload and link the new file, then unlink and delete the old one), and removes every file whose page is gone or that
-is not from the bundle. It reads and writes only that Knowledge base. `--dry-run` reads the Knowledge base and prints
-the plan, and writes nothing. `run` is `build` into a temporary folder, then `sync`.
+`sync` makes the Knowledge base named `--kb` (default `ecosystem-public`) hold exactly the bundle's files. It creates
+the Knowledge base if no Knowledge base has that name and matches files by content (`meta.file_hash`, the sha256 of
+the uploaded bytes), not by name: content already there under another name is kept (and renamed back if this job
+uploaded it), an upload of this job that is not linked is linked again or deleted, removals run before additions, and
+new content is uploaded and linked. Removing a file only unlinks it; a file this job uploaded (metadata
+`owner: owui-doc-sync`, `kb`, `source`) is then deleted only if no Knowledge base links it any more. It writes no
+other Knowledge base. `--dry-run` reads and prints the plan, and writes nothing. `run` is `build` into a temporary
+folder, then `sync`. `build` replaces an existing output folder only if it holds a manifest this tool wrote, and stages
+the new bundle in a uniquely named sibling folder.
 
 The Open WebUI base URL comes from `--base-url` or `OWUI_BASE_URL`; there is no default. The API token is read from
 `--token-file` (default `/etc/owui-commander.token`) and is never printed. The last line on standard output is one JSON
-summary: `ok`, the counts `added`, `updated`, `removed` and `unchanged`, and the source heads. Any failure exits 1.
+summary: `ok`, the counts `added`, `updated`, `removed`, `unchanged`, `renamed`, `relinked` and `orphans_deleted`,
+and the source heads. Any failure exits 1.
 
 Python standard library only. Endpoints are those of Open WebUI 0.13.4 (routers/knowledge.py and routers/files.py).
 """
@@ -54,7 +59,8 @@ KB_DESCRIPTION = ("Built only from the ecosystem GitHub wiki and ecosystem-site'
                   "(SYS-REQ-041, SYS-REQ-042).")
 MANIFEST = "manifest.json"
 MANIFEST_SCHEMA = "owui-doc-sync/bundle@1"
-MARKER = "owui_doc_sync"
+GENERATOR = "owui-doc-sync"
+OWNER = "owui-doc-sync"
 WIKI_EXTENSIONS = (".md", ".markdown")
 WIKI_SPECIAL = {"_sidebar", "_footer", "_header"}
 SITEMAPS = ("sitemap-index.xml", "sitemap-0.xml", "sitemap.xml")
@@ -375,6 +381,7 @@ class HTMLToText(html.parser.HTMLParser):
         if tag == "pre":
             self.pre = max(self.pre - 1, 0)
             if not self.pre:
+                self.pre_break()
                 self.emit("\n```\n\n")
         elif self.pre:
             pass
@@ -410,7 +417,10 @@ class HTMLToText(html.parser.HTMLParser):
         lines = []
         for line in raw.split("\n"):
             if "\x00" in line:
-                lines.extend(line.split("\x00"))
+                segments = line.split("\x00")
+                if line.endswith("\x00"):
+                    segments.pop()
+                lines.extend(segments)
             else:
                 lines.append(re.sub(r" {2,}", " ", line).strip() if not line.lstrip().startswith("- ")
                              else re.sub(r"(?<=\S) {2,}", " ", line.rstrip()))
@@ -449,10 +459,22 @@ def fetch_site(site_url, timeout):
 # ---------------------------------------------------------------- bundle
 
 
+def is_own_bundle(folder):
+    """True when folder holds a manifest.json this tool wrote: it parses and names this generator and schema."""
+    try:
+        manifest = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (isinstance(manifest, dict) and manifest.get("generator") == GENERATOR
+            and manifest.get("schema") == MANIFEST_SCHEMA)
+
+
 def write_bundle(out, wiki, site):
     out = Path(out)
-    if out.exists() and any(out.iterdir()) and not (out / MANIFEST).is_file():
-        raise SyncError(f"{out} is not empty and holds no {MANIFEST}; refusing to replace it")
+    if out.exists() and not out.is_dir():
+        raise SyncError(f"{out} is not a folder; refusing to replace it")
+    if out.exists() and any(out.iterdir()) and not is_own_bundle(out):
+        raise SyncError(f"{out} is not empty and is not a bundle written by {GENERATOR}; refusing to replace it")
     files = []
     seen = {}
     for name, data, record in [*wiki["pages"], *site["pages"]]:
@@ -460,29 +482,32 @@ def write_bundle(out, wiki, site):
             raise SyncError(f"two pages map to the bundle file {name}: {seen[name]} and {record['source_url']}")
         seen[name] = record["source_url"]
         files.append((name, data, record))
-    staging = out.with_name(out.name + ".partial")
-    if staging.exists():
-        shutil.rmtree(staging)
-    staging.mkdir(parents=True)
-    entries = []
-    for name, data, record in sorted(files, key=lambda item: item[0]):
-        (staging / name).write_bytes(data)
-        entries.append({"name": name, **record, "sha256": sha256_bytes(data), "size": len(data)})
-    manifest = {
-        "schema": MANIFEST_SCHEMA,
-        "generated_at": utc_now(),
-        "sources": {
-            "wiki": {"url": wiki["url"], "commit": wiki["commit"], "pages": len(wiki["pages"])},
-            "site": {"url": site["url"], "discovery": site["method"], "fetched_at": site["fetched_at"],
-                     "pages": len(site["pages"])},
-        },
-        "files": entries,
-    }
-    (staging / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8",
-                                    newline="\n")
-    if out.exists():
-        shutil.rmtree(out)
-    staging.rename(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=".owui-doc-sync-", dir=out.parent))
+    try:
+        entries = []
+        for name, data, record in sorted(files, key=lambda item: item[0]):
+            (staging / name).write_bytes(data)
+            entries.append({"name": name, **record, "sha256": sha256_bytes(data), "size": len(data)})
+        manifest = {
+            "generator": GENERATOR,
+            "schema": MANIFEST_SCHEMA,
+            "generated_at": utc_now(),
+            "sources": {
+                "wiki": {"url": wiki["url"], "commit": wiki["commit"], "pages": len(wiki["pages"])},
+                "site": {"url": site["url"], "discovery": site["method"], "fetched_at": site["fetched_at"],
+                         "pages": len(site["pages"])},
+            },
+            "files": entries,
+        }
+        (staging / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8",
+                                        newline="\n")
+        if out.exists():
+            shutil.rmtree(out)
+        staging.rename(out)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
     return manifest
 
 
@@ -511,8 +536,8 @@ def load_bundle(bundle):
         manifest = json.loads((bundle / MANIFEST).read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise SyncError(f"cannot read {bundle / MANIFEST}: {error}") from error
-    if manifest.get("schema") != MANIFEST_SCHEMA:
-        raise SyncError(f"{bundle / MANIFEST}: schema is not {MANIFEST_SCHEMA}")
+    if manifest.get("schema") != MANIFEST_SCHEMA or manifest.get("generator") != GENERATOR:
+        raise SyncError(f"{bundle / MANIFEST}: not a {GENERATOR} bundle with schema {MANIFEST_SCHEMA}")
     entries = {}
     for entry in manifest.get("files", []):
         name = entry.get("name", "")
@@ -615,12 +640,25 @@ class OpenWebUI:
     def add_file(self, kb_id, file_id):
         self.request("POST", f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/file/add", {"file_id": file_id})
 
-    def remove_file(self, kb_id, file_id, delete_file):
-        flag = "true" if delete_file else "false"
-        self.request("POST", f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/file/remove?delete_file={flag}",
+    def unlink_file(self, kb_id, file_id):
+        """Remove a file from one Knowledge base only; the file object stays (knowledge.py:1701, delete_file=false)."""
+        self.request("POST", f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/file/remove?delete_file=false",
                      {"file_id": file_id})
 
+    def cleanup_files(self, kb_id, file_ids):
+        """Unlink files from kb_id; the server deletes each one only if no Knowledge base links it any more
+        (knowledge.py:2087-2125)."""
+        self.request("POST", f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/sync/cleanup",
+                     {"file_ids": list(file_ids), "dir_ids": []})
+
+    def files(self):
+        return self.paged("/api/v1/files/?content=false")
+
+    def rename_file(self, file_id, filename):
+        self.request("POST", f"/api/v1/files/{urllib.parse.quote(file_id)}/rename", {"filename": filename})
+
     def delete_file(self, file_id):
+        """Delete a file object; Open WebUI also unlinks it from every Knowledge base (files.py:1052-1069)."""
         self.request("DELETE", f"/api/v1/files/{urllib.parse.quote(file_id)}")
 
 
@@ -633,29 +671,44 @@ def remote_hash(item):
 
 
 def ours(item, kb_name):
-    return ((item.get("meta") or {}).get("data") or {}).get(MARKER) == kb_name
+    data = (item.get("meta") or {}).get("data") or {}
+    return isinstance(data, dict) and data.get("owner") == OWNER and data.get("kb") == kb_name
 
 
-def plan_sync(files, remote):
-    """Return (add, update, remove, unchanged): names to add, (name, old items) to replace, items to remove."""
-    by_name = {}
-    for item in remote:
-        by_name.setdefault(remote_name(item), []).append(item)
-    add, update, remove, unchanged = [], [], [], []
+def plan_sync(files, remote, orphans, kb_name):
+    """Match the bundle to the Knowledge base by content hash (meta.file_hash, the sha256 of the uploaded bytes).
+
+    remote: files linked to the Knowledge base. orphans: files this job uploaded for it that are not linked.
+    Returns a dict: keep (names), rename and relink ((name, item)), upload (names), remove (items linked to
+    the Knowledge base that no page needs), stale (orphans no page needs), updated (names whose old file
+    with the same name is removed)."""
+    by_hash = {}
+    for item in [*remote, *orphans]:
+        by_hash.setdefault(remote_hash(item), []).append(item)
+    remote_ids = {item["id"] for item in remote}
+    used = set()
+    plan = {"keep": [], "rename": [], "relink": [], "upload": []}
     for name in sorted(files):
-        candidates = by_name.pop(name, [])
-        sha = files[name][1]["sha256"]
-        same = [item for item in candidates if remote_hash(item) == sha]
-        if same:
-            unchanged.append(name)
-            remove.extend(item for item in candidates if item is not same[0])
-        elif candidates:
-            update.append((name, candidates))
+        candidates = [item for item in by_hash.get(files[name][1]["sha256"], []) if item["id"] not in used]
+        # Prefer a linked file, then one with the right name.
+        candidates.sort(key=lambda item: (item["id"] not in remote_ids, remote_name(item) != name))
+        if not candidates:
+            plan["upload"].append(name)
+            continue
+        item = candidates[0]
+        used.add(item["id"])
+        if item["id"] not in remote_ids:
+            plan["relink"].append((name, item))
+        elif remote_name(item) != name and ours(item, kb_name):
+            plan["rename"].append((name, item))
         else:
-            add.append(name)
-    for name in sorted(by_name):
-        remove.extend(by_name[name])
-    return add, update, remove, unchanged
+            plan["keep"].append(name)
+    plan["remove"] = [item for item in remote if item["id"] not in used]
+    plan["stale"] = [item for item in orphans if item["id"] not in used]
+    removed_names = {remote_name(item) for item in plan["remove"]}
+    new = {*plan["upload"], *(name for name, _item in plan["relink"])}
+    plan["updated"] = sorted(new & removed_names)
+    return plan
 
 
 def sync(client, files, kb_name, dry_run, summary):
@@ -664,18 +717,46 @@ def sync(client, files, kb_name, dry_run, summary):
         raise SyncError(f"{len(matches)} Knowledge bases are named {kb_name!r}; refusing to choose one")
     kb_id = matches[0]["id"] if matches else None
     remote = client.knowledge_files(kb_id) if kb_id else []
-    add, update, remove, unchanged = plan_sync(files, remote)
-    summary.update(kb_id=kb_id, created=False, unchanged=len(unchanged))
+    remote_ids = {item["id"] for item in remote}
+    orphans = [item for item in client.files() if ours(item, kb_name) and item["id"] not in remote_ids]
+    plan = plan_sync(files, remote, orphans, kb_name)
+    updated = set(plan["updated"])
+    summary.update(kb_id=kb_id, created=False, unchanged=len(plan["keep"]) + len(plan["rename"]), renamed=0,
+                   relinked=0, orphans_deleted=0)
+    referenced = None
+
+    def delete_if_unreferenced(item):
+        """Delete an unlinked file this job owns unless a Knowledge base still links it."""
+        nonlocal referenced
+        if referenced is None:
+            referenced = {f["id"] for kb in client.knowledge_bases() for f in client.knowledge_files(kb["id"])}
+        if item["id"] in referenced:
+            log(f"kept unlinked upload {remote_name(item)} ({item['id']}): another Knowledge base links it")
+            return False
+        client.delete_file(item["id"])
+        return True
+
+    def count_new(name):
+        summary["updated" if name in updated else "added"] += 1
+        log(f"{'updated' if name in updated else 'added'} {name}")
+
     if dry_run:
         if not kb_id:
             print(f"PLAN create Knowledge base {kb_name!r}")
-        for name in add:
-            print(f"PLAN add {name}")
-        for name, _old in update:
-            print(f"PLAN update {name}")
-        for item in remove:
+        for item in plan["remove"]:
             print(f"PLAN remove {remote_name(item)} ({item.get('id')})")
-        summary.update(added=len(add), updated=len(update), removed=len(remove))
+        for item in plan["stale"]:
+            print(f"PLAN delete unlinked upload {remote_name(item)} ({item.get('id')}) if no Knowledge base links it")
+        for name, item in plan["rename"]:
+            print(f"PLAN rename {remote_name(item)} to {name}")
+        for name, item in plan["relink"]:
+            print(f"PLAN relink {name} ({item.get('id')})")
+        for name in plan["upload"]:
+            print(f"PLAN {'update' if name in updated else 'add'} {name}")
+        new = [*plan["upload"], *(name for name, _item in plan["relink"])]
+        summary.update(added=len(new) - len(updated), updated=len(updated), renamed=len(plan["rename"]),
+                       relinked=len(plan["relink"]),
+                       removed=sum(1 for item in plan["remove"] if remote_name(item) not in updated))
         return
     if not kb_id:
         created = client.create_knowledge(kb_name)
@@ -685,30 +766,47 @@ def sync(client, files, kb_name, dry_run, summary):
         summary.update(kb_id=kb_id, created=True)
         log(f"created Knowledge base {kb_name!r} ({kb_id})")
 
-    def upload_and_link(name):
+    # Removals come first, so a page whose old and new files index the same text never meets
+    # DUPLICATE_CONTENT (retrieval.py:1437-1441) and one failed run cannot block the next.
+    owned = [item["id"] for item in plan["remove"] if ours(item, kb_name)]
+    for item in plan["remove"]:
+        if not ours(item, kb_name):
+            client.unlink_file(kb_id, item["id"])
+    if owned:
+        client.cleanup_files(kb_id, owned)
+    for item in plan["remove"]:
+        if remote_name(item) not in updated:
+            summary["removed"] += 1
+        log(f"removed {remote_name(item)}")
+    for item in plan["stale"]:
+        if delete_if_unreferenced(item):
+            summary["orphans_deleted"] += 1
+            log(f"deleted unlinked upload {remote_name(item)}")
+    for name, item in plan["rename"]:
+        client.rename_file(item["id"], name)
+        summary["renamed"] += 1
+        log(f"renamed {remote_name(item)} to {name}")
+    for name, item in plan["relink"]:
+        try:
+            client.add_file(kb_id, item["id"])
+        except SyncError:
+            delete_if_unreferenced(item)
+            raise
+        if remote_name(item) != name:
+            client.rename_file(item["id"], name)
+        summary["relinked"] += 1
+        count_new(name)
+    for name in plan["upload"]:
         data, entry = files[name]
-        metadata = {MARKER: kb_name, "source_url": entry["source_url"]}
+        metadata = {"owner": OWNER, "kb": kb_name, "source": entry["source_url"]}
         file_id = client.upload(name, data, metadata)
         try:
             client.add_file(kb_id, file_id)
         except SyncError:
+            # A fresh upload that failed to link is in no Knowledge base yet.
             client.delete_file(file_id)
             raise
-
-    for name in add:
-        upload_and_link(name)
-        summary["added"] += 1
-        log(f"added {name}")
-    for name, old in update:
-        upload_and_link(name)
-        for item in old:
-            client.remove_file(kb_id, item["id"], ours(item, kb_name))
-        summary["updated"] += 1
-        log(f"updated {name}")
-    for item in remove:
-        client.remove_file(kb_id, item["id"], ours(item, kb_name))
-        summary["removed"] += 1
-        log(f"removed {remote_name(item)}")
+        count_new(name)
 
 
 def read_token(path):
