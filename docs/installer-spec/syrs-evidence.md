@@ -1,8 +1,10 @@
-# Ecosystem: system requirements verification evidence, batches 1 and 2
+# Ecosystem: system requirements verification evidence, batches 1 to 3
 
-This page records the evidence for batches 1 and 2 of [ecosystem#33](https://github.com/svelderrainruiz/ecosystem/issues/33). Batch 1 is 23 rows of the [SyRS](./syrs.md) (SYS-REQ-004, 005, 020, 021, 046, 047, 048 and 051 to 066), checked against commit `9c772d6` (`9c772d672bbe5eb9a68ffc726dbbc6eb78130ab6`) on 2026-12-04. Batch 2 is SYS-REQ-001, 002, 003, 008, 009 and 022 to 025, checked on 2026-12-04 against the same commit, ecosystem-site `de1f62d` and the reference checker at `946469e`; its sources are listed under "Batch 2 sources". SYS-REQ-007 is checked on the first push to `main` after [#41](https://github.com/svelderrainruiz/ecosystem/pull/41) merged (`c4dfe8d`). Each row's fit criterion is split into its conditions, in the criterion's own words. A condition counts as shown only by a test that asserts it (file, class, method and the asserting line at `9c772d6`), by a one-command inspection with its exact output, or by the CI run on `9c772d6`. As #33 requires, a row becomes `Verified` only when every condition has evidence, `Partial` when some do (the missing conditions are listed under "Not shown"), and a row whose check fails stays `specified` with a linked issue. A demonstration (D) counts only when it is recorded on GitHub; it is linked where it is used. Test paths are relative to `tests/`.
+This page records the evidence for batches 1 to 3 of [ecosystem#33](https://github.com/svelderrainruiz/ecosystem/issues/33). Batch 1 is 23 rows of the [SyRS](./syrs.md) (SYS-REQ-004, 005, 020, 021, 046, 047, 048 and 051 to 066), checked against commit `9c772d6` (`9c772d672bbe5eb9a68ffc726dbbc6eb78130ab6`) on 2026-12-04. Batch 2 is SYS-REQ-001, 002, 003, 008, 009 and 022 to 025, checked on 2026-12-04 against the same commit, ecosystem-site `de1f62d` and the reference checker at `946469e`; its sources are listed under "Batch 2 sources". SYS-REQ-007 is checked on the first push to `main` after [#41](https://github.com/svelderrainruiz/ecosystem/pull/41) merged (`c4dfe8d`). Each row's fit criterion is split into its conditions, in the criterion's own words. A condition counts as shown only by a test that asserts it (file, class, method and the asserting line at `9c772d6`), by a one-command inspection with its exact output, or by the CI run on `9c772d6`. As #33 requires, a row becomes `Verified` only when every condition has evidence, `Partial` when some do (the missing conditions are listed under "Not shown"), and a row whose check fails stays `specified` with a linked issue. A demonstration (D) counts only when it is recorded on GitHub; it is linked where it is used. Test paths are relative to `tests/`.
 
 A re-check on 2026-12-04 covers SYS-REQ-002, 051, 057, 058 and 060, after the text fixes of [#46](https://github.com/svelderrainruiz/ecosystem/issues/46), [#45](https://github.com/svelderrainruiz/ecosystem/issues/45) (part 1) and [#47](https://github.com/svelderrainruiz/ecosystem/issues/47) and the operator's persona run K18; its commits and runs are listed under [Re-check runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#re-check-runs). Those five sections cite the line numbers of the commit they name. A second re-check on 2026-12-04 covers SYS-REQ-053 at `aa95153` and SYS-REQ-056 at `3806900`, after the code fixes of [#49](https://github.com/svelderrainruiz/ecosystem/issues/49) and [#50](https://github.com/svelderrainruiz/ecosystem/issues/50); it is listed under the same heading. The SYS-REQ-053 section cites the lines of `aa95153`, and the SYS-REQ-056 section those of `3806900`. After the re-checks, of the SyRS's 66 rows 21 are `Verified`, 3 are `Partial` and 42 are `specified`.
+
+Batch 3 ([ecosystem#37](https://github.com/svelderrainruiz/ecosystem/issues/37)) checks SYS-REQ-006 and SYS-REQ-050 on 2026-12-05 against `422cfaa` and ecosystem-site `de1f62d`; its runs are listed under [Batch 3 runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#batch-3-runs), and its sections cite the lines of those commits. Both rows stay `specified`: SYS-REQ-006 until the workstation's run of the new host check, and SYS-REQ-050 because three inputs of the releases and the site are not public. The totals do not change.
 
 ## Batch 1 runs
 
@@ -669,6 +671,89 @@ Verdict: **stays `specified`**, blocked on [ecosystem-site#43](https://github.co
 | 0 sync PRs are merged with a failing or pending check. | No sync PR opened by a schedule exists. The manual #14 was merged on 2026-11-25 with `Build and leak check=SUCCESS` and `Deploy to GitHub Pages=SKIPPED` (the deploy skips pull requests). |
 
 Not shown: the merged scheduled sync PRs and their check runs, once the workflow of ecosystem-site#43 exists.
+
+## Batch 3 runs
+
+Batch 3 is [ecosystem#37](https://github.com/svelderrainruiz/ecosystem/issues/37): SYS-REQ-006 and SYS-REQ-050, checked on 2026-12-05 against `main` at `422cfaa` (`422cfaa6ed2e568aa3a87c58f7531f7503b62233`, the merge of #53) and ecosystem-site `main` at `de1f62d`, which has not moved since batch 2. SYS-REQ-006's host check, `tools/check-host-python.py`, and its tests, `test_check_host_python.py`, are new in this batch.
+
+| Where | Command | Result lines |
+|-------|---------|--------------|
+| The laptop, the branch of #37 | `python -m unittest tests.test_check_host_python -v` | `Ran 10 tests in 0.002s`, `OK` |
+| The laptop, the same tests against seven changes of `tools/check-host-python.py`, each restored afterwards | `python -m unittest tests.test_check_host_python` | the version comparison removed: `FAILED (failures=6)`; the company check removed: `FAILED (failures=1)` (`test_a_registration_of_another_company_is_not_cpython`); the exception for `/usr/bin/python3` removed: `FAILED (failures=1)` (`test_the_os_owned_python3_and_the_python3_n_it_links_to_are_excluded`); a `/usr/bin/python3.N` excepted without checking that `/usr/bin/python3` links to it: `FAILED (failures=1)` (`test_another_python3_n_in_usr_bin_is_not_excluded`); an orphaned key made a failure: `FAILED (failures=1)` (`test_an_orphaned_key_warns_and_does_not_fail`); the home folder not shortened to `~`: `FAILED (failures=2)`; the user and host names not redacted: `FAILED (failures=1)` (`test_a_user_or_host_name_outside_home_is_redacted`) |
+| The laptop (Windows 11, CPython 3.14.4) | `python tools/check-host-python.py` | `RESULT: PASS`, exit 0; the output is under SYS-REQ-006 |
+| The workstation (Linux) | `python3 tools/check-host-python.py` | pending |
+| The laptop, a checkout of `422cfaa` | `python -m unittest tests.test_installer_logs -v` | `Ran 18 tests in 0.137s`, `OK (skipped=3)`; the skips are two time-zone tests (no `tzdata` on the laptop) and `test_symlinked_folder_is_not_followed` (no symlinks under the laptop's account), none of them INST-TC-049's |
+| CI run [47449824724](https://github.com/svelderrainruiz/ecosystem/actions/runs/47449824724) on `422cfaa`, job `unit tests` | the workflow's test step | `Successfully set up CPython (3.14.4)`; `Ran 1809 tests in 176.599s`, `OK (skipped=24)` |
+
+## SYS-REQ-006
+
+Verdict: **stays `specified`**, pending the run on the workstation. The laptop passes the check.
+
+| Condition | Evidence |
+|-----------|----------|
+| On Windows, `py -0p` (the PEP 514 registrations) lists only CPython 3.14.4. | The laptop: `py -0p` lists one registration, `-V:3.14[-64]`, whose `python.exe` prints `Python 3.14.4`. The script also reads the PEP 514 keys under `HKCU\Software\Python`, `HKLM\Software\Python` and `HKLM\Software\WOW6432Node\Python` itself: the only key with an `InstallPath` is `PythonCore\3.14`. |
+| … and every `python.exe` and `python3.exe` that `where.exe` finds on `PATH` prints `Python 3.14.4` for `--version`. | The laptop: `where.exe` finds two of each, and all four print `Python 3.14.4`. |
+| On Linux, every `python`, `python3` and `python3.N` on `PATH` prints `Python 3.14.4`, except the OS-owned `/usr/bin/python3` and the `/usr/bin/python3.N` it links to. | **Not shown**: the workstation's run is pending. |
+| A host that shows any other interpreter fails the check. | `test_check_host_python.py`: a second registration in `py -0p` (`TestWindows::test_a_second_registration_fails`, 99–104) or under PEP 514 (`test_a_second_registration_in_the_registry_fails`, 106–112), another company's interpreter (`test_a_registration_of_another_company_is_not_cpython`, 114–120), a wrong version on `PATH` on Windows (`test_a_wrong_version_on_path_fails`, 122–126) and on Linux (`TestLinux::test_a_wrong_version_elsewhere_on_path_fails_and_home_is_shortened`, 176–183), and a `/usr/bin/python3.N` that `/usr/bin/python3` does not link to (`test_another_python3_n_in_usr_bin_is_not_excluded`, 167–174) each give a `FAIL` line, `RESULT: FAIL` and exit 1. The OS-owned exception passes (`test_the_os_owned_python3_and_the_python3_n_it_links_to_are_excluded`, 156–165), and so does an orphaned PEP 514 key, with a `WARN` line (`TestWindows::test_an_orphaned_key_warns_and_does_not_fail`, 128–135). The negative runs are under [Batch 3 runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#batch-3-runs). |
+
+The script prints one line per interpreter it finds, `OK`, `FAIL`, `EXCL` (the exception the fit criterion makes), `WARN` or `INFO`, then `RESULT: PASS` or `RESULT: FAIL`, and exits 1 on any `FAIL`. It shortens the user's home folder to `~` and replaces the user and host names with `<redacted>`, so its output can be published. `py.exe`, the launcher, is shown as `INFO` and not judged: the fit criterion names only `python.exe` and `python3.exe`. An orphaned PEP 514 key, one without an `InstallPath`, is a `WARN`: `py -0p` ignores it, and no interpreter runs from it. The laptop keeps two, `PythonCore\3.11` and `PythonCore\3.12`, left in `HKCU` when D11 removed those interpreters.
+
+The laptop's run on 2026-12-05, exit 0; it shows no user or host name, and nothing was redacted:
+
+```
+$ python tools/check-host-python.py
+SYS-REQ-006 host check (Windows): each interpreter must print Python 3.14.4
+OK    py -0p -V:3.14[-64]: ~\AppData\Local\Python\pythoncore-3.14-64\python.exe: Python 3.14.4
+OK    where.exe: ~\AppData\Local\Microsoft\WindowsApps\python.exe: Python 3.14.4
+OK    where.exe: ~\AppData\Local\Python\bin\python.exe: Python 3.14.4
+OK    where.exe: ~\AppData\Local\Microsoft\WindowsApps\python3.exe: Python 3.14.4
+OK    where.exe: ~\AppData\Local\Python\bin\python3.exe: Python 3.14.4
+INFO  where.exe: ~\AppData\Local\Microsoft\WindowsApps\py.exe: the launcher, not judged by the criterion: Python 3.14.4
+WARN  PEP 514 HKCU\Software\Python\PythonCore\3.11: no InstallPath: an orphaned key, which py -0p ignores; not counted
+WARN  PEP 514 HKCU\Software\Python\PythonCore\3.12: no InstallPath: an orphaned key, which py -0p ignores; not counted
+OK    PEP 514 HKCU\Software\Python\PythonCore\3.14: ~\AppData\Local\Python\pythoncore-3.14-64\python.exe: Python 3.14.4
+RESULT: PASS
+```
+
+Not shown: the workstation's run of `python3 tools/check-host-python.py`.
+
+## SYS-REQ-050
+
+Verdict: **fails; stays `specified`**. Three inputs of the releases and the site are not public, the Knowledge bases have no build whose inputs could be listed, and INST-TC-049's network capture is not recorded.
+
+| Condition | Evidence |
+|-----------|----------|
+| Every input of the releases is a public repository, wiki or site page. | **Fails: 1 input.** All five `installer-test-*` kits embed a stand-in runner payload, a local file. The seven `concentrator-v*` releases have only public inputs. `installer-test-4d71a8a09e98` names the private `ecosystem-control` as its source, but this repository's `e16b48e` holds the same `installer/` tree. |
+| Every input of the wikis is a public repository, wiki or site page. | The ecosystem wiki: shown, its inputs are this repository at the pushed commit and pinned public GitHub Actions. The six member wikis that the site copies are inputs of the site, read from their public wiki repositories; how each member builds its own wiki is not listed here. |
+| Every input of the site is a public repository, wiki or site page. | **Fails: 2 inputs.** `src/data/status.json` is generated from the RSR requirement registry on the workstation, and the two Benchmark Actor screenshots of the briefing come from the operator's slide deck. |
+| Every input of the Knowledge bases is a public repository, wiki or site page. | **Not shown.** No Knowledge base build exists: no `owui-doc-sync` job (SYS-REQ-042) is defined in any repository, so it has no inputs to list. [ecosystem#38](https://github.com/svelderrainruiz/ecosystem/issues/38) (batch 5) inventories the first persona. |
+| The installer lets only redacted metadata leave a PC (T: INST-TC-049, `test_installer_logs.py`). | Shown by inspection of the source, not by a network capture. At `422cfaa`, `DataBoundaryTests::test_only_pinned_network_destinations_and_no_upload` (282–295) asserts that `installer/netpolicy.json` has `upload` false and exactly the three destinations `nsis-source`, `user-forge` and `vendor-registry`, that every URL in `installer/` names one of their hosts and none of the forge names of ours, and that no installer module other than `build.py` imports a network module; `test_diagnostics_module_has_no_network_code` (297–301) that `diagnostics.py` and `log.py` import none and `diagnostics.py` runs no subprocess; `test_policy_rejects_a_planted_forge_destination` (303–307) that the scan rejects `github.com`. `DiagnosticsTests::test_diagnostics_zip_contains_only_allow_listed_items` (213–230), `StepLogTests::test_redaction_probes` (60–79) and `test_secrets_never_logged` (177–184) assert that the diagnostics zip holds only allow-listed fields and that the step log keeps no secret. All six pass on the laptop and in CI run 47449824724 ([Batch 3 runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#batch-3-runs)). **Not shown**: INST-TC-049 in the [test plan](./test-plan.md) is a network capture over all modes ("Only the three allowed destinations contacted"), and no such capture is recorded. |
+
+The artefacts and their inputs. Line numbers are those of `422cfaa` in this repository and of `de1f62d` in ecosystem-site:
+
+| Artefact | Input | Source | Public |
+|----------|-------|--------|--------|
+| `concentrator-v0.1.0` to `concentrator-v0.3.0` (7 releases) | the source of `concentrator/` and `installer/` at the tag | this repository: each tag's commit (`8a5cb87`, `366e0ef`, `ec1cdb4`, `92a446d`, `1a05019`, `29a4651`, `9c772d6`) is an ancestor of `main`; the release body of `concentrator-v0.1.0` names `python -m concentrator.kit build --release-tag concentrator-v0.1.0` | yes |
+| | the files that the installer embeds | `concentrator/nsis/concentrator.nsi` `File` lines 68–88 and 245–246, all under `concentrator/` (`PKG` is `..`, line 17) | yes |
+| | NSIS 3.10 and its headers `LogicLib.nsh`, `nsDialogs.nsh`, `Sections.nsh` (lines 34–36) | `concentrator/kit.py` 49–52 calls `installer/build.py` `fetch_nsis` (157–164), which downloads the zip named by `installer/pins.json` lines 2–7, `https://downloads.sourceforge.net/project/nsis/NSIS%203/3.10/nsis-3.10.zip`, and checks its SHA-256 | yes: NSIS's public download |
+| `installer-test-891e610c4e3e`, `-a8d1b710edc6`, `-056bd767d416`, `-d15f56810fb7` | the source of `installer/` | this repository at the commit named in each release body ("Built from: `svelderrainruiz/ecosystem` main …") | yes |
+| | `VM-TEST.md` and `vm-state.ps1` | `installer/guest/vmkit.py` 53–59, from the checkout | yes |
+| | `makensis` 3.10 | the release bodies: "makensis 3.10 (distribution package)", the Linux distribution's package archive | yes |
+| | the runner payload | `installer/guest/vmkit.py` 28–32 passes `--payload` (88) to `installer.build` as `--runner-payload … --test-build`; `installer/build.py` 12–13: "The runner payload (SL-14) is a build input, never in Git (INST-REQ-005)"; the release bodies: "the runner payload is a stand-in text file" | **no**: a local file |
+| `installer-test-4d71a8a09e98` | the source of `installer/` | the release body: "Built from: `svelderrainruiz/ecosystem-control` develop `4d71a8a09e983d91b8c547410be67d362a6be78c`", a private repository; its tag points to `110f22d`, a commit of this repository that only describes the kits. This repository's `e16b48e` ("Import the installer source and tests from ecosystem-control 4d71a8a", 2026-11-25) holds the same `installer/` tree: `git rev-parse e16b48e:installer` and the private commit's `installer` entry (`gh api repos/svelderrainruiz/ecosystem-control/contents/?ref=4d71a8a…`) are both `d6bf3146592b58981bd435c917b15e0c37c2b73d`, and `installer/build.py` 245 builds from `installer/` only | yes: the same tree is public in `e16b48e`, though the release body names only the private repository |
+| | `VM-TEST.md`, `vm-state.ps1`, `makensis` 3.10, the runner payload | as for the other four kits | the payload: **no** |
+| The ecosystem wiki | `docs/`, `.wiki-generator.json` and `git rev-parse HEAD` at the pushed commit | `.github/workflows/wiki.yml` 38 and 90 run `python3 .repo-standards-review/wiki_generate.py`; the generator reads `.wiki-generator.json` (56) and the commit (474) | yes |
+| | the generator `.repo-standards-review/wiki_generate.py` | committed in this repository, rendered from the public `repo-standards-review-consumer-kit` `v0.15.0` (`.cruft.json`: commit `028a485`) | yes |
+| | `actions/checkout@3d3c42e` (v7.0.1) and `actions/setup-python@a26af69` (v5.6.0), CPython from `.python-version` | `wiki.yml` 29, 32–34, 67, 71–73 | yes |
+| The site | the hand-written pages and layouts, and `src/data/members.json`, `results.json`, `direction.json` and `test-pages.json` | the ecosystem-site repository | yes |
+| | the copied wiki pages and `src/data/ecosystem-allowed.md` | `scripts/sync-content.mjs` 13–20 clones the wikis of projectbuddy, labview-benchmark-actor, vi-history-suite, lbabus, repo-standards-review-consumer-kit and ecosystem anonymously; 102 copies projectbuddy's `Ecosystem.md` | yes: public wikis |
+| | the npm packages, Chromium for the briefing PDF, the Actions | `pages.yml` 26, 31–34, 37 (`npm ci --ignore-scripts` from `package-lock.json`), 40 (`npx playwright install --with-deps chromium`), 43 (`npm run build`, `package.json` 14), 46 | yes: the npm registry and pinned public Actions |
+| | `src/data/status.json` | written by `npm run status` (`package.json` 11): `scripts/gen-status.mjs` 1 "Generates src/data/status.json from the RSR requirement registry", 28–32 `psql` with `REGISTRY_HOST`, `REGISTRY_PORT`, `REGISTRY_USER`, `REGISTRY_DB` and a password file; read by `src/components/MemberCard.astro` 3, `PinSummary.astro` 2 and `scripts/check-site.mjs` 24 | **no**: the workstation's registry |
+| | `public/briefing/lba-frame-correlator.png` and `public/briefing/lba-markers.png`, shown by `src/content/docs/briefing.mdx` 90 and 135 | added by ecosystem-site `aeca981` (#22, 2026-11-26), "from the operator's LabVIEW Benchmark Actor deck"; neither blob (`de5546f`, `99a73e9`) is in the labview-benchmark-actor repository or its wiki | **no**: the operator's slide deck |
+| | `public/briefing/ecosystem-graph.svg` | drawn by `scripts/gen-wiki-graph.mjs` 3–6 from the public wikis | yes |
+| The Knowledge bases | none listed | no build exists (SYS-REQ-042's `owui-doc-sync` job is not defined) | not shown |
+
+`status.json` holds counts, revisions and export times, not customer data, and the screenshots show the Benchmark Actor's own charts; but the fit criterion counts inputs, not their content, so each is a non-public input. SYS-REQ-024 asks for sync PRs that run `npm run status`, so the site is designed to read the registry: the fix is to change one of the two rows, or to publish the registry's export, not only to change the site.
 
 ## Inspection scripts
 
