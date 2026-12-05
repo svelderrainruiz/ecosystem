@@ -35,13 +35,14 @@ REG_314 = Reg("HKCU", "HKCU\\Software\\Python", "PythonCore", "3.14", WIN_HOME +
 
 class FakeProbe:
     def __init__(self, outputs, versions, registrations=(), home=WIN_HOME, names=("alice", "LAPTOP-7"), links=None,
-                 path_dirs=(), listing=None):
+                 path_dirs=(), listing=None, long_paths=None, short_paths=None):
         self.outputs = dict(outputs)
         self.versions = dict(versions)
         self.regs = list(registrations)
         self._home, self._names = home, set(names)
         self.links = dict(links or {})
         self.dirs, self.listing = list(path_dirs), dict(listing or {})
+        self.long_paths, self.short_paths = dict(long_paths or {}), dict(short_paths or {})
 
     def run(self, argv):
         if argv[1:] == ["--version"]:
@@ -68,6 +69,12 @@ class FakeProbe:
 
     def home(self):
         return self._home
+
+    def long_path(self, path):
+        return self.long_paths.get(path, path)
+
+    def short_path(self, path):
+        return self.short_paths.get(path, path)
 
     def names(self):
         return self._names
@@ -142,6 +149,19 @@ class TestWindows(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("OK    where.exe: D:\\<redacted>\\py\\python.exe: Python 3.14.4", lines)
         self.assertIn("OK    where.exe: \\\\<redacted>\\tools\\python3.exe: Python 3.14.4", lines)
+
+    def test_an_8_3_short_path_under_home_is_expanded_or_shortened_to_home(self):
+        short = "C:\\Users\\ALICE~1\\APPDAT~1\\Local\\Temp\\py\\python.exe"
+        gone = "C:\\Users\\ALICE~1\\gone\\python3.exe"
+        probe = laptop(where=WHERE + short + "\n" + gone + "\n",
+                       extra_versions={short: "Python 3.14.4\n", gone: "Python 3.14.4\n"})
+        probe.long_paths = {short: WIN_HOME + "\\AppData\\Local\\Temp\\py\\python.exe"}
+        probe.short_paths = {WIN_HOME: "C:\\Users\\ALICE~1"}
+        code, lines = run(probe, "win32")
+        self.assertEqual(code, 0)
+        self.assertIn("OK    where.exe: ~\\AppData\\Local\\Temp\\py\\python.exe: Python 3.14.4", lines)
+        self.assertIn("OK    where.exe: ~\\gone\\python3.exe: Python 3.14.4", lines)
+        self.assertFalse([line for line in lines if "~1" in line or "ALICE" in line.upper()])
 
 
 class TestLinux(unittest.TestCase):

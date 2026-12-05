@@ -15,7 +15,8 @@ It applies the row's fit criterion as written:
   `/usr/bin/python3` and the `/usr/bin/python3.N` it links to.
 
 It prints one line per interpreter found, with its version, then `RESULT: PASS` or `RESULT: FAIL`. Paths in the user's
-home folder start with `~`, and the user name and host name are never printed. Exit 0 on PASS, 1 on FAIL.
+home folder start with `~`, and the user name and host name are never printed. On Windows a path is expanded to its long
+form first, and the home folder's 8.3 short form (`C:\\Users\\ALICE~1`) is shortened to `~` too. Exit 0 on PASS, 1 on FAIL.
 
 Everything the check reads from the host goes through a Probe, so tests feed it recorded outputs instead.
 """
@@ -115,6 +116,14 @@ class Probe:
     def home(self):
         return os.path.expanduser("~")
 
+    def long_path(self, path):
+        """The path with its 8.3 short names expanded (Windows), or the path unchanged when it cannot be expanded."""
+        return _win_path("GetLongPathNameW", path)
+
+    def short_path(self, path):
+        """The path's 8.3 short form (Windows), or the path unchanged when it has none or cannot be read."""
+        return _win_path("GetShortPathNameW", path)
+
     def names(self):
         """The user name and host name, which the output must never show."""
         names = {os.environ.get(v, "") for v in ("USERNAME", "USER", "LOGNAME", "COMPUTERNAME", "HOSTNAME")}
@@ -127,6 +136,23 @@ class Probe:
         names.add(socket.gethostname().split(".")[0])
         names.add(posixpath.basename(self.home().replace("\\", "/").rstrip("/")))
         return {n for n in names if n and n not in ("~", ".", "/")}
+
+
+def _win_path(function, path):
+    if not path or sys.platform != "win32":
+        return path
+    try:
+        import ctypes
+
+        call = getattr(ctypes.windll.kernel32, function)
+        size = call(path, None, 0)
+        if not size:
+            return path
+        buf = ctypes.create_unicode_buffer(size)
+        got = call(path, buf, size)
+    except (OSError, AttributeError, ValueError):
+        return path
+    return buf.value if 0 < got < size and buf.value else path
 
 
 def _subkeys(winreg, key):
@@ -256,9 +282,9 @@ def check_linux(probe):
     return lines
 
 
-def redact(text, home, names, windows):
-    if home:
-        home = home.rstrip("\\/")
+def redact(text, homes, names, windows):
+    """Shorten each form of the home folder to `~`, then replace each user or host name with `<redacted>`."""
+    for home in sorted({h.rstrip("\\/") for h in homes if h and h.rstrip("\\/")}, key=len, reverse=True):
         pattern = re.escape(home) + r"(?=[\\/]|$)"
         text = re.sub(pattern, "~", text, flags=re.I if windows else 0)
     for name in sorted(names, key=len, reverse=True):
@@ -278,10 +304,15 @@ def main(argv=None, probe=None, system=None, out=None):
     else:
         lines = [Line("FAIL", "host", "", f"no check for {system}; SYS-REQ-006 has one for Windows and Linux")]
     home, names = probe.home(), probe.names()
+    homes = [home]
+    if windows:
+        # An 8.3 path (C:\Users\ALICE~1\...) is expanded; one that cannot be (the file is gone) still loses the home.
+        homes += [probe.long_path(home), probe.short_path(home)]
+        lines = [line._replace(path=probe.long_path(line.path)) if line.path else line for line in lines]
     print(f"SYS-REQ-006 host check ({'Windows' if windows else system}): each interpreter must print {WANTED}", file=out)
     for line in lines:
         where = f"{line.path}: " if line.path else ""
-        print(redact(f"{line.level:<4}  {line.source}: {where}{line.detail}", home, names, windows), file=out)
+        print(redact(f"{line.level:<4}  {line.source}: {where}{line.detail}", homes, names, windows), file=out)
     failed = any(line.level == "FAIL" for line in lines)
     print(f"RESULT: {'FAIL' if failed else 'PASS'}", file=out)
     return 1 if failed else 0
