@@ -60,10 +60,12 @@ class QuietFiles(SimpleHTTPRequestHandler):
 
 
 class FakeOpenWebUI:
-    """State and request log of a fake Open WebUI 0.13.4: GET /api/v1/knowledge/, POST /api/v1/knowledge/create,
-    GET /api/v1/knowledge/{id}/files, POST /api/v1/knowledge/{id}/file/add, /file/remove?delete_file= and
-    /sync/cleanup, POST and GET /api/v1/files/, GET /api/v1/files/{id}/process/status, POST /api/v1/files/{id}/rename
-    and DELETE /api/v1/files/{id}."""
+    """State and request log of a fake Open WebUI 0.13.4: GET /api/v1/auths/, GET /api/v1/users/user/status,
+    GET /api/v1/knowledge/, POST /api/v1/knowledge/create, GET /api/v1/knowledge/{id}/files,
+    POST /api/v1/knowledge/{id}/file/add, /file/update and /file/remove?delete_file=false, POST and GET /api/v1/files/,
+    GET /api/v1/files/{id}/process/status and POST /api/v1/files/{id}/rename. It has no route that deletes a file
+    object, and refuses delete_file=true. Each Knowledge base keeps the ids of the files indexed in its vectors:
+    removing a file drops every vector with that file's text hash (knowledge.py:1751-1755)."""
 
     PAGE = 2
 
@@ -72,7 +74,6 @@ class FakeOpenWebUI:
         self.files = {}
         self.requests = []
         self.fail = None
-        self.role = "admin"
         self.api_key = False
         self.user_id = "u1"
         self.status_enabled = True
@@ -80,17 +81,19 @@ class FakeOpenWebUI:
 
     def add_kb(self, name):
         kb_id = str(uuid.uuid4())
-        self.kbs[kb_id] = {"id": kb_id, "name": name, "description": "", "files": []}
+        self.kbs[kb_id] = {"id": kb_id, "name": name, "description": "", "files": [], "indexed": []}
         return kb_id
 
     def add_file(self, kb_id, name, data, metadata=None, user_id=None):
         file_id = str(uuid.uuid4())
-        self.files[file_id] = {"id": file_id, "user_id": user_id or self.user_id, "filename": name,
+        self.files[file_id] = {"id": file_id, "user_id": user_id or self.user_id,
+                               "hash": hashlib.sha256(data).hexdigest(), "filename": name,
                                "content": data, "data": {"status": "completed"},
                                "meta": {"name": name, "size": len(data), "file_hash": hashlib.sha256(data).hexdigest(),
                                         "data": metadata or {}}}
         if kb_id:
             self.kbs[kb_id]["files"].append(file_id)
+            self.kbs[kb_id]["indexed"].append(file_id)
         return file_id
 
     def kb_by_name(self, name):
@@ -135,9 +138,6 @@ class FakeOpenWebUI:
             def do_POST(self):
                 self.handle_any("POST")
 
-            def do_DELETE(self):
-                self.handle_any("DELETE")
-
         return Handler
 
     def page(self, items, query):
@@ -146,21 +146,18 @@ class FakeOpenWebUI:
 
     def public(self, file_id):
         item = self.files[file_id]
-        return {k: item[k] for k in ("id", "user_id", "filename", "data", "meta")}
+        return {k: item[k] for k in ("id", "user_id", "hash", "filename", "data", "meta")}
 
     def route(self, method, path, query, body, headers):
         parts = path.strip("/").split("/")[2:]
         if method == "GET" and path == "/api/v1/auths/":
             if self.api_key:
                 return 403, {"detail": "A human session is required."}
-            return 200, {"token": TOKEN, "token_type": "Bearer", "id": self.user_id, "name": "t",
-                         "role": self.role}
+            return 200, {"token": TOKEN, "token_type": "Bearer", "id": self.user_id, "name": "t", "role": "admin"}
         if method == "GET" and path == "/api/v1/users/user/status":
             if not self.status_enabled:
                 return 403, {"detail": "action prohibited"}
-            return 200, {"id": self.user_id, "email": "t@example.invalid", "name": "t", "role": self.role}
-        if method == "GET" and path == "/api/v1/users/default/permissions":
-            return (200, {"workspace": {}}) if self.role == "admin" else (401, {"detail": "access prohibited"})
+            return 200, {"id": self.user_id, "email": "t@example.invalid", "name": "t", "role": "admin"}
         if method == "GET" and path == "/api/v1/knowledge/":
             return 200, self.page([{k: kb[k] for k in ("id", "name", "description")} for kb in self.kbs.values()],
                                   query)
@@ -191,9 +188,6 @@ class FakeOpenWebUI:
                 self.files[file_id]["filename"] = name
                 self.files[file_id]["meta"]["name"] = name
                 return 200, self.public(file_id)
-            if method == "DELETE" and len(parts) == 2:
-                self.delete(file_id)
-                return 200, {"message": "File deleted successfully"}
         if parts[:1] == ["knowledge"] and len(parts) >= 3 and parts[1] in self.kbs:
             kb = self.kbs[parts[1]]
             if method == "GET" and parts[2:] == ["files"]:
@@ -207,28 +201,32 @@ class FakeOpenWebUI:
                     return 400, {"detail": "Duplicate content detected."}
                 if form["file_id"] not in kb["files"]:
                     kb["files"].append(form["file_id"])
+                    kb["indexed"].append(form["file_id"])
+                return 200, {"id": kb["id"], "files": [self.public(form["file_id"])]}
+            if method == "POST" and parts[2:] == ["file", "update"]:
+                if form["file_id"] not in kb["files"]:
+                    return 400, {"detail": "not found"}
+                if form["file_id"] not in kb["indexed"]:
+                    kb["indexed"].append(form["file_id"])
                 return 200, {"id": kb["id"], "files": [self.public(form["file_id"])]}
             if method == "POST" and parts[2:] == ["file", "remove"]:
                 if form["file_id"] not in kb["files"]:
                     return 400, {"detail": "not found"}
+                if query.get("delete_file") != "false":
+                    return 400, {"detail": "the job must never delete a file object"}
                 kb["files"].remove(form["file_id"])
-                if query.get("delete_file", "true") == "true":
-                    self.delete(form["file_id"])
+                text_hash = self.files[form["file_id"]]["hash"]
+                kb["indexed"] = [f for f in kb["indexed"]
+                                 if f != form["file_id"] and self.files[f]["hash"] != text_hash]
                 return 200, {"id": kb["id"], "files": []}
-            if method == "POST" and parts[2:] == ["sync", "cleanup"]:
-                for file_id in form["file_ids"]:
-                    if file_id in self.files and file_id in kb["files"]:
-                        kb["files"].remove(file_id)
-                        if not any(file_id in other["files"] for other in self.kbs.values()):
-                            self.delete(file_id)
-                return 200, {"status": True}
         return 404, {"detail": f"no route {method} {path}"}
 
     def delete(self, file_id):
-        """Like files.py:1052-1069, deleting a file also unlinks it from every Knowledge base."""
+        """For test set-up: like files.py:1052-1069, deleting a file also unlinks it from every Knowledge base."""
         for kb in self.kbs.values():
-            if file_id in kb["files"]:
-                kb["files"].remove(file_id)
+            for field in ("files", "indexed"):
+                if file_id in kb[field]:
+                    kb[field].remove(file_id)
         del self.files[file_id]
 
 
@@ -473,6 +471,64 @@ class TestOwuiDocSync(unittest.TestCase):
         _title, text = ods.html_to_text('<main><pre><code>  print("a  b")</code></pre></main>')
         self.assertEqual(text, '```\n  print("a  b")\n```\n')
 
+    def test_blank_lines_collapse_only_outside_code_blocks(self):
+        text = ods.normalise_text("Source: x\n\n\n\nprose\n\n\n\n```py\na\n\n\n\nb  \n```\n\n\n"
+                                  "~~~~\n\n\n~~~\n\n\n~~~~\nend\n")
+        self.assertEqual(text, "Source: x\n\nprose\n\n```py\na\n\n\n\nb\n```\n\n~~~~\n\n\n~~~\n\n\n~~~~\nend\n")
+        _title, text = ods.html_to_text("<main><p>p</p><pre><code>a\n\n\nb</code></pre><p>q</p></main>")
+        self.assertEqual(text, "p\n\n```\na\n\n\nb\n```\n\nq\n")
+
+    def test_site_redirects_stay_under_the_site(self):
+        class Redirects(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                port = self.server.server_address[1]
+                targets = {"/ecosystem-site/away": "https://elsewhere.invalid/ecosystem-site/x",
+                           "/ecosystem-site/other-port": f"http://127.0.0.1:{port + 1}/ecosystem-site/x",
+                           "/ecosystem-site/up": "/other/x", "/ecosystem-site/file": "file:///etc/hostname",
+                           "/ecosystem-site/ftp": f"ftp://127.0.0.1:{port}/ecosystem-site/x",
+                           "/ecosystem-site/in": "/ecosystem-site/ok"}
+                if self.path in targets:
+                    self.send_response(302)
+                    self.send_header("Location", targets[self.path])
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                body = b"<html><main>ok</main></html>"
+                self.send_response(200 if self.path == "/ecosystem-site/ok" else 404)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = Server(Redirects)
+        self.addCleanup(server.close)
+        site = f"{server.url}/ecosystem-site/"
+        self.assertEqual(ods.http_get(site + "in", 10, site)[0], 200)
+        for path in ("away", "other-port", "up", "file", "ftp"):
+            with self.subTest(path=path), self.assertRaisesRegex(ods.SyncError, "refusing a redirect"):
+                ods.http_get(site + path, 10, site)
+        with self.assertRaisesRegex(ods.SyncError, "refusing to fetch"):
+            ods.http_get("http://elsewhere.invalid/ecosystem-site/", 10, "http://elsewhere.invalid/ecosystem-site/")
+
+    def test_sync_refuses_an_empty_manifest(self):
+        self.fx.build()
+        manifest_path = self.fx.bundle / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for path in self.fx.bundle.glob("*.md"):
+            path.unlink()
+        for files in ([], None):
+            manifest["files"] = files
+            if files is None:
+                del manifest["files"]
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            code, summary, output = self.fx.sync()
+            self.assertEqual(code, 1)
+            self.assertIn("refusing to sync an empty bundle", output)
+        self.assertEqual(self.fx.owui.requests, [])
+
     def test_build_fails_on_a_missing_page(self):
         shutil.rmtree(self.fx.site / "b")
         code, out, _err = self.fx.run("build", "--out", self.fx.bundle, "--wiki-url", self.fx.wiki, "--site-url",
@@ -518,7 +574,9 @@ class TestOwuiDocSync(unittest.TestCase):
         self.assertNotIn("wiki_Second-Page.md", contents)
         self.assertNotIn("site_b.md", contents)
         self.assertIn(b"Changed.", contents["wiki_Home.md"])
-        self.assertNotIn(old_home, self.fx.owui.files)
+        self.assertIn(old_home, self.fx.owui.files)
+        self.assertEqual(summary["unlinked_left"]["count"], 3)
+        self.assertIn(old_home, [f["id"] for f in summary["unlinked_left"]["files"]])
         bundle = {p.name: p.read_bytes() for p in self.fx.bundle.glob("*.md")}
         self.assertEqual(contents, bundle)
 
@@ -530,39 +588,36 @@ class TestOwuiDocSync(unittest.TestCase):
         return self.fx.owui.add_file(None, name, data, {"owner": "owui-doc-sync", "kb": "ecosystem-public",
                                                         "source": "https://example.invalid/" + name}, user_id)
 
+    def writes(self):
+        return [(m, urllib.parse.urlsplit(p).path) for m, p in self.fx.owui.requests if m != "GET"]
+
     def uploads(self):
         return [p for m, p in self.fx.owui.requests
                 if m == "POST" and urllib.parse.urlsplit(p).path == "/api/v1/files/"]
 
-    def writes(self):
-        return [(m, urllib.parse.urlsplit(p).path) for m, p in self.fx.owui.requests if m != "GET"]
-
-    def test_sync_keeps_stray_uploads_unless_the_token_is_admin(self):
+    def test_sync_lists_unlinked_uploads_and_never_deletes_a_file(self):
         self.fx.build()
         self.assertEqual(self.fx.sync()[0], 0)
-        # (role, API key, users.enable_status, failing path, reported role, own id known, deleted)
-        cases = [("user", False, True, None, "user", True, False), ("user", True, True, None, "user", True, False),
-                 ("user", True, False, None, "not admin", False, False),
-                 ("admin", False, True, None, "admin", True, True), ("admin", True, True, None, "admin", True, True),
-                 ("admin", True, False, None, "admin", False, False),
-                 ("admin", False, True, "/api/v1/auths/", "unknown", False, False)]
-        for role, api_key, status, failing, reported, known, deleted in cases:
-            with self.subTest(role=role, api_key=api_key, status=status, failing=failing):
-                self.fx.owui.role, self.fx.owui.api_key, self.fx.owui.status_enabled = role, api_key, status
+        # (API key, users.enable_status, failing path, own id known)
+        cases = [(False, True, None, True), (True, True, None, True), (True, False, None, False),
+                 (False, True, "/api/v1/auths/", False)]
+        for api_key, status, failing, known in cases:
+            with self.subTest(api_key=api_key, status=status, failing=failing):
+                self.fx.owui.api_key, self.fx.owui.status_enabled = api_key, status
                 self.fx.owui.fail = (lambda m, p, failing=failing: p == failing) if failing else None
                 stray = self.owned("wiki_Stray.md", b"Source: stray\n\nNo page needs this.\n")
+                self.fx.owui.requests.clear()
                 code, summary, output = self.fx.sync()
                 self.assertEqual(code, 0, output)
-                self.assertEqual((summary["token_role"], summary["own_user_known"]), (reported, known))
-                self.assertEqual(stray not in self.fx.owui.files, deleted)
-                self.assertEqual((summary["orphans_deleted"], summary["orphans_kept"]),
-                                 (int(deleted), int(not deleted and known)))
-                if not deleted:
-                    self.fx.owui.delete(stray)
-                if not deleted and known:
-                    self.assertIn("keeping 1 unlinked upload(s)", output)
-                    self.assertIn("wiki_Stray.md", output)
+                self.assertEqual(summary["own_user_known"], known)
+                self.assertIn(stray, self.fx.owui.files)
+                listed = [{"name": "wiki_Stray.md", "id": stray}] if known else []
+                self.assertEqual(summary["unlinked_left"], {"count": len(listed), "files": listed})
+                if known:
+                    self.assertIn("1 upload(s) of this job are not linked", output)
+                self.assertEqual(self.writes(), [])
                 self.assertNotIn(TOKEN, output)
+                self.fx.owui.delete(stray)
 
     def test_sync_never_touches_a_file_of_another_user_with_spoofed_metadata(self):
         manifest = self.fx.build()
@@ -579,14 +634,14 @@ class TestOwuiDocSync(unittest.TestCase):
         self.fx.owui.requests.clear()
         code, summary, output = self.fx.sync()
         self.assertEqual(code, 0, output)
-        self.assertEqual((summary["token_role"], summary["own_user_known"]), ("admin", True))
-        self.assertEqual((summary["removed"], summary["renamed"], summary["orphans_deleted"]), (1, 0, 0))
+        self.assertTrue(summary["own_user_known"])
+        self.assertEqual((summary["removed"], summary["renamed"], summary["unlinked_left"]["count"]), (1, 0, 0))
         self.assertEqual(summary["unchanged"], len(manifest["files"]))
         self.assertEqual({f: json.dumps(self.fx.owui.files[f], default=str) for f in before}, before)
         self.assertNotIn(unneeded, self.fx.owui.kbs[kb_id]["files"])
         self.assertEqual(self.writes(), [("POST", f"/api/v1/knowledge/{kb_id}/file/remove")])
 
-    def test_sync_deletes_nothing_when_its_user_id_is_unknown(self):
+    def test_sync_only_unlinks_when_its_user_id_is_unknown(self):
         self.fx.build()
         self.assertEqual(self.fx.sync()[0], 0)
         self.fx.owui.api_key, self.fx.owui.status_enabled = True, False
@@ -600,8 +655,8 @@ class TestOwuiDocSync(unittest.TestCase):
         self.fx.owui.requests.clear()
         code, summary, output = self.fx.sync()
         self.assertEqual(code, 0, output)
-        self.assertEqual((summary["token_role"], summary["own_user_known"]), ("admin", False))
-        self.assertEqual((summary["removed"], summary["orphans_deleted"]), (1, 0))
+        self.assertFalse(summary["own_user_known"])
+        self.assertEqual((summary["removed"], summary["unlinked_left"]["count"]), (1, 0))
         self.assertIn("user id is unknown", output)
         self.assertIn(stray, self.fx.owui.files)
         self.assertIn(removed, self.fx.owui.files)
@@ -626,27 +681,69 @@ class TestOwuiDocSync(unittest.TestCase):
         self.assertNotIn("wiki_Second-Page.md", self.fx.owui.kb_contents("ecosystem-public"))
         self.assertIn(shared, self.fx.owui.files)
         self.assertEqual(self.fx.owui.kbs[other]["files"], [shared])
-        self.assertFalse([p for _m, p in self.fx.owui.requests if "delete_file=true" in p])
+        self.assertEqual(summary["unlinked_left"], {"count": 1, "files": [{"name": "wiki_Second-Page.md",
+                                                                           "id": shared}]})
+        self.assertEqual(self.writes(), [("POST", f"/api/v1/knowledge/{kb['id']}/file/remove")])
 
-    def test_sync_relinks_or_deletes_unlinked_uploads(self):
+    def test_sync_relinks_only_completed_unlinked_uploads(self):
         manifest = self.fx.build()
         home = (self.fx.bundle / "wiki_Home.md").read_bytes()
+        second = (self.fx.bundle / "wiki_Second-Page.md").read_bytes()
         relink = self.owned("wiki_Home.md", home)
+        pending = self.owned("wiki_Second-Page.md", second)
+        self.fx.owui.files[pending]["data"]["status"] = "pending"
         stale = self.owned("wiki_Gone.md", b"Source: gone\n\nA page that is no longer in the sources.\n")
-        kept = self.owned("wiki_Kept.md", b"Source: kept\n\nLinked by someone else.\n")
-        other = self.fx.owui.add_kb("other-kb")
-        self.fx.owui.kbs[other]["files"].append(kept)
         code, summary, output = self.fx.sync()
         self.assertEqual(code, 0, output)
-        self.assertEqual((summary["added"], summary["relinked"], summary["orphans_deleted"]),
-                         (len(manifest["files"]), 1, 1))
-        self.assertIn(relink, self.fx.owui.kb_by_name("ecosystem-public")["files"])
+        self.assertEqual((summary["added"], summary["relinked"]), (len(manifest["files"]), 1))
+        files = self.fx.owui.kb_by_name("ecosystem-public")["files"]
+        self.assertIn(relink, files)
+        self.assertNotIn(pending, files)
         self.assertEqual(len(self.uploads()), len(manifest["files"]) - 1)
-        self.assertNotIn(stale, self.fx.owui.files)
-        self.assertIn(kept, self.fx.owui.files)
-        self.assertEqual(self.fx.owui.kbs[other]["files"], [kept])
+        self.assertEqual(summary["unlinked_left"]["count"], 2)
+        self.assertEqual(sorted(f["id"] for f in summary["unlinked_left"]["files"]), sorted([pending, stale]))
+        self.assertIn(stale, self.fx.owui.files)
         expected = {e["name"]: (self.fx.bundle / e["name"]).read_bytes() for e in manifest["files"]}
         self.assertEqual(self.fx.owui.kb_contents("ecosystem-public"), expected)
+
+    def test_sync_reindexes_a_kept_file_whose_text_a_removed_copy_shared(self):
+        self.fx.build()
+        self.assertEqual(self.fx.sync()[0], 0)
+        kb = self.fx.owui.kb_by_name("ecosystem-public")
+        home = next(f for f in kb["files"] if self.fx.owui.files[f]["meta"]["name"] == "wiki_Home.md")
+        copy = self.fx.owui.add_file(kb["id"], "Home copy.md", self.fx.owui.files[home]["content"], user_id="u2")
+        self.fx.owui.requests.clear()
+        code, summary, output = self.fx.sync()
+        self.assertEqual(code, 0, output)
+        self.assertEqual((summary["removed"], summary["reindexed"]), (1, 1))
+        self.assertNotIn(copy, kb["files"])
+        self.assertIn(home, kb["indexed"])
+        self.assertEqual(sorted(kb["indexed"]), sorted(kb["files"]))
+        self.assertEqual(self.writes(), [("POST", f"/api/v1/knowledge/{kb['id']}/file/remove"),
+                                         ("POST", f"/api/v1/knowledge/{kb['id']}/file/update")])
+
+    def test_sync_compares_its_own_sha256_so_ui_edits_last_until_the_page_changes(self):
+        manifest = self.fx.build()
+        self.assertEqual(self.fx.sync()[0], 0)
+        kb = self.fx.owui.kb_by_name("ecosystem-public")
+        home = next(f for f in kb["files"] if self.fx.owui.files[f]["meta"]["name"] == "wiki_Home.md")
+        entry = next(e for e in manifest["files"] if e["name"] == "wiki_Home.md")
+        self.assertEqual(self.fx.owui.files[home]["meta"]["data"]["sha256"], entry["sha256"])
+        edited = b"Edited in the UI.\n"
+        self.fx.owui.files[home].update(content=edited, hash=hashlib.sha256(edited).hexdigest())
+        self.fx.owui.files[home]["meta"]["file_hash"] = hashlib.sha256(edited).hexdigest()
+        self.fx.owui.requests.clear()
+        code, summary, output = self.fx.sync()
+        self.assertEqual(code, 0, output)
+        self.assertEqual((summary["added"], summary["updated"], summary["removed"]), (0, 0, 0))
+        self.assertEqual(self.writes(), [])
+        (self.fx.wiki / "Home.md").write_text("# Home\n\nChanged at the source.\n", encoding="utf-8")
+        self.fx.commit("change Home")
+        self.fx.build()
+        code, summary, output = self.fx.sync()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(summary["updated"], 1)
+        self.assertIn(b"Changed at the source.", self.fx.owui.kb_contents("ecosystem-public")["wiki_Home.md"])
 
     def test_sync_matches_by_content_hash_when_a_file_is_renamed(self):
         manifest = self.fx.build()
@@ -707,12 +804,19 @@ class TestOwuiDocSync(unittest.TestCase):
             self.assertNotIn(TOKEN, output)
 
     def test_failures_exit_non_zero(self):
-        self.fx.build()
+        manifest = self.fx.build()
         self.fx.owui.fail = lambda method, path: path.endswith("/file/add")
         code, summary, _ = self.fx.sync()
         self.assertEqual(code, 1)
         self.assertFalse(summary["ok"])
-        self.assertEqual(self.fx.owui.files, {})
+        # The first upload could not be linked; it stays, listed, and the next run links it.
+        self.assertEqual(len(self.fx.owui.files), 1)
+        self.assertEqual(summary["unlinked_left"]["count"], 1)
+        self.fx.owui.fail = None
+        code, summary, output = self.fx.sync()
+        self.assertEqual(code, 0, output)
+        self.assertEqual((summary["relinked"], summary["added"]), (1, len(manifest["files"])))
+        self.assertEqual(len(self.fx.owui.files), len(manifest["files"]))
         (self.fx.bundle / "extra.md").write_text("x", encoding="utf-8")
         code, _summary, output = self.fx.sync()
         self.assertEqual(code, 1)

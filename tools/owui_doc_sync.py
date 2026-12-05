@@ -16,24 +16,24 @@ Each file starts with `Source: <page URL>`, and nothing else in it depends on th
 same bytes and the same sha256.
 
 `sync` makes the Knowledge base named `--kb` (default `ecosystem-public`) hold exactly the bundle's files. It creates
-the Knowledge base if no Knowledge base has that name and matches files by content (`meta.file_hash`, the sha256 of
-the uploaded bytes), not by name: content already there under another name is kept (and renamed back if this job
-uploaded it), an upload of this job that is not linked is linked again or deleted, removals run before additions, and
-new content is uploaded and linked. Removing a file only unlinks it. A file counts as this job's only if the token's
-own user uploaded it (`user_id`) and its metadata is `owner: owui-doc-sync` with this `kb`; metadata alone can be
-set by any uploader. The user id and role come from `GET /api/v1/auths/` (a session token) or
-`GET /api/v1/users/user/status` (an API key), the role else from the admin-only `/api/v1/users/default/permissions`.
-If the user id is unknown, nothing is deleted or renamed and removals only unlink. Otherwise a removed file of this
-job's is deleted only if no Knowledge base links it any more, and an unlinked one only when the role is `admin`;
-otherwise it is logged and kept. It writes no
-other Knowledge base. `--dry-run` reads and prints the plan, and writes nothing. `run` is `build` into a temporary
-folder, then `sync`. `build` replaces an existing output folder only if it holds a manifest this tool wrote, and stages
-the new bundle in a uniquely named sibling folder.
+the Knowledge base if no Knowledge base has that name and matches files by content, not by name: the sha256 of the
+bundle file that the job stores in the upload metadata (`meta.data.sha256`), else `meta.file_hash`. Content already
+there under another name is kept (and renamed back if this job uploaded it), a fully processed upload of this job
+that is not linked is linked again, removals run before additions, a kept file whose text equals a removed one's is
+indexed again, and new content is uploaded and linked. An edit made in the Open WebUI UI is overwritten only when the
+source page changes. The job never deletes a file object: removing only unlinks, and its own uploads that end up
+unlinked are listed in the summary (`unlinked_left`) for an admin to delete by hand. A file counts as this job's only
+if the token's own user uploaded it (`user_id`, read from `GET /api/v1/auths/` or `GET /api/v1/users/user/status`)
+and its metadata is `owner: owui-doc-sync` with this `kb`; metadata alone can be set by any uploader. If the user id
+is unknown, no file is relinked or renamed. It writes no other Knowledge base. `--dry-run` reads and prints the plan,
+and writes nothing. `run` is `build` into a temporary folder, then `sync`. `build` replaces an existing output folder
+only if it holds a manifest this tool wrote, and stages the new bundle in a uniquely named sibling folder. Site
+redirects are followed only to https pages under the site.
 
 The Open WebUI base URL comes from `--base-url` or `OWUI_BASE_URL`; there is no default. The API token is read from
 `--token-file` (default `/etc/owui-commander.token`) and is never printed. The last line on standard output is one JSON
-summary: `ok`, the counts `added`, `updated`, `removed`, `unchanged`, `renamed`, `relinked`, `orphans_deleted` and
-`orphans_kept`, `token_role`, `own_user_known`, and the source heads. Any failure exits 1.
+summary: `ok`, the counts `added`, `updated`, `removed`, `unchanged`, `renamed`, `relinked` and `reindexed`,
+`own_user_known`, `unlinked_left` (count and files), and the source heads. Any failure exits 1.
 
 Python standard library only. Endpoints are those of Open WebUI 0.13.4 (routers/knowledge.py and routers/files.py).
 """
@@ -98,10 +98,32 @@ def safe_name(prefix, parts):
     return f"{prefix}_{stem}.md"
 
 
+FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+
+
 def normalise_text(text):
+    """Strip trailing spaces and collapse runs of blank lines to one, but only in prose: lines inside fenced code
+    blocks (Markdown fences and the fences written for <pre>) keep their blank lines."""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    lines = [line.rstrip() for line in text.split("\n")]
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip("\n") + "\n"
+    out, fence = [], None
+    for line in text.split("\n"):
+        line = line.rstrip()
+        if fence:
+            out.append(line)
+            match = FENCE_RE.match(line)
+            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence) \
+                    and not line.strip().lstrip(fence[0]):
+                fence = None
+            continue
+        match = FENCE_RE.match(line)
+        if match:
+            fence = match.group(1)
+        elif not line and (not out or not out[-1]):
+            continue
+        out.append(line)
+    while out and not out[-1]:
+        out.pop()
+    return "\n".join(out) + "\n"
 
 
 def page_document(source_url, body):
@@ -187,10 +209,43 @@ def fetch_wiki(wiki_url, workdir, timeout):
 # ---------------------------------------------------------------- site
 
 
-def http_get(url, timeout):
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def allowed_hop(url, site_url):
+    """A site request or redirect target: under the site, with https (http only on a loopback host, for tests)."""
+    parts = urllib.parse.urlsplit(url)
+    secure = parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS)
+    return secure and under_site(url, site_url)
+
+
+class SiteRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only to another https page of the site; refuse any other origin, path or scheme."""
+
+    def __init__(self, site_url):
+        super().__init__()
+        self.site_url = site_url
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        location = headers.get("location") or headers.get("uri")
+        if location:
+            target = urllib.parse.urljoin(req.full_url, location)
+            if not allowed_hop(target, self.site_url):
+                fp.close()
+                raise SyncError(f"GET {req.full_url}: refusing a redirect to {target}, which is not under "
+                                f"{self.site_url}")
+        return super().http_error_302(req, fp, code, msg, headers)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+def http_get(url, timeout, site_url):
+    if not allowed_hop(url, site_url):
+        raise SyncError(f"refusing to fetch {url}, which is not an https page under {site_url}")
+    opener = urllib.request.build_opener(SiteRedirectHandler(site_url))
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with opener.open(request, timeout=timeout) as response:
             data = response.read(MAX_BYTES + 1)
             if len(data) > MAX_BYTES:
                 raise SyncError(f"GET {url}: more than {MAX_BYTES} bytes")
@@ -223,7 +278,7 @@ def discover_site_pages(site_url, timeout):
     """Return (method, sorted page URLs) from the sitemap, or from a crawl when the site has no sitemap."""
     for sitemap in SITEMAPS:
         url = site_url + sitemap
-        status, _type, data, _charset = http_get(url, timeout)
+        status, _type, data, _charset = http_get(url, timeout, site_url)
         if status == 404:
             continue
         if status != 200:
@@ -235,7 +290,7 @@ def discover_site_pages(site_url, timeout):
                 continue
             seen.add(current)
             if current != url:
-                status, _type, data, _charset = http_get(current, timeout)
+                status, _type, data, _charset = http_get(current, timeout, site_url)
                 if status != 200:
                     raise SyncError(f"GET {current}: HTTP {status}")
             kind, locs = xml_locs(data, current)
@@ -268,7 +323,7 @@ def crawl_site(site_url, timeout):
     pages, queue, seen = [], [site_url], {site_url}
     while queue:
         url = queue.pop(0)
-        status, content_type, data, charset = http_get(url, timeout)
+        status, content_type, data, charset = http_get(url, timeout, site_url)
         if status != 200:
             raise SyncError(f"GET {url}: HTTP {status}")
         if content_type != "text/html":
@@ -445,7 +500,7 @@ def fetch_site(site_url, timeout):
     method, urls = discover_site_pages(site_url, timeout)
     pages = []
     for url in urls:
-        status, content_type, data, charset = http_get(url, timeout)
+        status, content_type, data, charset = http_get(url, timeout, site_url)
         if status != 200:
             raise SyncError(f"GET {url}: HTTP {status}")
         if content_type != "text/html":
@@ -546,8 +601,10 @@ def load_bundle(bundle):
     if manifest.get("schema") != MANIFEST_SCHEMA or manifest.get("generator") != GENERATOR:
         raise SyncError(f"{bundle / MANIFEST}: not a {GENERATOR} bundle with schema {MANIFEST_SCHEMA}")
     entries = {}
-    for entry in manifest.get("files", []):
-        name = entry.get("name", "")
+    if not isinstance(manifest.get("files"), list) or not manifest["files"]:
+        raise SyncError(f"{bundle / MANIFEST}: no files; refusing to sync an empty bundle")
+    for entry in manifest["files"]:
+        name = entry.get("name", "") if isinstance(entry, dict) else ""
         if not NAME_RE.match(name) or name in entries or not entry.get("source_url"):
             raise SyncError(f"{bundle / MANIFEST}: bad or duplicate entry {name!r}")
         entries[name] = entry
@@ -612,41 +669,24 @@ class OpenWebUI:
             if page > 10000:
                 raise SyncError(f"GET {path}: too many pages")
 
-    def identity(self):
-        """Return (role, user id) of the token; role is 'admin', another role, 'not admin' or None, and the user id is
-        None when it cannot be told.
+    def own_user_id(self):
+        """The id of the token's user, or None when it cannot be told.
 
-        GET /api/v1/auths/ (auths.py:185-233) returns id and role, but only for a session token (get_human_user,
+        GET /api/v1/auths/ (auths.py:185-233) returns `id` but only for a session token (get_human_user,
         utils/auth.py:769-772). For an API key, GET /api/v1/users/user/status (users.py:566-577) returns the caller's
-        user record with id and role while users.enable_status is on (the default, config.py:2127), and the
-        admin-only GET /api/v1/users/default/permissions (users.py:427, get_admin_user at utils/auth.py:628-634)
-        tells admin from not admin."""
-
-        def text(value):
-            return value if isinstance(value, str) and value else None
-
-        role = user_id = None
-        try:
-            info = self.request("GET", "/api/v1/auths/")
-            if isinstance(info, dict):
-                role, user_id = text(info.get("role")), text(info.get("id"))
-        except SyncError as error:
-            if error.status not in (401, 403):
-                return None, None
-        if not user_id:
+        user record, `id` included (models/users.py:180-181), while users.enable_status is on (the default,
+        config.py:2127)."""
+        for path in ("/api/v1/auths/", "/api/v1/users/user/status"):
             try:
-                info = self.request("GET", "/api/v1/users/user/status")
-                if isinstance(info, dict):
-                    user_id, role = text(info.get("id")), role or text(info.get("role"))
-            except SyncError:
-                pass
-        if not role:
-            try:
-                self.request("GET", "/api/v1/users/default/permissions")
-                role = "admin"
+                info = self.request("GET", path)
             except SyncError as error:
-                role = "not admin" if error.status in (401, 403) else None
-        return role, user_id
+                if error.status in (401, 403):
+                    continue
+                return None
+            user_id = info.get("id") if isinstance(info, dict) else None
+            if isinstance(user_id, str) and user_id:
+                return user_id
+        return None
 
     def knowledge_bases(self):
         return self.paged("/api/v1/knowledge/")
@@ -658,6 +698,7 @@ class OpenWebUI:
         return self.paged(f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/files")
 
     def upload(self, name, data, metadata):
+        """Upload and process a file synchronously (files.py:296); return (file id, processing status)."""
         boundary = uuid.uuid4().hex
         body = b"".join([
             f"--{boundary}\r\n".encode(),
@@ -672,27 +713,25 @@ class OpenWebUI:
                               f"multipart/form-data; boundary={boundary}")
         if not isinstance(result, dict) or not result.get("id"):
             raise SyncError(f"upload of {name}: no file id in the response")
-        file_id = result["id"]
-        status = (self.request("GET", f"/api/v1/files/{urllib.parse.quote(file_id)}/process/status") or {}).get(
+        return result["id"], self.process_status(result["id"])
+
+    def process_status(self, file_id):
+        """`completed` once the file's text is extracted and indexed (files.py:663-712, retrieval.py:1669)."""
+        return (self.request("GET", f"/api/v1/files/{urllib.parse.quote(file_id)}/process/status") or {}).get(
             "status")
-        if status != "completed":
-            self.delete_file(file_id)
-            raise SyncError(f"upload of {name}: processing status is {status!r}, not 'completed'")
-        return file_id
 
     def add_file(self, kb_id, file_id):
         self.request("POST", f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/file/add", {"file_id": file_id})
 
     def unlink_file(self, kb_id, file_id):
-        """Remove a file from one Knowledge base only; the file object stays (knowledge.py:1701, delete_file=false)."""
+        """Remove a file from one Knowledge base only; the file object stays (knowledge.py:1701-1764 with
+        delete_file=false)."""
         self.request("POST", f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/file/remove?delete_file=false",
                      {"file_id": file_id})
 
-    def cleanup_files(self, kb_id, file_ids):
-        """Unlink files from kb_id; the server deletes each one only if no Knowledge base links it any more
-        (knowledge.py:2087-2125)."""
-        self.request("POST", f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/sync/cleanup",
-                     {"file_ids": list(file_ids), "dir_ids": []})
+    def reindex_file(self, kb_id, file_id):
+        """Re-index a linked file in the Knowledge base's vectors (knowledge.py:1612-1690)."""
+        self.request("POST", f"/api/v1/knowledge/{urllib.parse.quote(kb_id)}/file/update", {"file_id": file_id})
 
     def files(self):
         return self.paged("/api/v1/files/?content=false")
@@ -700,17 +739,18 @@ class OpenWebUI:
     def rename_file(self, file_id, filename):
         self.request("POST", f"/api/v1/files/{urllib.parse.quote(file_id)}/rename", {"filename": filename})
 
-    def delete_file(self, file_id):
-        """Delete a file object; Open WebUI also unlinks it from every Knowledge base (files.py:1052-1069)."""
-        self.request("DELETE", f"/api/v1/files/{urllib.parse.quote(file_id)}")
-
 
 def remote_name(item):
     return (item.get("meta") or {}).get("name") or item.get("filename") or ""
 
 
 def remote_hash(item):
-    return (item.get("meta") or {}).get("file_hash")
+    """The sha256 of the bundle file: the one this job stored in the upload metadata, else meta.file_hash (the sha256
+    of the uploaded bytes, files.py:438-461)."""
+    meta = item.get("meta") or {}
+    data = meta.get("data") or {}
+    own = data.get("sha256") if isinstance(data, dict) else None
+    return own if isinstance(own, str) and own else meta.get("file_hash")
 
 
 def ours(item, kb_name, own_id):
@@ -722,18 +762,19 @@ def ours(item, kb_name, own_id):
 
 
 def plan_sync(files, remote, orphans, kb_name, own_id):
-    """Match the bundle to the Knowledge base by content hash (meta.file_hash, the sha256 of the uploaded bytes).
+    """Match the bundle to the Knowledge base by content hash (remote_hash), not by name.
 
-    remote: files linked to the Knowledge base. orphans: files this job uploaded for it that are not linked.
-    Returns a dict: keep (names), rename and relink ((name, item)), upload (names), remove (items linked to
-    the Knowledge base that no page needs), stale (orphans no page needs), updated (names whose old file
-    with the same name is removed)."""
+    remote: files linked to the Knowledge base. orphans: files this job uploaded for it that are not linked and are
+    fully processed. Returns a dict: keep (names), rename and relink ((name, item)), upload (names), remove (items
+    linked to the Knowledge base that no page needs), reindex (kept items that share the extracted-text hash of a
+    removed item), updated (names whose old file with the same name is removed)."""
     by_hash = {}
     for item in [*remote, *orphans]:
         by_hash.setdefault(remote_hash(item), []).append(item)
     remote_ids = {item["id"] for item in remote}
     used = set()
     plan = {"keep": [], "rename": [], "relink": [], "upload": []}
+    kept = []
     for name in sorted(files):
         candidates = [item for item in by_hash.get(files[name][1]["sha256"], []) if item["id"] not in used]
         # Prefer a linked file, then one with the right name.
@@ -745,12 +786,17 @@ def plan_sync(files, remote, orphans, kb_name, own_id):
         used.add(item["id"])
         if item["id"] not in remote_ids:
             plan["relink"].append((name, item))
-        elif remote_name(item) != name and ours(item, kb_name, own_id):
+            continue
+        kept.append(item)
+        if remote_name(item) != name and ours(item, kb_name, own_id):
             plan["rename"].append((name, item))
         else:
             plan["keep"].append(name)
     plan["remove"] = [item for item in remote if item["id"] not in used]
-    plan["stale"] = [item for item in orphans if item["id"] not in used]
+    # Removing a file also deletes every vector with its extracted-text hash (knowledge.py:1751-1755), so a kept file
+    # with the same text loses its vectors and must be indexed again.
+    removed_text = {item.get("hash") for item in plan["remove"]} - {None, ""}
+    plan["reindex"] = [item for item in kept if item.get("hash") in removed_text]
     removed_names = {remote_name(item) for item in plan["remove"]}
     new = {*plan["upload"], *(name for name, _item in plan["relink"])}
     plan["updated"] = sorted(new & removed_names)
@@ -758,43 +804,39 @@ def plan_sync(files, remote, orphans, kb_name, own_id):
 
 
 def sync(client, files, kb_name, dry_run, summary):
+    """Make the Knowledge base hold exactly the bundle's files. The job never deletes a file object: removing only
+    unlinks, and its own uploads that end up unlinked are listed in the summary for an admin to purge."""
     matches = [kb for kb in client.knowledge_bases() if kb.get("name") == kb_name]
     if len(matches) > 1:
         raise SyncError(f"{len(matches)} Knowledge bases are named {kb_name!r}; refusing to choose one")
     kb_id = matches[0]["id"] if matches else None
     remote = client.knowledge_files(kb_id) if kb_id else []
     remote_ids = {item["id"] for item in remote}
-    role, own_id = client.identity()
-    orphans = [item for item in client.files() if ours(item, kb_name, own_id) and item["id"] not in remote_ids]
-    plan = plan_sync(files, remote, orphans, kb_name, own_id)
-    updated = set(plan["updated"])
-    # Only an admin token lists every Knowledge base (knowledge.py:186-193), so only then can a stray upload be
-    # known to be unlinked everywhere; otherwise, or if the role is unknown, stray uploads stay.
-    may_delete = role == "admin"
-    summary.update(kb_id=kb_id, created=False, unchanged=len(plan["keep"]) + len(plan["rename"]), renamed=0,
-                   relinked=0, orphans_deleted=0, orphans_kept=0, token_role=role or "unknown",
-                   own_user_known=bool(own_id))
+    own_id = client.own_user_id()
     if not own_id:
-        log("the token's user id is unknown: no file counts as this job's, so nothing is deleted or renamed")
-    if plan["stale"] and not may_delete:
-        log(f"keeping {len(plan['stale'])} unlinked upload(s), the token role is {role or 'unknown'}, not admin: "
-            + ", ".join(sorted(remote_name(item) for item in plan["stale"])))
-    referenced = None
+        log("the token's user id is unknown: no file counts as this job's, so none is relinked or renamed")
+    orphans = [item for item in client.files() if ours(item, kb_name, own_id) and item["id"] not in remote_ids]
+    needed = {entry["sha256"] for _data, entry in files.values()}
+    # Only a fully processed orphan has its text extracted and can be linked again; any other stays unlinked.
+    relinkable = [item for item in orphans
+                  if remote_hash(item) in needed and client.process_status(item["id"]) == "completed"]
+    plan = plan_sync(files, remote, relinkable, kb_name, own_id)
+    updated = set(plan["updated"])
+    relinked_ids = {item["id"] for _name, item in plan["relink"]}
+    left = [item for item in orphans if item["id"] not in relinked_ids]
+    summary.update(kb_id=kb_id, created=False, unchanged=len(plan["keep"]) + len(plan["rename"]), renamed=0,
+                   relinked=0, reindexed=0, own_user_known=bool(own_id),
+                   unlinked_left={"count": 0, "files": []})
 
-    def delete_if_unreferenced(item):
-        """Delete an unlinked file this job owns unless a Knowledge base still links it or the token is not admin."""
-        nonlocal referenced
-        if not may_delete or not ours(item, kb_name, own_id):
-            summary["orphans_kept"] += 1
-            return False
-        if referenced is None:
-            referenced = {f["id"] for kb in client.knowledge_bases() for f in client.knowledge_files(kb["id"])}
-        if item["id"] in referenced:
-            summary["orphans_kept"] += 1
-            log(f"kept unlinked upload {remote_name(item)} ({item['id']}): another Knowledge base links it")
-            return False
-        client.delete_file(item["id"])
-        return True
+    def leave_unlinked(name, file_id):
+        summary["unlinked_left"]["files"].append({"name": name, "id": file_id})
+        summary["unlinked_left"]["count"] += 1
+
+    for item in sorted(left, key=lambda item: (remote_name(item), item["id"])):
+        leave_unlinked(remote_name(item), item["id"])
+    if left:
+        log(f"{len(left)} upload(s) of this job are not linked; an admin may delete them: "
+            + ", ".join(sorted(remote_name(item) for item in left)))
 
     def count_new(name):
         summary["updated" if name in updated else "added"] += 1
@@ -804,13 +846,9 @@ def sync(client, files, kb_name, dry_run, summary):
         if not kb_id:
             print(f"PLAN create Knowledge base {kb_name!r}")
         for item in plan["remove"]:
-            print(f"PLAN remove {remote_name(item)} ({item.get('id')})")
-        for item in plan["stale"]:
-            if may_delete:
-                print(f"PLAN delete unlinked upload {remote_name(item)} ({item.get('id')}) if no Knowledge base "
-                      "links it")
-            else:
-                print(f"PLAN keep unlinked upload {remote_name(item)} ({item.get('id')}): token is not admin")
+            print(f"PLAN unlink {remote_name(item)} ({item.get('id')})")
+        for item in plan["reindex"]:
+            print(f"PLAN reindex {remote_name(item)} ({item.get('id')})")
         for name, item in plan["rename"]:
             print(f"PLAN rename {remote_name(item)} to {name}")
         for name, item in plan["relink"]:
@@ -819,7 +857,7 @@ def sync(client, files, kb_name, dry_run, summary):
             print(f"PLAN {'update' if name in updated else 'add'} {name}")
         new = [*plan["upload"], *(name for name, _item in plan["relink"])]
         summary.update(added=len(new) - len(updated), updated=len(updated), renamed=len(plan["rename"]),
-                       relinked=len(plan["relink"]),
+                       relinked=len(plan["relink"]), reindexed=len(plan["reindex"]),
                        removed=sum(1 for item in plan["remove"] if remote_name(item) not in updated))
         return
     if not kb_id:
@@ -832,20 +870,17 @@ def sync(client, files, kb_name, dry_run, summary):
 
     # Removals come first, so a page whose old and new files index the same text never meets
     # DUPLICATE_CONTENT (retrieval.py:1437-1441) and one failed run cannot block the next.
-    owned = [item["id"] for item in plan["remove"] if ours(item, kb_name, own_id)]
     for item in plan["remove"]:
-        if item["id"] not in owned:
-            client.unlink_file(kb_id, item["id"])
-    if owned:
-        client.cleanup_files(kb_id, owned)
-    for item in plan["remove"]:
+        client.unlink_file(kb_id, item["id"])
+        if ours(item, kb_name, own_id):
+            leave_unlinked(remote_name(item), item["id"])
         if remote_name(item) not in updated:
             summary["removed"] += 1
         log(f"removed {remote_name(item)}")
-    for item in plan["stale"]:
-        if delete_if_unreferenced(item):
-            summary["orphans_deleted"] += 1
-            log(f"deleted unlinked upload {remote_name(item)}")
+    for item in plan["reindex"]:
+        client.reindex_file(kb_id, item["id"])
+        summary["reindexed"] += 1
+        log(f"reindexed {remote_name(item)}: a removed file had the same text")
     for name, item in plan["rename"]:
         client.rename_file(item["id"], name)
         summary["renamed"] += 1
@@ -854,7 +889,7 @@ def sync(client, files, kb_name, dry_run, summary):
         try:
             client.add_file(kb_id, item["id"])
         except SyncError:
-            delete_if_unreferenced(item)
+            leave_unlinked(remote_name(item), item["id"])
             raise
         if remote_name(item) != name:
             client.rename_file(item["id"], name)
@@ -862,13 +897,15 @@ def sync(client, files, kb_name, dry_run, summary):
         count_new(name)
     for name in plan["upload"]:
         data, entry = files[name]
-        metadata = {"owner": OWNER, "kb": kb_name, "source": entry["source_url"]}
-        file_id = client.upload(name, data, metadata)
+        metadata = {"owner": OWNER, "kb": kb_name, "source": entry["source_url"], "sha256": entry["sha256"]}
+        file_id, status = client.upload(name, data, metadata)
+        if status != "completed":
+            leave_unlinked(name, file_id)
+            raise SyncError(f"upload of {name}: processing status is {status!r}, not 'completed'")
         try:
             client.add_file(kb_id, file_id)
         except SyncError:
-            # A fresh upload that failed to link is in no Knowledge base yet.
-            client.delete_file(file_id)
+            leave_unlinked(name, file_id)
             raise
         count_new(name)
 
