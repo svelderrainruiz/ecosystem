@@ -18,22 +18,24 @@ same bytes and the same sha256.
 `sync` makes the Knowledge base named `--kb` (default `ecosystem-public`) hold exactly the bundle's files. It creates
 the Knowledge base if no Knowledge base has that name and matches files by content, not by name: the sha256 of the
 bundle file that the job stores in the upload metadata (`meta.data.sha256`), else `meta.file_hash`. Content already
-there under another name is kept (and renamed back if this job uploaded it), a fully processed upload of this job
-that is not linked is linked again, removals run before additions, a kept file whose text equals a removed one's is
-indexed again, and new content is uploaded and linked. An edit made in the Open WebUI UI is overwritten only when the
+there under another name is kept under that name (the job never renames a file; such files are listed in the
+summary's `name_differs`), a fully processed upload of this job that is not linked is linked again, removals run
+before additions, a kept file whose text equals a removed one's is indexed again, and new content is uploaded and
+linked. An edit made in the Open WebUI UI is overwritten only when the
 source page changes. The job never deletes a file object: removing only unlinks, and its own uploads that end up
 unlinked are listed in the summary (`unlinked_left`) for an admin to delete by hand. A file counts as this job's only
 if the token's own user uploaded it (`user_id`, read from `GET /api/v1/auths/` or `GET /api/v1/users/user/status`)
 and its metadata is `owner: owui-doc-sync` with this `kb`; metadata alone can be set by any uploader. If the user id
-is unknown, no file is relinked or renamed. It writes no other Knowledge base. `--dry-run` reads and prints the plan,
+is unknown, no file is relinked. It writes no other Knowledge base. `--dry-run` reads and prints the plan,
 and writes nothing. `run` is `build` into a temporary folder, then `sync`. `build` replaces an existing output folder
-only if it holds a manifest this tool wrote, and stages the new bundle in a uniquely named sibling folder. Site
-redirects are followed only to https pages under the site.
+only if it holds a manifest this tool wrote, and stages the new bundle in a uniquely named sibling folder. Sitemap
+entries, links and every redirect hop must be https pages under the site, with no query or fragment and no `.` or `..`
+segment, backslash, encoded `/` or `\\`, or NUL at any level of percent-decoding.
 
 The Open WebUI base URL comes from `--base-url` or `OWUI_BASE_URL`; there is no default. The API token is read from
 `--token-file` (default `/etc/owui-commander.token`) and is never printed. The last line on standard output is one JSON
-summary: `ok`, the counts `added`, `updated`, `removed`, `unchanged`, `renamed`, `relinked` and `reindexed`,
-`own_user_known`, `unlinked_left` (count and files), and the source heads. Any failure exits 1.
+summary: `ok`, the counts `added`, `updated`, `removed`, `unchanged`, `relinked` and `reindexed`, `own_user_known`,
+`unlinked_left` and `name_differs` (count and files), and the source heads. Any failure exits 1.
 
 Python standard library only. Endpoints are those of Open WebUI 0.13.4 (routers/knowledge.py and routers/files.py).
 """
@@ -258,10 +260,36 @@ def http_get(url, timeout, site_url):
         raise SyncError(f"GET {url}: {getattr(error, 'reason', error)}") from error
 
 
+ENCODED_UNSAFE_RE = re.compile(r"%(2f|5c|00)", re.IGNORECASE)
+
+
 def under_site(url, site_url):
-    parts = urllib.parse.urlsplit(url)
-    return (urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")).startswith(site_url)
-            and not parts.query)
+    """True for a page URL of the site: same scheme and host, a path under the site's path, no query or fragment,
+    and no `.` or `..` segment, backslash, encoded `/` or `\\`, or NUL at any level of percent-decoding."""
+    try:
+        parts, site = urllib.parse.urlsplit(url), urllib.parse.urlsplit(site_url)
+    except ValueError:
+        return False
+    if parts.query or parts.fragment or "#" in url or "?" in url:
+        return False
+    if (parts.scheme.lower(), parts.netloc.lower()) != (site.scheme.lower(), site.netloc.lower()):
+        return False
+    path = parts.path
+    if not path.startswith(site.path) or not path.startswith("/"):
+        return False
+    for _ in range(5):
+        if ENCODED_UNSAFE_RE.search(path) or "\\" in path or "\x00" in path:
+            return False
+        if any(segment in (".", "..") for segment in path.split("/")):
+            return False
+        try:
+            decoded = urllib.parse.unquote(path, errors="strict")
+        except UnicodeDecodeError:
+            return False
+        if decoded == path:
+            return True
+        path = decoded
+    return False
 
 
 def xml_locs(data, url):
@@ -296,6 +324,7 @@ def discover_site_pages(site_url, timeout):
             kind, locs = xml_locs(data, current)
             for loc in locs:
                 if not under_site(loc, site_url):
+                    log(f"skipped sitemap entry {loc}: not a page under {site_url}")
                     continue
                 if kind == "sitemapindex":
                     queue.append(loc)
@@ -736,9 +765,6 @@ class OpenWebUI:
     def files(self):
         return self.paged("/api/v1/files/?content=false")
 
-    def rename_file(self, file_id, filename):
-        self.request("POST", f"/api/v1/files/{urllib.parse.quote(file_id)}/rename", {"filename": filename})
-
 
 def remote_name(item):
     return (item.get("meta") or {}).get("name") or item.get("filename") or ""
@@ -761,19 +787,21 @@ def ours(item, kb_name, own_id):
             and data.get("owner") == OWNER and data.get("kb") == kb_name)
 
 
-def plan_sync(files, remote, orphans, kb_name, own_id):
-    """Match the bundle to the Knowledge base by content hash (remote_hash), not by name.
+def plan_sync(files, remote, orphans):
+    """Match the bundle to the Knowledge base by content hash (remote_hash), not by name; the job never renames a
+    file, so a name only matters for display.
 
     remote: files linked to the Knowledge base. orphans: files this job uploaded for it that are not linked and are
-    fully processed. Returns a dict: keep (names), rename and relink ((name, item)), upload (names), remove (items
-    linked to the Knowledge base that no page needs), reindex (kept items that share the extracted-text hash of a
-    removed item), updated (names whose old file with the same name is removed)."""
+    fully processed. Returns a dict: keep (names), relink ((name, item)), upload (names), remove (items linked to the
+    Knowledge base that no page needs), reindex (kept items that share the extracted-text hash of a removed item),
+    name_differs ((name, item) kept or relinked under another name), updated (names whose old file with the same name
+    is removed)."""
     by_hash = {}
     for item in [*remote, *orphans]:
         by_hash.setdefault(remote_hash(item), []).append(item)
     remote_ids = {item["id"] for item in remote}
     used = set()
-    plan = {"keep": [], "rename": [], "relink": [], "upload": []}
+    plan = {"keep": [], "relink": [], "upload": [], "name_differs": []}
     kept = []
     for name in sorted(files):
         candidates = [item for item in by_hash.get(files[name][1]["sha256"], []) if item["id"] not in used]
@@ -784,14 +812,13 @@ def plan_sync(files, remote, orphans, kb_name, own_id):
             continue
         item = candidates[0]
         used.add(item["id"])
+        if remote_name(item) != name:
+            plan["name_differs"].append((name, item))
         if item["id"] not in remote_ids:
             plan["relink"].append((name, item))
             continue
         kept.append(item)
-        if remote_name(item) != name and ours(item, kb_name, own_id):
-            plan["rename"].append((name, item))
-        else:
-            plan["keep"].append(name)
+        plan["keep"].append(name)
     plan["remove"] = [item for item in remote if item["id"] not in used]
     # Removing a file also deletes every vector with its extracted-text hash (knowledge.py:1751-1755), so a kept file
     # with the same text loses its vectors and must be indexed again.
@@ -814,19 +841,23 @@ def sync(client, files, kb_name, dry_run, summary):
     remote_ids = {item["id"] for item in remote}
     own_id = client.own_user_id()
     if not own_id:
-        log("the token's user id is unknown: no file counts as this job's, so none is relinked or renamed")
+        log("the token's user id is unknown: no file counts as this job's, so none is relinked")
     orphans = [item for item in client.files() if ours(item, kb_name, own_id) and item["id"] not in remote_ids]
     needed = {entry["sha256"] for _data, entry in files.values()}
     # Only a fully processed orphan has its text extracted and can be linked again; any other stays unlinked.
     relinkable = [item for item in orphans
                   if remote_hash(item) in needed and client.process_status(item["id"]) == "completed"]
-    plan = plan_sync(files, remote, relinkable, kb_name, own_id)
+    plan = plan_sync(files, remote, relinkable)
     updated = set(plan["updated"])
     relinked_ids = {item["id"] for _name, item in plan["relink"]}
     left = [item for item in orphans if item["id"] not in relinked_ids]
-    summary.update(kb_id=kb_id, created=False, unchanged=len(plan["keep"]) + len(plan["rename"]), renamed=0,
-                   relinked=0, reindexed=0, own_user_known=bool(own_id),
-                   unlinked_left={"count": 0, "files": []})
+    differs = [{"page": name, "name": remote_name(item), "id": item["id"]} for name, item in plan["name_differs"]]
+    summary.update(kb_id=kb_id, created=False, unchanged=len(plan["keep"]), relinked=0, reindexed=0,
+                   own_user_known=bool(own_id), unlinked_left={"count": 0, "files": []},
+                   name_differs={"count": len(differs), "files": differs})
+    if differs:
+        log(f"{len(differs)} file(s) keep a name that differs from their page's; the job never renames: "
+            + ", ".join(f"{entry['name']} ({entry['page']})" for entry in differs))
 
     def leave_unlinked(name, file_id):
         summary["unlinked_left"]["files"].append({"name": name, "id": file_id})
@@ -849,15 +880,13 @@ def sync(client, files, kb_name, dry_run, summary):
             print(f"PLAN unlink {remote_name(item)} ({item.get('id')})")
         for item in plan["reindex"]:
             print(f"PLAN reindex {remote_name(item)} ({item.get('id')})")
-        for name, item in plan["rename"]:
-            print(f"PLAN rename {remote_name(item)} to {name}")
         for name, item in plan["relink"]:
             print(f"PLAN relink {name} ({item.get('id')})")
         for name in plan["upload"]:
             print(f"PLAN {'update' if name in updated else 'add'} {name}")
         new = [*plan["upload"], *(name for name, _item in plan["relink"])]
-        summary.update(added=len(new) - len(updated), updated=len(updated), renamed=len(plan["rename"]),
-                       relinked=len(plan["relink"]), reindexed=len(plan["reindex"]),
+        summary.update(added=len(new) - len(updated), updated=len(updated), relinked=len(plan["relink"]),
+                       reindexed=len(plan["reindex"]),
                        removed=sum(1 for item in plan["remove"] if remote_name(item) not in updated))
         return
     if not kb_id:
@@ -881,18 +910,12 @@ def sync(client, files, kb_name, dry_run, summary):
         client.reindex_file(kb_id, item["id"])
         summary["reindexed"] += 1
         log(f"reindexed {remote_name(item)}: a removed file had the same text")
-    for name, item in plan["rename"]:
-        client.rename_file(item["id"], name)
-        summary["renamed"] += 1
-        log(f"renamed {remote_name(item)} to {name}")
     for name, item in plan["relink"]:
         try:
             client.add_file(kb_id, item["id"])
         except SyncError:
             leave_unlinked(remote_name(item), item["id"])
             raise
-        if remote_name(item) != name:
-            client.rename_file(item["id"], name)
         summary["relinked"] += 1
         count_new(name)
     for name in plan["upload"]:

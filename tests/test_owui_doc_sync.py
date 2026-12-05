@@ -63,9 +63,10 @@ class FakeOpenWebUI:
     """State and request log of a fake Open WebUI 0.13.4: GET /api/v1/auths/, GET /api/v1/users/user/status,
     GET /api/v1/knowledge/, POST /api/v1/knowledge/create, GET /api/v1/knowledge/{id}/files,
     POST /api/v1/knowledge/{id}/file/add, /file/update and /file/remove?delete_file=false, POST and GET /api/v1/files/,
-    GET /api/v1/files/{id}/process/status and POST /api/v1/files/{id}/rename. It has no route that deletes a file
-    object, and refuses delete_file=true. Each Knowledge base keeps the ids of the files indexed in its vectors:
-    removing a file drops every vector with that file's text hash (knowledge.py:1751-1755)."""
+    and GET /api/v1/files/{id}/process/status. It has no route that deletes or renames a file object, records every
+    rename request in `renames` (never cleared), and refuses delete_file=true. Each Knowledge base keeps the ids of
+    the files indexed in its vectors: removing a file drops every vector with that file's text hash
+    (knowledge.py:1751-1755)."""
 
     PAGE = 2
 
@@ -73,6 +74,7 @@ class FakeOpenWebUI:
         self.kbs = {}
         self.files = {}
         self.requests = []
+        self.renames = []
         self.fail = None
         self.api_key = False
         self.user_id = "u1"
@@ -125,6 +127,8 @@ class FakeOpenWebUI:
                 query = dict(urllib.parse.parse_qsl(url.query))
                 with fake.lock:
                     fake.requests.append((method, self.path))
+                    if url.path.rstrip("/").endswith("/rename"):
+                        fake.renames.append((method, self.path))
                     if self.headers.get("Authorization") != f"Bearer {TOKEN}":
                         return self.reply(401, {"detail": "Not authenticated"})
                     if fake.fail and fake.fail(method, url.path):
@@ -183,11 +187,6 @@ class FakeOpenWebUI:
                 return 404, {"detail": "not found"}
             if method == "GET" and parts[2:] == ["process", "status"]:
                 return 200, {"status": self.files[file_id]["data"]["status"]}
-            if method == "POST" and parts[2:] == ["rename"]:
-                name = json.loads(body)["filename"]
-                self.files[file_id]["filename"] = name
-                self.files[file_id]["meta"]["name"] = name
-                return 200, self.public(file_id)
         if parts[:1] == ["knowledge"] and len(parts) >= 3 and parts[1] in self.kbs:
             kb = self.kbs[parts[1]]
             if method == "GET" and parts[2:] == ["files"]:
@@ -329,6 +328,7 @@ class TestOwuiDocSync(unittest.TestCase):
     def setUp(self):
         self.fx = Fixture()
         self.addCleanup(self.fx.close)
+        self.addCleanup(lambda: self.assertEqual(self.fx.owui.renames, [], "the job must never rename a file"))
 
     def test_build_traces_every_file_to_one_source_page(self):
         manifest = self.fx.build()
@@ -489,6 +489,8 @@ class TestOwuiDocSync(unittest.TestCase):
                            "/ecosystem-site/other-port": f"http://127.0.0.1:{port + 1}/ecosystem-site/x",
                            "/ecosystem-site/up": "/other/x", "/ecosystem-site/file": "file:///etc/hostname",
                            "/ecosystem-site/ftp": f"ftp://127.0.0.1:{port}/ecosystem-site/x",
+                           "/ecosystem-site/enc": "/ecosystem-site/%2e%2e/other/x",
+                           "/ecosystem-site/query": "/ecosystem-site/ok?x=1",
                            "/ecosystem-site/in": "/ecosystem-site/ok"}
                 if self.path in targets:
                     self.send_response(302)
@@ -507,11 +509,29 @@ class TestOwuiDocSync(unittest.TestCase):
         self.addCleanup(server.close)
         site = f"{server.url}/ecosystem-site/"
         self.assertEqual(ods.http_get(site + "in", 10, site)[0], 200)
-        for path in ("away", "other-port", "up", "file", "ftp"):
+        for path in ("away", "other-port", "up", "file", "ftp", "enc", "query"):
             with self.subTest(path=path), self.assertRaisesRegex(ods.SyncError, "refusing a redirect"):
                 ods.http_get(site + path, 10, site)
         with self.assertRaisesRegex(ods.SyncError, "refusing to fetch"):
             ods.http_get("http://elsewhere.invalid/ecosystem-site/", 10, "http://elsewhere.invalid/ecosystem-site/")
+
+    def test_under_site_refuses_encoded_traversal(self):
+        site = "https://example.github.io/ecosystem-site/"
+        for path in ("", "guide/", "guide/index.html", "a%20b/", "caf%C3%A9/", "v1.2/notes/"):
+            with self.subTest(path=path):
+                self.assertTrue(ods.under_site(site + path, site))
+        for path in ("%2e%2e/other/index.html", "%2E%2E/other/", "..%2fother/", "%2e%2E%2fother/", "a%5cb",
+                     "%252e%252e/other/", "%25252e%25252e/other/", "../other/", "./a/", "a/./b", "a/..", "%2e/a",
+                     "a\\b", "a%00b", "a%2500b", "a/%2F/b", "a?q=1", "a?", "a#frag", "a#", "%ff/", "%25ff/"):
+            with self.subTest(path=path):
+                self.assertFalse(ods.under_site(site + path, site))
+        for url in ("https://example.github.io/other/", "http://example.github.io/ecosystem-site/",
+                    "https://evil.invalid/ecosystem-site/", "https://example.github.io/ecosystem-sitex/",
+                    "https://example.github.io:444/ecosystem-site/", "//example.github.io/ecosystem-site/"):
+            with self.subTest(url=url):
+                self.assertFalse(ods.under_site(url, site))
+        loopback = "http://127.0.0.1:9/ecosystem-site/"
+        self.assertFalse(ods.under_site(loopback + "%2e%2e/x", loopback))
 
     def test_sync_refuses_an_empty_manifest(self):
         self.fx.build()
@@ -635,7 +655,9 @@ class TestOwuiDocSync(unittest.TestCase):
         code, summary, output = self.fx.sync()
         self.assertEqual(code, 0, output)
         self.assertTrue(summary["own_user_known"])
-        self.assertEqual((summary["removed"], summary["renamed"], summary["unlinked_left"]["count"]), (1, 0, 0))
+        self.assertEqual((summary["removed"], summary["unlinked_left"]["count"]), (1, 0))
+        self.assertEqual(summary["name_differs"], {"count": 1, "files": [{"page": "wiki_Home.md", "name": "Renamed.md",
+                                                                         "id": home}]})
         self.assertEqual(summary["unchanged"], len(manifest["files"]))
         self.assertEqual({f: json.dumps(self.fx.owui.files[f], default=str) for f in before}, before)
         self.assertNotIn(unneeded, self.fx.owui.kbs[kb_id]["files"])
@@ -745,19 +767,24 @@ class TestOwuiDocSync(unittest.TestCase):
         self.assertEqual(summary["updated"], 1)
         self.assertIn(b"Changed at the source.", self.fx.owui.kb_contents("ecosystem-public")["wiki_Home.md"])
 
-    def test_sync_matches_by_content_hash_when_a_file_is_renamed(self):
+    def test_sync_matches_by_content_hash_and_never_renames(self):
         manifest = self.fx.build()
         self.assertEqual(self.fx.sync()[0], 0)
+        self.assertEqual(self.fx.sync()[1]["name_differs"], {"count": 0, "files": []})
         kb = self.fx.owui.kb_by_name("ecosystem-public")
         home = next(f for f in kb["files"] if self.fx.owui.files[f]["meta"]["name"] == "wiki_Home.md")
         self.fx.owui.files[home]["meta"]["name"] = self.fx.owui.files[home]["filename"] = "Renamed in the UI.md"
-        self.fx.owui.requests.clear()
-        code, summary, output = self.fx.sync()
-        self.assertEqual(code, 0, output)
-        self.assertEqual((summary["added"], summary["removed"], summary["renamed"], summary["unchanged"]),
-                         (0, 0, 1, len(manifest["files"])))
-        self.assertEqual(self.uploads(), [])
-        self.assertEqual(self.fx.owui.files[home]["meta"]["name"], "wiki_Home.md")
+        for dry_run in (True, False):
+            self.fx.owui.requests.clear()
+            code, summary, output = self.fx.sync(*(["--dry-run"] if dry_run else []))
+            self.assertEqual(code, 0, output)
+            self.assertNotIn("rename", "\n".join(line for line in output.splitlines() if line.startswith("PLAN")))
+            self.assertEqual((summary["added"], summary["removed"], summary["unchanged"]),
+                             (0, 0, len(manifest["files"])))
+            self.assertEqual(summary["name_differs"], {"count": 1, "files": [
+                {"page": "wiki_Home.md", "name": "Renamed in the UI.md", "id": home}]})
+            self.assertEqual(self.writes(), [])
+        self.assertEqual(self.fx.owui.files[home]["meta"]["name"], "Renamed in the UI.md")
         # Content someone else put in the Knowledge base under another name counts as present.
         site_index = next(f for f in kb["files"] if self.fx.owui.files[f]["meta"]["name"] == "site_index.md")
         kb["files"].remove(site_index)
@@ -766,7 +793,7 @@ class TestOwuiDocSync(unittest.TestCase):
         self.fx.owui.requests.clear()
         code, summary, output = self.fx.sync()
         self.assertEqual(code, 0, output)
-        self.assertEqual((summary["added"], summary["removed"], summary["renamed"]), (0, 0, 0))
+        self.assertEqual((summary["added"], summary["removed"]), (0, 0))
         self.assertEqual(self.uploads(), [])
         self.assertEqual(self.fx.owui.files[copy]["meta"]["name"], "copy.md")
 

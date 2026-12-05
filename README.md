@@ -40,16 +40,20 @@ ecosystem-site (SYS-REQ-041, SYS-REQ-050).
   `manifest.json` that traces each file to its page: the page URL with the wiki commit or the site fetch time, and the
   file's sha256. The wiki's `_Sidebar`, `_Footer` and `_Header` and its non-Markdown files are left out; a site page
   keeps the text of its `<main>`, without navigation, scripts and styles; blank-line runs collapse only outside code
-  blocks. Site redirects are followed only to https pages under the site. A file changes only when its page does.
+  blocks. Sitemap entries, links and every redirect hop must be https pages under the site, with no query or
+  fragment and no `.` or `..` segment, backslash, encoded `/` or `\`, or NUL at any level of percent-decoding;
+  anything else is refused. A file changes only when its page does.
 - `sync --bundle DIR` checks that the folder holds exactly the files of its manifest (and at least one), then makes the
   Knowledge base hold exactly those files: it creates the Knowledge base if none has that name, matches files by
   content rather than by name (the sha256 of the bundle file, stored in the upload metadata, else Open WebUI's
   `file_hash`), removes what no page needs before it adds new content, indexes again a kept file whose text a removed
   file shared (Open WebUI drops the vectors of every file with that text), and links again its own fully processed
-  uploads that a failed run left unlinked. A file renamed in the UI is kept and renamed back if the job uploaded it.
+  uploads that a failed run left unlinked. The job never renames a file: a name only matters for display, so a file
+  whose content is present under another name (renamed in the UI, say) keeps that name and is listed in the
+  summary's `name_differs`; a new upload gets its page's name.
   An edit made in the UI is overwritten only when the source page changes. A file is the job's own only if the
   token's user uploaded it and its metadata names the job and this Knowledge base; metadata alone can be spoofed by
-  any uploader, and if the token's user id cannot be read, nothing is relinked or renamed. It writes no other
+  any uploader, and if the token's user id cannot be read, nothing is relinked. It writes no other
   Knowledge base. `--dry-run` prints the plan and writes nothing.
 - `run` does both, with the bundle in a temporary folder.
 
@@ -60,12 +64,12 @@ Knowledge base uses them.
 
 The Open WebUI address comes from `--base-url` or `OWUI_BASE_URL`, and the API token from `--token-file` (default
 `/etc/owui-commander.token`); the token is never printed. The last output line is a JSON summary (`added`,
-`updated`, `removed`, `unchanged`, `renamed`, `relinked`, `reindexed`, `own_user_known`, `unlinked_left` and the source
-heads); any failure exits 1.
+`updated`, `removed`, `unchanged`, `relinked`, `reindexed`, `own_user_known`, `unlinked_left`, `name_differs` and
+the source heads); any failure exits 1.
 It needs `git` on `PATH`. The endpoints are those of Open WebUI 0.13.4: `GET /api/v1/knowledge/`,
 `POST /api/v1/knowledge/create`, `GET /api/v1/knowledge/{id}/files`, `POST /api/v1/knowledge/{id}/file/add`,
 `.../file/update` and `.../file/remove?delete_file=false`, `GET` and `POST /api/v1/files/`,
-`GET /api/v1/files/{id}/process/status`, `POST /api/v1/files/{id}/rename`, and, to read the token's user id,
+`GET /api/v1/files/{id}/process/status`, and, to read the token's user id,
 `GET /api/v1/auths/` (session token) or `GET /api/v1/users/user/status` (API key; it needs `ENABLE_USER_STATUS`, on by
 default).
 `tests/test_owui_doc_sync.py` runs it against a local wiki repository, a local site and a fake Open WebUI.
