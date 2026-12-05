@@ -280,6 +280,7 @@ class SnapshotSchema(unittest.TestCase):
             ({"api": [element]}, "$.members[0].api[0]: not allowed"),
             ({"distribution": {"L0": 1, "L1": 0, "L2": 0, "L3": 0, "L4": 0}}, "$.members[0].distribution: not "),
             ({"ci": {"state": "passed", "checkRuns": 3}}, "$.members[0].ci.state: not 'unknown'"),
+            ({"ci": {"state": "unknown", "checkRuns": 4}}, "$.members[0].ci.checkRuns: not 0"),
             ({"alw": {"conclusion": "none"}}, "$.members[0].alw.conclusion: not 'unknown'"),
         ):
             self.assertInvalid(snapshot(members=[unread_member(**changes)]), at)
@@ -323,10 +324,27 @@ class SnapshotSchema(unittest.TestCase):
             self.assertValid(snapshot(members=[member(alw={"conclusion": conclusion})]))
 
     def test_built_at_is_utc_to_the_second(self):
-        for built_at in ("2026-12-05T14:00:00+01:00", "2026-12-05 13:00:00Z", "2026-12-05T13:00Z", "2026-12-05T13:00:00Z\n"):
+        for built_at in (
+            "2026-12-05T14:00:00+01:00", "2026-12-05 13:00:00Z", "2026-12-05T13:00Z",
+            "2026-12-05T13:00:00Z\n", "2026-99-99T99:99:99Z", "2026-02-29T13:00:00Z",
+            "2024-02-30T13:00:00Z", "2024-04-31T13:00:00Z", "2024-13-01T13:00:00Z",
+            "2024-12-01T24:00:00Z", "2024-12-01T13:60:00Z", "2024-12-01T13:00:60Z",
+        ):
             value = snapshot()
             value["builtAt"] = built_at
             self.assertInvalid(value, "$.builtAt: ")
+        for built_at in ("2024-02-29T13:00:00Z", "2000-02-29T13:00:00Z"):
+            value = snapshot()
+            value["builtAt"] = built_at
+            self.assertValid(value)
+
+    def test_snapshot_preserves_a_status_with_a_trailing_tab(self):
+        written = "Implemented\t"
+        value = snapshot(members=[member(rows=[
+            {"id": "LBA-REQ-001", "status": written, "normalized": "partial", "testIds": []}
+        ])])
+        self.assertValid(value)
+        self.assertEqual(value["members"][0]["rows"][0]["status"], written)
 
     def test_counts_are_non_negative_integers(self):
         for count in (True, -1, 1.5, "1", -1.0):
