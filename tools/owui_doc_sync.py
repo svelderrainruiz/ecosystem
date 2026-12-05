@@ -20,15 +20,17 @@ the Knowledge base if no Knowledge base has that name and matches files by conte
 the uploaded bytes), not by name: content already there under another name is kept (and renamed back if this job
 uploaded it), an upload of this job that is not linked is linked again or deleted, removals run before additions, and
 new content is uploaded and linked. Removing a file only unlinks it; a file this job uploaded (metadata
-`owner: owui-doc-sync`, `kb`, `source`) is then deleted only if no Knowledge base links it any more. It writes no
+`owner: owui-doc-sync`, `kb`, `source`) is then deleted only if no Knowledge base links it any more; an unlinked one
+only when the token's role is `admin` (`GET /api/v1/auths/`, else the admin-only `/api/v1/users/default/permissions`),
+otherwise it is logged and kept. It writes no
 other Knowledge base. `--dry-run` reads and prints the plan, and writes nothing. `run` is `build` into a temporary
 folder, then `sync`. `build` replaces an existing output folder only if it holds a manifest this tool wrote, and stages
 the new bundle in a uniquely named sibling folder.
 
 The Open WebUI base URL comes from `--base-url` or `OWUI_BASE_URL`; there is no default. The API token is read from
 `--token-file` (default `/etc/owui-commander.token`) and is never printed. The last line on standard output is one JSON
-summary: `ok`, the counts `added`, `updated`, `removed`, `unchanged`, `renamed`, `relinked` and `orphans_deleted`,
-and the source heads. Any failure exits 1.
+summary: `ok`, the counts `added`, `updated`, `removed`, `unchanged`, `renamed`, `relinked`, `orphans_deleted` and
+`orphans_kept`, `token_role`, and the source heads. Any failure exits 1.
 
 Python standard library only. Endpoints are those of Open WebUI 0.13.4 (routers/knowledge.py and routers/files.py).
 """
@@ -71,7 +73,9 @@ USER_AGENT = "owui-doc-sync/1 (ecosystem#64)"
 
 
 class SyncError(Exception):
-    pass
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 
 def log(message):
@@ -584,7 +588,7 @@ class OpenWebUI:
         except urllib.error.HTTPError as error:
             with error:
                 detail = error.read(500).decode("utf-8", errors="replace")
-            raise SyncError(self.redact(f"{method} {path}: HTTP {error.code}: {detail}")) from None
+            raise SyncError(self.redact(f"{method} {path}: HTTP {error.code}: {detail}"), error.code) from None
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             raise SyncError(self.redact(f"{method} {path}: {getattr(error, 'reason', error)}")) from None
         try:
@@ -604,6 +608,26 @@ class OpenWebUI:
             page += 1
             if page > 10000:
                 raise SyncError(f"GET {path}: too many pages")
+
+    def role(self):
+        """The token's role: 'admin', 'not admin', or None when it cannot be told.
+
+        GET /api/v1/auths/ (auths.py:185) returns the role but only for a session token (get_human_user,
+        utils/auth.py:769-772), so for an API key the admin-only GET /api/v1/users/default/permissions
+        (users.py:427, get_admin_user at utils/auth.py:628-634) decides."""
+        try:
+            info = self.request("GET", "/api/v1/auths/")
+            role = info.get("role") if isinstance(info, dict) else None
+            if isinstance(role, str) and role:
+                return role
+        except SyncError as error:
+            if error.status not in (401, 403):
+                return None
+        try:
+            self.request("GET", "/api/v1/users/default/permissions")
+            return "admin"
+        except SyncError as error:
+            return "not admin" if error.status in (401, 403) else None
 
     def knowledge_bases(self):
         return self.paged("/api/v1/knowledge/")
@@ -721,16 +745,27 @@ def sync(client, files, kb_name, dry_run, summary):
     orphans = [item for item in client.files() if ours(item, kb_name) and item["id"] not in remote_ids]
     plan = plan_sync(files, remote, orphans, kb_name)
     updated = set(plan["updated"])
+    role = client.role()
+    # Only an admin token lists every Knowledge base (knowledge.py:186-193), so only then can a stray upload be
+    # known to be unlinked everywhere; otherwise, or if the role is unknown, stray uploads stay.
+    may_delete = role == "admin"
     summary.update(kb_id=kb_id, created=False, unchanged=len(plan["keep"]) + len(plan["rename"]), renamed=0,
-                   relinked=0, orphans_deleted=0)
+                   relinked=0, orphans_deleted=0, orphans_kept=0, token_role=role or "unknown")
+    if plan["stale"] and not may_delete:
+        log(f"keeping {len(plan['stale'])} unlinked upload(s), the token role is {role or 'unknown'}, not admin: "
+            + ", ".join(sorted(remote_name(item) for item in plan["stale"])))
     referenced = None
 
     def delete_if_unreferenced(item):
-        """Delete an unlinked file this job owns unless a Knowledge base still links it."""
+        """Delete an unlinked file this job owns unless a Knowledge base still links it or the token is not admin."""
         nonlocal referenced
+        if not may_delete:
+            summary["orphans_kept"] += 1
+            return False
         if referenced is None:
             referenced = {f["id"] for kb in client.knowledge_bases() for f in client.knowledge_files(kb["id"])}
         if item["id"] in referenced:
+            summary["orphans_kept"] += 1
             log(f"kept unlinked upload {remote_name(item)} ({item['id']}): another Knowledge base links it")
             return False
         client.delete_file(item["id"])
@@ -746,7 +781,11 @@ def sync(client, files, kb_name, dry_run, summary):
         for item in plan["remove"]:
             print(f"PLAN remove {remote_name(item)} ({item.get('id')})")
         for item in plan["stale"]:
-            print(f"PLAN delete unlinked upload {remote_name(item)} ({item.get('id')}) if no Knowledge base links it")
+            if may_delete:
+                print(f"PLAN delete unlinked upload {remote_name(item)} ({item.get('id')}) if no Knowledge base "
+                      "links it")
+            else:
+                print(f"PLAN keep unlinked upload {remote_name(item)} ({item.get('id')}): token is not admin")
         for name, item in plan["rename"]:
             print(f"PLAN rename {remote_name(item)} to {name}")
         for name, item in plan["relink"]:
