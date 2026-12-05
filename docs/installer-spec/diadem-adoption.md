@@ -1,0 +1,96 @@
+# Program record: DIAdem adoption
+
+- Status: Proposed. Decisions D12 to D15 on [ecosystem discussion #25](https://github.com/svelderrainruiz/ecosystem/discussions/25) settle it.
+- Date: 2026-12-05.
+- Owner: the laptop commander, under the operator's grant G25 (ecosystem-ops#56).
+- Requirements: SYS-REQ-067 to SYS-REQ-074 in [syrs.md](./syrs.md), section 12.
+- Member records: LabVIEW Benchmark Actor (LBA) ADR-0097; DIAdem Reviewer Station (DRS) ADR-0017 and ADR-0018.
+
+## Context
+
+- G25 asks for a major revision of LBA and of the ecosystem. The revision brings DRS to DIAdem license holders through LBA. It also lets a reviewer see each member repository's requirements status and API confidence level.
+- DRS converts LBA captures to TDMS and lays them out in DIAdem VIEW. It runs on the operator's laptop (DRS ADR-0013). It signs nothing and gates no LBA release (DRS ADR-0016).
+- Each member writes its requirement status in its own words: LBA `Proven`, DRS `Implemented`, this SyRS `Verified`. The concentrator counts the statuses per member on the laptop (SYS-REQ-053). Nothing shows them per requirement, and nothing says how far a member's API is specified, tested or verified.
+- repo-standards-review (RSR) gives each repository a heuristic confidence. RSR calls a confidence verified only after a semantic audit by at least two independent model families, and reports the two numbers separately.
+
+## Decision
+
+1. **Entry through LBA.** LBA 3.0.0 looks for an installed 64-bit DIAdem release that DRS supports. Only when it finds one does it show two commands:
+   - open a capture in the station;
+   - review the ecosystem's requirements.
+
+   Without one, LBA 3.0.0 shows neither command and asks nothing (SYS-REQ-071).
+2. **Licensing stays with NI.** LBA only detects DIAdem; DIAdem and the NI License Manager enforce the license. No ecosystem component ships, unlocks, checks or bypasses it. None carries an NI binary, help file, manual or licensed example (SYS-REQ-071).
+3. **One pinned station.** LBA 3.0.0 carries one DRS release, named by version and SHA-256, and checks that SHA-256 before it runs the station (SYS-REQ-073).
+   - DRS keeps its own repository, its own releases and DRS ADR-0016: it reads LBA's files and writes only under its station root.
+   - Each license holder runs the station on their own machine. Their captures and the station's output stay there, and the station publishes nothing (SYS-REQ-074, DRS ADR-0017).
+4. **One snapshot schema, two builders.** The `ecosystem-requirements@1` JSON snapshot holds, per repository, the commit it was read at, every requirement row's ID, statuses and TestIDs, and the declared API with its confidence levels. It holds no requirement text.
+   - **Public builder:** each release of this repository carries a snapshot built in CI. It covers the public members that `requirements/sources.json` lists, at named commits, and its SHA-256 is in `SHA256SUMS` (SYS-REQ-067).
+   - **Local builder:** the concentrator builds a snapshot on the operator's laptop. It covers every repository in the concentrator's `requirement_sources`, private ones included, and never leaves the laptop (SYS-REQ-070). For a private repository it also leaves out the API element names, so it holds only metadata, as SYS-REQ-056 requires of the concentrator.
+
+   DRS turns a snapshot into `requirements.tdms` and shows it in a "DRS Ecosystem Review" VIEW layout (DRS ADR-0018).
+5. **One status scale** (SYS-REQ-068). Each row keeps its status as written and gets one normalized status. Matching ignores case and surrounding spaces.
+
+   | Normalized | Written as |
+   |---|---|
+   | `verified` | Verified, Proven |
+   | `partial` | Partial, Implemented |
+   | `specified` | specified, Planned, Proposed, Draft |
+   | `other` | any other value, kept verbatim |
+
+6. **API confidence level** (D12, SYS-REQ-069). The snapshot gives each declared API element one level:
+
+   | Level | Name | The element has |
+   |---|---|---|
+   | L0 | Unspecified | no traced requirement, or a traced ID that is not a row of the member's requirements table |
+   | L1 | Specified | at least one traced requirement, and every traced ID is a row of that table |
+   | L2 | Tested | L1; every traced requirement names a TestID, and every check run on the snapshot commit concluded `success`, `neutral` or `skipped` |
+   | L3 | Evidenced | L2, and every traced requirement's normalized status is `verified` |
+   | L4 | Audited | L3, and a semantic audit of the element by at least two independent model families is recorded |
+
+   - **Member level:** the member's level is the lowest level of its elements, shown with the number of elements at each level.
+   - **No surface file:** a member with no readable API surface file is `UNKNOWN`, with the reason.
+   - **Heuristic label:** every level below L4 is labelled `heuristic`, so no level below L4 is called verified, although L3 needs every traced requirement to be `verified`. Until the audit record format exists (phase 2), no element reaches L4.
+   - **RSR's number:** where RSR gives a repository a heuristic confidence, the local snapshot shows it beside the member's level, never merged into it.
+7. **The API surface file.** Each member declares its API in `docs/requirements/api-surface.csv`, with the header `ApiID,Kind,Name,ReqIDs,TestIDs`.
+   - `Kind` is one of `command`, `setting`, `mcp-tool`, `cli`, `file-format`, `http` or `library`.
+   - `ReqIDs` and `TestIDs` hold IDs separated by `;`.
+   - Phase 2 proposes the file to the RSR standard, so that the consumer kit checks it.
+8. **No DIAdem gate.** No release gate of any member needs DIAdem. A check that needs DIAdem runs by hand on a license holder's machine and is recorded without data (SYS-REQ-072).
+
+## Phases and release order
+
+| Phase | Work | Where it runs |
+|---|---|---|
+| 0, design | This record; SYS-REQ-067 to SYS-REQ-074; LBA ADR-0097 and its rows; DRS ADR-0017, ADR-0018 and their rows; D12 to D15 | the laptop commander |
+| 1, build | The public snapshot builder and its release asset | the workstation |
+| 1, build | `api-surface.csv` in each public member | the workstation |
+| 1, build | The concentrator's local snapshot | the laptop |
+| 1, build | DRS's snapshot converter, whose tests run in CI | the laptop |
+| 1, build | DRS's Ecosystem Review VIEW layout | the laptop, with DIAdem |
+| 1, build | LBA's DIAdem detection and commands | the laptop, with DIAdem |
+| 2, audit | The audit record format, proposed to RSR; L4 | the workstation |
+
+The work packages, their hosts and their checks are in the commander's private delegation plan.
+
+Release order: DRS v0.1.0, then LBA 3.0.0, which pins it, then a release of this repository. That release carries the public snapshot, and the concentrator's partner choice moves its LBA pin to 3.0.0. Each release is a deployment that needs the operator's own approval (G2).
+
+## Consequences
+
+- An LBA 3.0.0 user without DIAdem sees no new command. The version is major because the operator scoped the revision as major; no command or setting is removed.
+- Every confidence that the station shows is heuristic until phase 2 records audits.
+- A member without `api-surface.csv` shows `UNKNOWN`. The gap stays visible instead of being guessed.
+- The public snapshot names no private repository. The local snapshot names private repositories only on the operator's laptop.
+- DIAdem checks are manual, so DRS's VIEW layouts will be proven by hand, as T-015 will be (its success path is not yet verified).
+
+## Alternatives
+
+- **Make DRS a third LBA reviewer station.** Rejected: DRS ADR-0016 keeps it out of LBA's signing, and a gate on licensed software would hold every release on one machine.
+- **Download DRS on first use instead of carrying it.** Rejected: it needs the network at first use and adds a second trust path for the same bytes.
+- **Compute the levels inside DIAdem.** Rejected: one builder in CI is testable on hosted runners; DIAdem only shows the result.
+- **Use RSR's heuristic confidence as the level.** Rejected: it is RSR's own score of a whole repository, not of each API element, and RSR forbids calling it verified.
+
+## Open
+
+- D15 is the operator's, because it touches the data boundary (SYS-REQ-032, SYS-REQ-050). Until he ticks D15's first box, no release carries the public snapshot; until he ticks the second, the concentrator builds no local snapshot. Code and its tests on synthetic fixtures go ahead.
+- The developer-experience drafts DX-SYS-001 to DX-SYS-005 (ecosystem#74) stay drafts until the operator's feedback on using DIAdem and LBA. They enter the SyRS before the release of this repository.
