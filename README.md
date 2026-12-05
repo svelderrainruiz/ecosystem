@@ -43,22 +43,25 @@ ecosystem-site (SYS-REQ-041, SYS-REQ-050).
 - `sync --bundle DIR` checks that the folder holds exactly the files of its manifest, then makes the Knowledge base hold
   exactly those files: it creates the Knowledge base if none has that name, matches files by content hash rather than
   by name (a file renamed in the UI is kept and renamed back), removes what no page needs before it adds new content,
-  and links again or deletes its own uploads that a failed run left unlinked. Removing only unlinks a file; a file the
-  job uploaded is deleted only when no Knowledge base links it any more, so a file shared with another Knowledge base
-  survives. An unlinked upload is deleted only if the token's role is `admin` (only an admin token sees every
-  Knowledge base); with any other or an unknown role it is logged by name and kept. It writes no other Knowledge
-  base. `--dry-run` prints the plan and writes nothing.
+  and links again or deletes its own uploads that a failed run left unlinked. A file is the job's own only if the
+  token's user uploaded it and its metadata names the job and this Knowledge base; metadata alone can be spoofed by
+  any uploader. Removing only unlinks a file; the job's own file is deleted only when no Knowledge base links it any
+  more, so a file shared with another Knowledge base survives. An unlinked upload is deleted only if the token's role
+  is `admin` (only an admin token sees every Knowledge base); with any other or an unknown role it is logged by name
+  and kept. If the token's user id cannot be read, nothing is deleted or renamed and removals only unlink. It writes
+  no other Knowledge base. `--dry-run` prints the plan and writes nothing.
 - `run` does both, with the bundle in a temporary folder.
 
 The Open WebUI address comes from `--base-url` or `OWUI_BASE_URL`, and the API token from `--token-file` (default
 `/etc/owui-commander.token`); the token is never printed. The last output line is a JSON summary (`added`,
-`updated`, `removed`, `unchanged`, `renamed`, `relinked`, `orphans_deleted`, `orphans_kept`, `token_role` and the source
-heads); any failure exits 1.
+`updated`, `removed`, `unchanged`, `renamed`, `relinked`, `orphans_deleted`, `orphans_kept`, `token_role`,
+`own_user_known` and the source heads); any failure exits 1.
 It needs `git` on `PATH`. The endpoints are those of Open WebUI 0.13.4: `GET /api/v1/knowledge/`,
 `POST /api/v1/knowledge/create`, `GET /api/v1/knowledge/{id}/files`, `POST /api/v1/knowledge/{id}/file/add`,
 `.../file/remove?delete_file=false` and `.../sync/cleanup`, `GET` and `POST /api/v1/files/`,
 `GET /api/v1/files/{id}/process/status`, `POST /api/v1/files/{id}/rename`, `DELETE /api/v1/files/{id}`, and, to read the
-token's role, `GET /api/v1/auths/` and `GET /api/v1/users/default/permissions`.
+token's user id and role, `GET /api/v1/auths/` (session token), `GET /api/v1/users/user/status` (API key; it needs
+`ENABLE_USER_STATUS`, on by default) and `GET /api/v1/users/default/permissions`.
 `tests/test_owui_doc_sync.py` runs it against a local wiki repository, a local site and a fake Open WebUI.
 
 On the workstation, install the script as `/opt/owui-maintenance/owui-doc-sync.py` and the units of

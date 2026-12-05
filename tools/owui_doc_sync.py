@@ -19,9 +19,12 @@ same bytes and the same sha256.
 the Knowledge base if no Knowledge base has that name and matches files by content (`meta.file_hash`, the sha256 of
 the uploaded bytes), not by name: content already there under another name is kept (and renamed back if this job
 uploaded it), an upload of this job that is not linked is linked again or deleted, removals run before additions, and
-new content is uploaded and linked. Removing a file only unlinks it; a file this job uploaded (metadata
-`owner: owui-doc-sync`, `kb`, `source`) is then deleted only if no Knowledge base links it any more; an unlinked one
-only when the token's role is `admin` (`GET /api/v1/auths/`, else the admin-only `/api/v1/users/default/permissions`),
+new content is uploaded and linked. Removing a file only unlinks it. A file counts as this job's only if the token's
+own user uploaded it (`user_id`) and its metadata is `owner: owui-doc-sync` with this `kb`; metadata alone can be
+set by any uploader. The user id and role come from `GET /api/v1/auths/` (a session token) or
+`GET /api/v1/users/user/status` (an API key), the role else from the admin-only `/api/v1/users/default/permissions`.
+If the user id is unknown, nothing is deleted or renamed and removals only unlink. Otherwise a removed file of this
+job's is deleted only if no Knowledge base links it any more, and an unlinked one only when the role is `admin`;
 otherwise it is logged and kept. It writes no
 other Knowledge base. `--dry-run` reads and prints the plan, and writes nothing. `run` is `build` into a temporary
 folder, then `sync`. `build` replaces an existing output folder only if it holds a manifest this tool wrote, and stages
@@ -30,7 +33,7 @@ the new bundle in a uniquely named sibling folder.
 The Open WebUI base URL comes from `--base-url` or `OWUI_BASE_URL`; there is no default. The API token is read from
 `--token-file` (default `/etc/owui-commander.token`) and is never printed. The last line on standard output is one JSON
 summary: `ok`, the counts `added`, `updated`, `removed`, `unchanged`, `renamed`, `relinked`, `orphans_deleted` and
-`orphans_kept`, `token_role`, and the source heads. Any failure exits 1.
+`orphans_kept`, `token_role`, `own_user_known`, and the source heads. Any failure exits 1.
 
 Python standard library only. Endpoints are those of Open WebUI 0.13.4 (routers/knowledge.py and routers/files.py).
 """
@@ -609,25 +612,41 @@ class OpenWebUI:
             if page > 10000:
                 raise SyncError(f"GET {path}: too many pages")
 
-    def role(self):
-        """The token's role: 'admin', 'not admin', or None when it cannot be told.
+    def identity(self):
+        """Return (role, user id) of the token; role is 'admin', another role, 'not admin' or None, and the user id is
+        None when it cannot be told.
 
-        GET /api/v1/auths/ (auths.py:185) returns the role but only for a session token (get_human_user,
-        utils/auth.py:769-772), so for an API key the admin-only GET /api/v1/users/default/permissions
-        (users.py:427, get_admin_user at utils/auth.py:628-634) decides."""
+        GET /api/v1/auths/ (auths.py:185-233) returns id and role, but only for a session token (get_human_user,
+        utils/auth.py:769-772). For an API key, GET /api/v1/users/user/status (users.py:566-577) returns the caller's
+        user record with id and role while users.enable_status is on (the default, config.py:2127), and the
+        admin-only GET /api/v1/users/default/permissions (users.py:427, get_admin_user at utils/auth.py:628-634)
+        tells admin from not admin."""
+
+        def text(value):
+            return value if isinstance(value, str) and value else None
+
+        role = user_id = None
         try:
             info = self.request("GET", "/api/v1/auths/")
-            role = info.get("role") if isinstance(info, dict) else None
-            if isinstance(role, str) and role:
-                return role
+            if isinstance(info, dict):
+                role, user_id = text(info.get("role")), text(info.get("id"))
         except SyncError as error:
             if error.status not in (401, 403):
-                return None
-        try:
-            self.request("GET", "/api/v1/users/default/permissions")
-            return "admin"
-        except SyncError as error:
-            return "not admin" if error.status in (401, 403) else None
+                return None, None
+        if not user_id:
+            try:
+                info = self.request("GET", "/api/v1/users/user/status")
+                if isinstance(info, dict):
+                    user_id, role = text(info.get("id")), role or text(info.get("role"))
+            except SyncError:
+                pass
+        if not role:
+            try:
+                self.request("GET", "/api/v1/users/default/permissions")
+                role = "admin"
+            except SyncError as error:
+                role = "not admin" if error.status in (401, 403) else None
+        return role, user_id
 
     def knowledge_bases(self):
         return self.paged("/api/v1/knowledge/")
@@ -694,12 +713,15 @@ def remote_hash(item):
     return (item.get("meta") or {}).get("file_hash")
 
 
-def ours(item, kb_name):
+def ours(item, kb_name, own_id):
+    """True only for a file the job's own user uploaded with the job's metadata: metadata alone can be spoofed by any
+    uploader (files.py:360/459 store the client's metadata as is), so the uploader id must match too."""
     data = (item.get("meta") or {}).get("data") or {}
-    return isinstance(data, dict) and data.get("owner") == OWNER and data.get("kb") == kb_name
+    return (bool(own_id) and item.get("user_id") == own_id and isinstance(data, dict)
+            and data.get("owner") == OWNER and data.get("kb") == kb_name)
 
 
-def plan_sync(files, remote, orphans, kb_name):
+def plan_sync(files, remote, orphans, kb_name, own_id):
     """Match the bundle to the Knowledge base by content hash (meta.file_hash, the sha256 of the uploaded bytes).
 
     remote: files linked to the Knowledge base. orphans: files this job uploaded for it that are not linked.
@@ -723,7 +745,7 @@ def plan_sync(files, remote, orphans, kb_name):
         used.add(item["id"])
         if item["id"] not in remote_ids:
             plan["relink"].append((name, item))
-        elif remote_name(item) != name and ours(item, kb_name):
+        elif remote_name(item) != name and ours(item, kb_name, own_id):
             plan["rename"].append((name, item))
         else:
             plan["keep"].append(name)
@@ -742,15 +764,18 @@ def sync(client, files, kb_name, dry_run, summary):
     kb_id = matches[0]["id"] if matches else None
     remote = client.knowledge_files(kb_id) if kb_id else []
     remote_ids = {item["id"] for item in remote}
-    orphans = [item for item in client.files() if ours(item, kb_name) and item["id"] not in remote_ids]
-    plan = plan_sync(files, remote, orphans, kb_name)
+    role, own_id = client.identity()
+    orphans = [item for item in client.files() if ours(item, kb_name, own_id) and item["id"] not in remote_ids]
+    plan = plan_sync(files, remote, orphans, kb_name, own_id)
     updated = set(plan["updated"])
-    role = client.role()
     # Only an admin token lists every Knowledge base (knowledge.py:186-193), so only then can a stray upload be
     # known to be unlinked everywhere; otherwise, or if the role is unknown, stray uploads stay.
     may_delete = role == "admin"
     summary.update(kb_id=kb_id, created=False, unchanged=len(plan["keep"]) + len(plan["rename"]), renamed=0,
-                   relinked=0, orphans_deleted=0, orphans_kept=0, token_role=role or "unknown")
+                   relinked=0, orphans_deleted=0, orphans_kept=0, token_role=role or "unknown",
+                   own_user_known=bool(own_id))
+    if not own_id:
+        log("the token's user id is unknown: no file counts as this job's, so nothing is deleted or renamed")
     if plan["stale"] and not may_delete:
         log(f"keeping {len(plan['stale'])} unlinked upload(s), the token role is {role or 'unknown'}, not admin: "
             + ", ".join(sorted(remote_name(item) for item in plan["stale"])))
@@ -759,7 +784,7 @@ def sync(client, files, kb_name, dry_run, summary):
     def delete_if_unreferenced(item):
         """Delete an unlinked file this job owns unless a Knowledge base still links it or the token is not admin."""
         nonlocal referenced
-        if not may_delete:
+        if not may_delete or not ours(item, kb_name, own_id):
             summary["orphans_kept"] += 1
             return False
         if referenced is None:
@@ -807,9 +832,9 @@ def sync(client, files, kb_name, dry_run, summary):
 
     # Removals come first, so a page whose old and new files index the same text never meets
     # DUPLICATE_CONTENT (retrieval.py:1437-1441) and one failed run cannot block the next.
-    owned = [item["id"] for item in plan["remove"] if ours(item, kb_name)]
+    owned = [item["id"] for item in plan["remove"] if ours(item, kb_name, own_id)]
     for item in plan["remove"]:
-        if not ours(item, kb_name):
+        if item["id"] not in owned:
             client.unlink_file(kb_id, item["id"])
     if owned:
         client.cleanup_files(kb_id, owned)

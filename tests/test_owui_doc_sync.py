@@ -74,6 +74,8 @@ class FakeOpenWebUI:
         self.fail = None
         self.role = "admin"
         self.api_key = False
+        self.user_id = "u1"
+        self.status_enabled = True
         self.lock = threading.Lock()
 
     def add_kb(self, name):
@@ -81,9 +83,10 @@ class FakeOpenWebUI:
         self.kbs[kb_id] = {"id": kb_id, "name": name, "description": "", "files": []}
         return kb_id
 
-    def add_file(self, kb_id, name, data, metadata=None):
+    def add_file(self, kb_id, name, data, metadata=None, user_id=None):
         file_id = str(uuid.uuid4())
-        self.files[file_id] = {"id": file_id, "filename": name, "content": data, "data": {"status": "completed"},
+        self.files[file_id] = {"id": file_id, "user_id": user_id or self.user_id, "filename": name,
+                               "content": data, "data": {"status": "completed"},
                                "meta": {"name": name, "size": len(data), "file_hash": hashlib.sha256(data).hexdigest(),
                                         "data": metadata or {}}}
         if kb_id:
@@ -143,14 +146,19 @@ class FakeOpenWebUI:
 
     def public(self, file_id):
         item = self.files[file_id]
-        return {k: item[k] for k in ("id", "filename", "data", "meta")}
+        return {k: item[k] for k in ("id", "user_id", "filename", "data", "meta")}
 
     def route(self, method, path, query, body, headers):
         parts = path.strip("/").split("/")[2:]
         if method == "GET" and path == "/api/v1/auths/":
             if self.api_key:
                 return 403, {"detail": "A human session is required."}
-            return 200, {"token": TOKEN, "token_type": "Bearer", "id": "u1", "name": "t", "role": self.role}
+            return 200, {"token": TOKEN, "token_type": "Bearer", "id": self.user_id, "name": "t",
+                         "role": self.role}
+        if method == "GET" and path == "/api/v1/users/user/status":
+            if not self.status_enabled:
+                return 403, {"detail": "action prohibited"}
+            return 200, {"id": self.user_id, "email": "t@example.invalid", "name": "t", "role": self.role}
         if method == "GET" and path == "/api/v1/users/default/permissions":
             return (200, {"workspace": {}}) if self.role == "admin" else (401, {"detail": "access prohibited"})
         if method == "GET" and path == "/api/v1/knowledge/":
@@ -518,35 +526,87 @@ class TestOwuiDocSync(unittest.TestCase):
                          other_before)
         self.assertFalse([p for _m, p in self.fx.owui.requests if other in p or other_file in p])
 
-    def owned(self, name, data):
+    def owned(self, name, data, user_id=None):
         return self.fx.owui.add_file(None, name, data, {"owner": "owui-doc-sync", "kb": "ecosystem-public",
-                                                        "source": "https://example.invalid/" + name})
+                                                        "source": "https://example.invalid/" + name}, user_id)
 
     def uploads(self):
         return [p for m, p in self.fx.owui.requests
                 if m == "POST" and urllib.parse.urlsplit(p).path == "/api/v1/files/"]
 
+    def writes(self):
+        return [(m, urllib.parse.urlsplit(p).path) for m, p in self.fx.owui.requests if m != "GET"]
+
     def test_sync_keeps_stray_uploads_unless_the_token_is_admin(self):
         self.fx.build()
         self.assertEqual(self.fx.sync()[0], 0)
-        cases = [("user", False, None, "user", False), ("user", True, None, "not admin", False),
-                 ("admin", True, None, "admin", True), ("admin", False, "/api/v1/auths/", "unknown", False)]
-        for role, api_key, failing, reported, deleted in cases:
-            with self.subTest(role=role, api_key=api_key, failing=failing):
-                self.fx.owui.role, self.fx.owui.api_key = role, api_key
+        # (role, API key, users.enable_status, failing path, reported role, own id known, deleted)
+        cases = [("user", False, True, None, "user", True, False), ("user", True, True, None, "user", True, False),
+                 ("user", True, False, None, "not admin", False, False),
+                 ("admin", False, True, None, "admin", True, True), ("admin", True, True, None, "admin", True, True),
+                 ("admin", True, False, None, "admin", False, False),
+                 ("admin", False, True, "/api/v1/auths/", "unknown", False, False)]
+        for role, api_key, status, failing, reported, known, deleted in cases:
+            with self.subTest(role=role, api_key=api_key, status=status, failing=failing):
+                self.fx.owui.role, self.fx.owui.api_key, self.fx.owui.status_enabled = role, api_key, status
                 self.fx.owui.fail = (lambda m, p, failing=failing: p == failing) if failing else None
                 stray = self.owned("wiki_Stray.md", b"Source: stray\n\nNo page needs this.\n")
                 code, summary, output = self.fx.sync()
                 self.assertEqual(code, 0, output)
-                self.assertEqual(summary["token_role"], reported)
+                self.assertEqual((summary["token_role"], summary["own_user_known"]), (reported, known))
                 self.assertEqual(stray not in self.fx.owui.files, deleted)
                 self.assertEqual((summary["orphans_deleted"], summary["orphans_kept"]),
-                                 (int(deleted), int(not deleted)))
+                                 (int(deleted), int(not deleted and known)))
                 if not deleted:
+                    self.fx.owui.delete(stray)
+                if not deleted and known:
                     self.assertIn("keeping 1 unlinked upload(s)", output)
                     self.assertIn("wiki_Stray.md", output)
-                    self.fx.owui.delete(stray)
                 self.assertNotIn(TOKEN, output)
+
+    def test_sync_never_touches_a_file_of_another_user_with_spoofed_metadata(self):
+        manifest = self.fx.build()
+        self.assertEqual(self.fx.sync()[0], 0)
+        kb_id = self.fx.owui.kb_by_name("ecosystem-public")["id"]
+        stray = self.owned("wiki_Stray.md", b"Source: stray\n\nNo page needs this.\n", "u2")
+        unneeded = self.owned("wiki_Gone.md", b"Source: gone\n\nNo page needs this either.\n", "u2")
+        self.fx.owui.kbs[kb_id]["files"].append(unneeded)
+        home = next(f for f in self.fx.owui.kbs[kb_id]["files"]
+                    if self.fx.owui.files[f]["meta"]["name"] == "wiki_Home.md")
+        self.fx.owui.files[home]["user_id"] = "u2"
+        self.fx.owui.files[home]["filename"] = self.fx.owui.files[home]["meta"]["name"] = "Renamed.md"
+        before = {f: json.dumps(self.fx.owui.files[f], default=str) for f in (stray, unneeded, home)}
+        self.fx.owui.requests.clear()
+        code, summary, output = self.fx.sync()
+        self.assertEqual(code, 0, output)
+        self.assertEqual((summary["token_role"], summary["own_user_known"]), ("admin", True))
+        self.assertEqual((summary["removed"], summary["renamed"], summary["orphans_deleted"]), (1, 0, 0))
+        self.assertEqual(summary["unchanged"], len(manifest["files"]))
+        self.assertEqual({f: json.dumps(self.fx.owui.files[f], default=str) for f in before}, before)
+        self.assertNotIn(unneeded, self.fx.owui.kbs[kb_id]["files"])
+        self.assertEqual(self.writes(), [("POST", f"/api/v1/knowledge/{kb_id}/file/remove")])
+
+    def test_sync_deletes_nothing_when_its_user_id_is_unknown(self):
+        self.fx.build()
+        self.assertEqual(self.fx.sync()[0], 0)
+        self.fx.owui.api_key, self.fx.owui.status_enabled = True, False
+        stray = self.owned("wiki_Stray.md", b"Source: stray\n\nNo page needs this.\n")
+        kb_id = self.fx.owui.kb_by_name("ecosystem-public")["id"]
+        (self.fx.wiki / "Second-Page.md").unlink()
+        self.fx.commit("remove Second-Page")
+        self.fx.build()
+        removed = next(f for f in self.fx.owui.kbs[kb_id]["files"]
+                       if self.fx.owui.files[f]["meta"]["name"] == "wiki_Second-Page.md")
+        self.fx.owui.requests.clear()
+        code, summary, output = self.fx.sync()
+        self.assertEqual(code, 0, output)
+        self.assertEqual((summary["token_role"], summary["own_user_known"]), ("admin", False))
+        self.assertEqual((summary["removed"], summary["orphans_deleted"]), (1, 0))
+        self.assertIn("user id is unknown", output)
+        self.assertIn(stray, self.fx.owui.files)
+        self.assertIn(removed, self.fx.owui.files)
+        self.assertNotIn(removed, self.fx.owui.kbs[kb_id]["files"])
+        self.assertEqual(self.writes(), [("POST", f"/api/v1/knowledge/{kb_id}/file/remove")])
 
     def test_sync_never_deletes_a_file_another_knowledge_base_links(self):
         self.fx.build()
