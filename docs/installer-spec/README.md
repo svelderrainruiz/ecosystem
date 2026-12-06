@@ -16,6 +16,7 @@ Specification only (issue #48). No installer code, no build script and no extens
 |------|---------|
 | [syrs.md](./syrs.md) | System requirements `SYS-REQ-NNN` of the ecosystem as a whole (ecosystem-control#480): members, hosts and CI, releases, site, personas, zero-overage goal; `CodeRef` traces to `INST-REQ`. Draft. |
 | [diadem-adoption.md](./diadem-adoption.md) | Program record of the DIAdem adoption (grant G25): the requirements snapshot, the API confidence levels L0 to L4, and the release order; section 12 of the SyRS. Proposed. |
+| [api-surface.csv](../requirements/api-surface.csv) | The API surface of this repository: one row per public command-line element of the concentrator, its installer and the Ecosystem Runner installer, traced only to rows of [syrs.md](./syrs.md); an element with no supported trace stays untraced. Checked by `python -m tools.requirements_snapshot --check-surface docs/requirements/api-surface.csv docs/installer-spec/syrs.md`. |
 | [decisions.md](./decisions.md) | Decision register `D-R<round>-<n>` plus D17 from ecosystem-control#480, with the changes between rounds flagged. |
 | [srs.md](./srs.md) | Requirements `INST-REQ-NNN`: one testable sentence, rationale, priority, method, test case. |
 | [architecture.md](./architecture.md) | Context, building blocks, install flow with the elevation moment, trust chain, data boundary, update, rollback, repair and uninstall flows, the extension's role. |
