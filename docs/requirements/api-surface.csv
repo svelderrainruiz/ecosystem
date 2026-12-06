@@ -1,0 +1,42 @@
+ApiID,Kind,Name,ReqIDs,TestIDs
+concentrator.cli,cli,python -m concentrator command-line entrypoint,SYS-REQ-054;SYS-REQ-056,
+concentrator.cli.version,cli,python -m concentrator --version,,
+concentrator.cli.status,cli,python -m concentrator status,SYS-REQ-053;SYS-REQ-054;SYS-REQ-056;SYS-REQ-060,
+concentrator.cli.status.json,cli,python -m concentrator status --json,SYS-REQ-054;SYS-REQ-056;SYS-REQ-060,
+concentrator.cli.status.html,cli,python -m concentrator status --html PATH,SYS-REQ-056;SYS-REQ-060,
+concentrator.cli.serve,cli,python -m concentrator serve,SYS-REQ-054;SYS-REQ-055;SYS-REQ-056;SYS-REQ-060,
+concentrator.cli.serve.port,cli,python -m concentrator serve --port N,,
+concentrator.cli.stop,cli,python -m concentrator stop,SYS-REQ-057,
+concentrator.cli.shortcuts,cli,python -m concentrator shortcuts,SYS-REQ-051;SYS-REQ-052;SYS-REQ-057;SYS-REQ-058,
+concentrator.cli.shortcuts.remove,cli,python -m concentrator shortcuts --remove,SYS-REQ-052;SYS-REQ-057;SYS-REQ-066,
+concentrator.cli.sandbox,cli,python -m concentrator sandbox,SYS-REQ-051;SYS-REQ-059;SYS-REQ-066,
+concentrator.cli.persona,cli,python -m concentrator persona,SYS-REQ-058;SYS-REQ-059;SYS-REQ-066,
+concentrator.cli.persona.no-pause,cli,python -m concentrator persona --no-pause,,
+concentrator.cli.canonical,cli,python -m concentrator canonical --run DIR --verdict FILE --dett-events FILE,SYS-REQ-066,
+concentrator.cli.canonical.utc-offset,cli,python -m concentrator canonical --utc-offset +HH:MM,,
+concentrator.launcher,cli,ecosystem-status.cmd command-line launcher,SYS-REQ-054;SYS-REQ-057,
+concentrator.installer,cli,concentrator-installer.exe full per-user installer,SYS-REQ-052;SYS-REQ-057,
+concentrator.installer.silent,cli,concentrator-installer.exe /S silent full install,SYS-REQ-057,
+concentrator.installer.dir,cli,concentrator-installer.exe /D=<folder> custom install directory,,
+concentrator.installer.partner,cli,concentrator-installer.exe [/S] /PARTNER partner VS Code extension install,SYS-REQ-061;SYS-REQ-062;SYS-REQ-063,
+concentrator.uninstaller,cli,concentrator uninstall.exe [/S] per-user uninstaller,SYS-REQ-057;SYS-REQ-066,
+installer.cli,cli,installer.exe Ecosystem Runner installer entrypoint,SYS-REQ-048,INST-TC-029;INST-TC-030;INST-TC-031
+installer.cli.silent,cli,installer.exe /S silent installation mode,,INST-TC-022;INST-TC-024
+installer.cli.dir,cli,installer.exe /D=<folder> custom installation directory,,
+installer.cli.ncrc,cli,installer.exe /NCRC skip installer integrity check,,
+installer.cli.signer,cli,installer.exe /SIGNER=<64-hex> published signer fingerprint,,INST-TC-001;INST-TC-002;INST-TC-003;INST-TC-059
+installer.cli.mode,cli,installer.exe /MODE=<local|github|gitlab> runner mode,SYS-REQ-048,INST-TC-018;INST-TC-029;INST-TC-030;INST-TC-031
+installer.cli.install_dir,cli,installer.exe /INSTALL_DIR=<path> runner install folder,,INST-TC-018
+installer.cli.work_dir,cli,installer.exe /WORK_DIR=<path> runner work folder,,INST-TC-018
+installer.cli.github_url,cli,installer.exe /GITHUB_URL=<https-url> GitHub forge address,,INST-TC-018
+installer.cli.gitlab_url,cli,installer.exe /GITLAB_URL=<https-url> GitLab forge address,,INST-TC-018
+installer.cli.partner_id,cli,installer.exe /PARTNER_ID=<text> partner or organisation ID,,INST-TC-018
+installer.cli.allow_list,cli,installer.exe /ALLOW_LIST=<list> comma-separated allow-list,,INST-TC-018
+installer.cli.http_proxy,cli,installer.exe /HTTP_PROXY=<url> proxy address,,INST-TC-018
+installer.cli.dns_servers,cli,installer.exe /DNS_SERVERS=<list> comma-separated DNS servers,,INST-TC-018
+installer.cli.labview_version,cli,installer.exe /LABVIEW_VERSION=<text> LabVIEW version,,INST-TC-018
+installer.cli.image_variant,cli,installer.exe /IMAGE_VARIANT=<windows|linux> NI docker image container type,,INST-TC-018;INST-TC-021;INST-TC-058
+installer.cli.image_year,cli,installer.exe /IMAGE_YEAR=<version> NI docker image version,,INST-TC-018;INST-TC-021
+installer.cli.ni_licence_held,cli,installer.exe /NI_LICENCE_HELD=<yes|no> NI development licence confirmation,,INST-TC-016;INST-TC-017;INST-TC-018
+installer.cli.engine_licence_accepted,cli,installer.exe /ENGINE_LICENCE_ACCEPTED=<yes|no> container engine licence acceptance,,INST-TC-016;INST-TC-018
+installer.uninstaller,cli,installer uninstall.exe [/S] [_?=<folder>] Ecosystem Runner uninstaller,,INST-TC-038;INST-TC-039;INST-TC-054;INST-TC-060
