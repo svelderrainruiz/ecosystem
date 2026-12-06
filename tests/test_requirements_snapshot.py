@@ -282,16 +282,36 @@ class RequirementsSnapshotTest(unittest.TestCase):
                     {"id": "DEMO-REQ-2", "status": "Planned", "normalized": "specified", "testIds": ["T-2"]},
                 ])
 
-    def test_fenced_examples_cannot_supply_or_duplicate_requirement_evidence(self):
+    def test_non_table_examples_cannot_supply_or_duplicate_requirement_evidence(self):
         example = "| ReqID | Status | TestID |\n| --- | --- | --- |\n| DEMO-REQ-1 | Proven | T-1 |\n"
-        for opening, closing in [("```markdown", "```"), ("~~~markdown", "~~~~"),
-                                 ("   ````text", "   ````")]:
+        examples = [
+            f"{opening}\n{example}{closing}\n"
+            for opening, closing in [("```markdown", "```"), ("~~~markdown", "~~~~"),
+                                     ("   ````text", "   ````")]
+        ] + [
+            "".join(indent + line + "\n" for line in example.splitlines())
+            for indent in ["    ", "\t", "   \t"]
+        ] + [
+            example.replace("| --- | --- | --- |\n", delimiter)
+            for delimiter in ["", "\n| --- | --- | --- |\n", "| --- | --- |\n",
+                              "| --- | --- | --- | --- |\n", "| --- | invalid | --- |\n",
+                              "    | --- | --- | --- |\n"]
+        ] + [
+            f"{opening}\n\n{example}\n{closing}\n"
+            for opening, closing in [("<!--", "-->"), ("<pre>", "</pre>"), ("<SCRIPT>", "</SCRIPT>"),
+                                     ("<style>", "</style>"), ("<?instruction", "?>"),
+                                     ("<!DECLARATION", ">"), ("<![CDATA[", "]]>")]
+        ] + [
+            f"{opening}\n{example}{closing}\n"
+            for opening, closing in [("<div>", "</div>"), ('<custom title="a > b">', "</custom>")]
+        ]
+        for non_table in examples:
             for actual_id, level in [("DEMO-REQ-1", "L1"), ("DEMO-REQ-2", "L0")]:
-                with self.subTest(opening=opening, actual_id=actual_id):
+                with self.subTest(non_table=non_table, actual_id=actual_id):
                     client = StubGitHub()
                     original_text = client.text
                     actual = example.replace("DEMO-REQ-1", actual_id).replace("Proven | T-1", "Planned | -")
-                    text = f"{opening}\n{example}{closing}\n\n{actual}"
+                    text = non_table + "\n" + actual
                     declaration = sources("L3")
                     declaration["members"][0]["tables"][0]["format"] = "markdown"
                     with patch.object(client, "text", side_effect=lambda repo, path, commit:
@@ -300,6 +320,27 @@ class RequirementsSnapshotTest(unittest.TestCase):
                     self.assertEqual(member["level"], level)
                     self.assertEqual([row["id"] for row in member["rows"]], [actual_id])
                     self.assertEqual(member["rows"][0]["testIds"], [])
+
+    def test_markdown_delimiter_and_indentation_rules_preserve_real_table_rows(self):
+        table = {"format": "markdown", "columns": {"id": "ID", "status": "Status", "testIds": "TestID"}}
+        header = "| ID | Status | TestID |\n"
+        row = "| DEMO-REQ-1 | Proven | T-1 |\n"
+        for indent in ["", "   "]:
+            for body_indent in ["", "    ", "\t"]:
+                text = indent + header + indent + "| :- | -: | :-: |\n" + body_indent + row
+                with self.subTest(indent=indent, body_indent=body_indent):
+                    self.assertEqual(requirements(text, table, status_map(self.scale)), [
+                        {"id": "DEMO-REQ-1", "status": "Proven", "normalized": "verified", "testIds": ["T-1"]},
+                    ])
+        for delimiter in ["", "\n|---|---|---|\n", "|---|---|\n", "|---|invalid|---|\n"]:
+            with self.subTest(delimiter=delimiter):
+                with self.assertRaisesRegex(SnapshotError, "no declared header"):
+                    requirements(header + delimiter + row, table, status_map(self.scale))
+        with self.assertRaisesRegex(SnapshotError, "invalid reqId"):
+            requirements(header + "|---|---|---|\n" + row + "|---|---|---|\n", table, status_map(self.scale))
+        text = "A paragraph\n<custom>\n" + header + "|---|---|---|\n" + row
+        self.assertEqual(len(requirements(text, table, status_map(self.scale))), 1,
+                         "a complete custom tag cannot interrupt a paragraph")
 
     def test_fences_require_matching_length_kind_and_bare_closing_line(self):
         table = {"format": "markdown", "columns": {"id": "ID", "status": "Status", "testIds": "TestID"}}

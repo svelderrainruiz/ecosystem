@@ -89,8 +89,11 @@ non-public or outside the allowlist.
 
 `python -m tools.requirements_snapshot --check-surface API_CSV REQUIREMENTS_TABLE` checks one local surface
 against a CSV or Markdown requirements table without network access. The table uses `ReqID` (CSV) or `ID`
-(Markdown), `Status` and `TestID` columns. Markdown tables inside fenced code examples are not requirement
-evidence; an unclosed fence excludes the rest of that document.
+(Markdown), `Status` and `TestID` columns. Markdown headers need an immediately following delimiter row with
+the same cell count. Fenced or indented code and raw HTML blocks are not requirement evidence; unclosed
+literal blocks exclude the remaining content. Indented body rows of an already-open table remain rows.
+These block and delimiter rules follow the [GFM specification](https://github.github.com/gfm/); this is a
+requirements-table reader, not a general Markdown renderer.
 
 Missing or malformed member data stays explicitly unknown. Absent, pending or unreadable CI evidence cannot
 raise an element above L1. A failed `alw-judge` run counts against L2 like any other failed check, but its

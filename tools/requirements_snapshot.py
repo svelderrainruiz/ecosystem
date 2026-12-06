@@ -32,6 +32,25 @@ LEVELS = ("L0", "L1", "L2", "L3", "L4")
 SUCCESS = {"success", "neutral", "skipped"}
 CONCLUSIONS = set(SCHEMA["$defs"]["alw"]["properties"]["conclusion"]["enum"]) - {"none", "unknown", "pending"}
 MAX_RESPONSE = 16 * 1024 * 1024
+HTML_BLOCK_TAGS = (
+    "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|"
+    "dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|"
+    "iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|section|source|"
+    "summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul"
+)
+HTML_BLOCKS = (
+    (r"(?i)^ {0,3}<(?:script|pre|style)(?:\s|>|$)", r"(?i)</(?:script|pre|style)>"),
+    (r"^ {0,3}<!--", r"-->"),
+    (r"^ {0,3}<\?", r"\?>"),
+    (r"^ {0,3}<![A-Z]", r">"),
+    (r"^ {0,3}<!\[CDATA\[", r"\]\]>"),
+    (rf"(?i)^ {{0,3}}</?(?:{HTML_BLOCK_TAGS})(?:\s|/?>|$)", r"^[ \t]*$"),
+)
+HTML_COMPLETE_TAG = (
+    r"""^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*"""
+    r"""(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*/?>"""
+    r"""|</[A-Za-z][A-Za-z0-9-]*\s*>)[ \t]*$"""
+)
 
 
 class SnapshotError(ValueError):
@@ -122,8 +141,16 @@ def table_rows(text, format_name, columns):
         return
     if format_name != "markdown":
         raise TableError("unsupported requirements table format")
-    header, found, fence = None, False, None
-    for line in text.splitlines():
+    header, found, fence, html_end, paragraph = None, False, None, None, False
+    lines = text.splitlines()
+    delimiter_line = -1
+    for index, line in enumerate(lines):
+        if index == delimiter_line:
+            continue
+        if html_end is not None:
+            if re.search(html_end, line):
+                html_end = None
+            continue
         match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
         if fence is not None:
             if (match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence)
@@ -131,27 +158,39 @@ def table_rows(text, format_name, columns):
                 fence = None
             continue
         if match and (match.group(1)[0] == "~" or "`" not in match.group(2)):
-            header, fence = None, match.group(1)
+            header, fence, paragraph = None, match.group(1), False
+            continue
+        end = next((end for start, end in HTML_BLOCKS if re.match(start, line)), None)
+        if end is None and not paragraph and re.fullmatch(HTML_COMPLETE_TAG, line):
+            end = r"^[ \t]*$"
+        if end is not None:
+            header, paragraph = None, False
+            html_end = None if re.search(end, line) else end
             continue
         cells = markdown_cells(line)
         # A body row may contain just one bare cell; blank lines and new blocks end the table.
         if not line.strip() or re.match(
-            r"^\s{0,3}(?:#{1,6}(?:\s|$)|>|`{3,}|~{3,}|(?:[-+*]|\d+[.)])(?:\s|$)|<|(?:[-*_][ \t]*){3,}$)",
+            r"^ {0,3}(?:#{1,6}(?:\s|$)|>|`{3,}|~{3,}|(?:[-+*]|\d+[.)])(?:\s|$)|(?:[-*_][ \t]*){3,}$)",
             line,
         ):
-            header = None
+            header, paragraph = None, False
             continue
-        if set(columns).issubset(cells):
-            if len(set(cells)) != len(cells):
-                raise TableError("requirements table has duplicate columns")
-            header, found = cells, True
-        elif header is not None:
-            if cells and all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells):
-                continue
+        if header is not None:
             if len(cells) > len(header):
                 raise TableError("requirements table has a malformed Markdown row")
             cells.extend([""] * (len(header) - len(cells)))
             yield dict(zip(header, cells))
+        elif not line.expandtabs(4).startswith("    "):
+            if set(columns).issubset(cells) and index + 1 < len(lines):
+                following = lines[index + 1]
+                delimiter = markdown_cells(following)
+                if (not following.expandtabs(4).startswith("    ") and len(delimiter) == len(cells)
+                        and all(re.fullmatch(r":?-+:?", cell) for cell in delimiter)):
+                    if len(set(cells)) != len(cells):
+                        raise TableError("requirements table has duplicate columns")
+                    header, found, paragraph, delimiter_line = cells, True, False, index + 1
+                    continue
+            paragraph = True
     if not found:
         raise TableError("requirements table has no declared header")
 
