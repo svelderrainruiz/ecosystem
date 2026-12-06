@@ -1,0 +1,459 @@
+{
+  "builder": {
+    "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "repository": "svelderrainruiz/ecosystem"
+  },
+  "builtAt": "<now>",
+  "members": [
+    {
+      "alw": {
+        "conclusion": "none"
+      },
+      "api": [
+        {
+          "id": "command.zero",
+          "kind": "command",
+          "level": "L0",
+          "name": "Public zero",
+          "reqIds": [
+            "DEMO-REQ-404"
+          ],
+          "testIds": []
+        }
+      ],
+      "ci": {
+        "checkRuns": 1,
+        "state": "passed"
+      },
+      "commit": "1111111111111111111111111111111111111111",
+      "distribution": {
+        "L0": 1,
+        "L1": 0,
+        "L2": 0,
+        "L3": 0,
+        "L4": 0
+      },
+      "label": "heuristic",
+      "level": "L0",
+      "repository": "fixture/L0",
+      "rows": [
+        {
+          "id": "DEMO-REQ-1",
+          "normalized": "verified",
+          "status": "Proven",
+          "testIds": [
+            "T-1"
+          ]
+        },
+        {
+          "id": "DEMO-REQ-2",
+          "normalized": "specified",
+          "status": "Planned",
+          "testIds": []
+        },
+        {
+          "id": "DEMO-REQ-3",
+          "normalized": "partial",
+          "status": "Implemented",
+          "testIds": [
+            "T-3"
+          ]
+        },
+        {
+          "id": "DEMO-REQ-4",
+          "normalized": "other",
+          "status": "Retired",
+          "testIds": []
+        }
+      ],
+      "state": "read",
+      "tables": [
+        {
+          "format": "csv",
+          "path": "docs/requirements.csv"
+        }
+      ],
+      "visibility": "public"
+    },
+    {
+      "alw": {
+        "conclusion": "none"
+      },
+      "api": [
+        {
+          "id": "command.one",
+          "kind": "command",
+          "level": "L1",
+          "name": "Public one",
+          "reqIds": [
+            "DEMO-REQ-2"
+          ],
+          "testIds": []
+        }
+      ],
+      "ci": {
+        "checkRuns": 1,
+        "state": "passed"
+      },
+      "commit": "1111111111111111111111111111111111111111",
+      "distribution": {
+        "L0": 0,
+        "L1": 1,
+        "L2": 0,
+        "L3": 0,
+        "L4": 0
+      },
+      "label": "heuristic",
+      "level": "L1",
+      "repository": "fixture/L1",
+      "rows": [
+        {
+          "id": "DEMO-REQ-1",
+          "normalized": "verified",
+          "status": "Proven",
+          "testIds": [
+            "T-1"
+          ]
+        },
+        {
+          "id": "DEMO-REQ-2",
+          "normalized": "specified",
+          "status": "Planned",
+          "testIds": []
+        },
+        {
+          "id": "DEMO-REQ-3",
+          "normalized": "partial",
+          "status": "Implemented",
+          "testIds": [
+            "T-3"
+          ]
+        },
+        {
+          "id": "DEMO-REQ-4",
+          "normalized": "other",
+          "status": "Retired",
+          "testIds": []
+        }
+      ],
+      "state": "read",
+      "tables": [
+        {
+          "format": "csv",
+          "path": "docs/requirements.csv"
+        }
+      ],
+      "visibility": "public"
+    },
+    {
+      "alw": {
+        "conclusion": "none"
+      },
+      "api": [
+        {
+          "id": "command.two",
+          "kind": "command",
+          "level": "L2",
+          "name": "Public two",
+          "reqIds": [
+            "DEMO-REQ-3"
+          ],
+          "testIds": [
+            "T-3"
+          ]
+        }
+      ],
+      "ci": {
+        "checkRuns": 1,
+        "state": "passed"
+      },
+      "commit": "1111111111111111111111111111111111111111",
+      "distribution": {
+        "L0": 0,
+        "L1": 0,
+        "L2": 1,
+        "L3": 0,
+        "L4": 0
+      },
+      "label": "heuristic",
+      "level": "L2",
+      "repository": "fixture/L2",
+      "rows": [
+        {
+          "id": "DEMO-REQ-1",
+          "normalized": "verified",
+          "status": "Proven",
+          "testIds": [
+            "T-1"
+          ]
+        },
+        {
+          "id": "DEMO-REQ-2",
+          "normalized": "specified",
+          "status": "Planned",
+          "testIds": []
+        },
+        {
+          "id": "DEMO-REQ-3",
+          "normalized": "partial",
+          "status": "Implemented",
+          "testIds": [
+            "T-3"
+          ]
+        },
+        {
+          "id": "DEMO-REQ-4",
+          "normalized": "other",
+          "status": "Retired",
+          "testIds": []
+        }
+      ],
+      "state": "read",
+      "tables": [
+        {
+          "format": "csv",
+          "path": "docs/requirements.csv"
+        }
+      ],
+      "visibility": "public"
+    },
+    {
+      "alw": {
+        "conclusion": "none"
+      },
+      "api": [
+        {
+          "id": "command.three",
+          "kind": "command",
+          "level": "L3",
+          "name": "Public three",
+          "reqIds": [
+            "DEMO-REQ-1"
+          ],
+          "testIds": [
+            "T-1"
+          ]
+        }
+      ],
+      "ci": {
+        "checkRuns": 1,
+        "state": "passed"
+      },
+      "commit": "1111111111111111111111111111111111111111",
+      "distribution": {
+        "L0": 0,
+        "L1": 0,
+        "L2": 0,
+        "L3": 1,
+        "L4": 0
+      },
+      "label": "heuristic",
+      "level": "L3",
+      "repository": "fixture/L3",
+      "rows": [
+        {
+          "id": "DEMO-REQ-1",
+          "normalized": "verified",
+          "status": "Proven",
+          "testIds": [
+            "T-1"
+          ]
+        },
+        {
+          "id": "DEMO-REQ-2",
+          "normalized": "specified",
+          "status": "Planned",
+          "testIds": []
+        },
+        {
+          "id": "DEMO-REQ-3",
+          "normalized": "partial",
+          "status": "Implemented",
+          "testIds": [
+            "T-3"
+          ]
+        },
+        {
+          "id": "DEMO-REQ-4",
+          "normalized": "other",
+          "status": "Retired",
+          "testIds": []
+        }
+      ],
+      "state": "read",
+      "tables": [
+        {
+          "format": "csv",
+          "path": "docs/requirements.csv"
+        }
+      ],
+      "visibility": "public"
+    },
+    {
+      "alw": {
+        "conclusion": "none"
+      },
+      "api": [
+        {
+          "id": "command.zero",
+          "kind": "command",
+          "level": "L0",
+          "name": "Public zero",
+          "reqIds": [
+            "DEMO-REQ-404"
+          ],
+          "testIds": []
+        },
+        {
+          "id": "command.one",
+          "kind": "command",
+          "level": "L1",
+          "name": "Public one",
+          "reqIds": [
+            "DEMO-REQ-2"
+          ],
+          "testIds": []
+        },
+        {
+          "id": "command.two",
+          "kind": "command",
+          "level": "L2",
+          "name": "Public two",
+          "reqIds": [
+            "DEMO-REQ-3"
+          ],
+          "testIds": [
+            "T-3"
+          ]
+        },
+        {
+          "id": "command.three",
+          "kind": "command",
+          "level": "L3",
+          "name": "Public three",
+          "reqIds": [
+            "DEMO-REQ-1"
+          ],
+          "testIds": [
+            "T-1"
+          ]
+        }
+      ],
+      "ci": {
+        "checkRuns": 1,
+        "state": "passed"
+      },
+      "commit": "1111111111111111111111111111111111111111",
+      "distribution": {
+        "L0": 1,
+        "L1": 1,
+        "L2": 1,
+        "L3": 1,
+        "L4": 0
+      },
+      "label": "heuristic",
+      "level": "L0",
+      "repository": "fixture/mixed",
+      "rows": [
+        {
+          "id": "DEMO-REQ-1",
+          "normalized": "verified",
+          "status": "Proven",
+          "testIds": [
+            "T-1"
+          ]
+        },
+        {
+          "id": "DEMO-REQ-2",
+          "normalized": "specified",
+          "status": "Planned",
+          "testIds": []
+        },
+        {
+          "id": "DEMO-REQ-3",
+          "normalized": "partial",
+          "status": "Implemented",
+          "testIds": [
+            "T-3"
+          ]
+        },
+        {
+          "id": "DEMO-REQ-4",
+          "normalized": "other",
+          "status": "Retired",
+          "testIds": []
+        }
+      ],
+      "state": "read",
+      "tables": [
+        {
+          "format": "csv",
+          "path": "docs/requirements.csv"
+        }
+      ],
+      "visibility": "public"
+    },
+    {
+      "alw": {
+        "conclusion": "none"
+      },
+      "api": [],
+      "ci": {
+        "checkRuns": 1,
+        "state": "passed"
+      },
+      "commit": "1111111111111111111111111111111111111111",
+      "distribution": {
+        "L0": 0,
+        "L1": 0,
+        "L2": 0,
+        "L3": 0,
+        "L4": 0
+      },
+      "label": "heuristic",
+      "level": "UNKNOWN",
+      "levelReason": "API surface unavailable: no API surface at this commit",
+      "repository": "fixture/missing",
+      "rows": [
+        {
+          "id": "DEMO-REQ-1",
+          "normalized": "verified",
+          "status": "Proven",
+          "testIds": [
+            "T-1"
+          ]
+        },
+        {
+          "id": "DEMO-REQ-2",
+          "normalized": "specified",
+          "status": "Planned",
+          "testIds": []
+        },
+        {
+          "id": "DEMO-REQ-3",
+          "normalized": "partial",
+          "status": "Implemented",
+          "testIds": [
+            "T-3"
+          ]
+        },
+        {
+          "id": "DEMO-REQ-4",
+          "normalized": "other",
+          "status": "Retired",
+          "testIds": []
+        }
+      ],
+      "state": "read",
+      "tables": [
+        {
+          "format": "csv",
+          "path": "docs/requirements.csv"
+        }
+      ],
+      "visibility": "public"
+    }
+  ],
+  "schema": "ecosystem-requirements@1",
+  "scope": "public"
+}

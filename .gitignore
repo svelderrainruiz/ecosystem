@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 installer/guest/payload/
 kit-concentrator/
+tests/approvals/*.received.json
