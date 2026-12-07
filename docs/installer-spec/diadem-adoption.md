@@ -87,9 +87,10 @@ members in [sources.json](../../requirements/sources.json), resolves each defaul
 table, API surface and check run at that full commit. It uploads nothing and refuses a repository reported as
 non-public or outside the allowlist.
 
-`python -m tools.requirements_snapshot --check-surface API_CSV REQUIREMENTS_TABLE` checks one local surface
-against a CSV or Markdown requirements table without network access. The table uses `ReqID` (CSV) or `ID`
-(Markdown), `Status` and `TestID` columns. Markdown headers need an immediately following delimiter row with
+`python -m tools.requirements_snapshot --check-surface API_CSV TABLE [TABLE ...]` checks one local surface
+against one or more CSV or Markdown requirements tables without network access. It merges the tables' rows by ID,
+as the snapshot merges a member's tables, and refuses an ID that two tables repeat. Each table uses `ReqID` (CSV)
+or `ID` (Markdown), `Status` and `TestID` columns. Markdown headers need an immediately following delimiter row with
 the same cell count. Fenced or indented code and raw HTML blocks are not requirement evidence; unclosed
 literal blocks exclude the remaining content. Indented body rows of an already-open table remain rows.
 These block and delimiter rules follow the [GFM specification](https://github.github.com/gfm/); this is a
