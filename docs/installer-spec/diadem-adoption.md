@@ -29,6 +29,7 @@
    - Each license holder runs the station on their own machine. Their captures and the station's output stay there, and the station publishes nothing (SYS-REQ-074, DRS ADR-0017).
 4. **One snapshot schema, two builders.** The `ecosystem-requirements@1` JSON snapshot holds, per repository, the commit it was read at, every requirement row's ID, statuses and TestIDs, and the declared API with its confidence levels. It holds no requirement text.
    - **Public builder:** each release of this repository carries a snapshot built in CI. It covers the public members that `requirements/sources.json` lists, at named commits, and its SHA-256 is in `SHA256SUMS` (SYS-REQ-067).
+   - **Release workflow:** `.github/workflows/requirements-snapshot.yml` builds and validates the snapshot with a read-only token on each pull request that changes it and on dispatch; on a published release it also attaches the file and merges its line into `SHA256SUMS` (ecosystem#89).
    - **Local builder:** the concentrator builds a snapshot on the operator's laptop. It covers every repository in the concentrator's `requirement_sources`, private ones included, and never leaves the laptop (SYS-REQ-070). For a private repository it also leaves out the API element names, so it holds only metadata, as SYS-REQ-056 requires of the concentrator.
 
    DRS turns a snapshot into `requirements.tdms` and shows it in a "DRS Ecosystem Review" VIEW layout (DRS ADR-0018).

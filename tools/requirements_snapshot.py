@@ -4,8 +4,9 @@
   python -m tools.requirements_snapshot --out NEW_FILE
   python -m tools.requirements_snapshot --check-surface API_CSV TABLE [TABLE ...]
 
-Only requirements/sources.json members are read. GitHub access is anonymous and
-GET-only; private repositories are refused. Unreadable member data is explicitly
+Only requirements/sources.json members are read. GitHub access is GET-only; it sends
+GITHUB_TOKEN as a bearer token when that variable is set and is anonymous otherwise.
+The token is never printed or written. Private repositories are refused. Unreadable member data is explicitly
 unknown. API levels stop at L3 and remain heuristic, separate from alw-judge.
 """
 import argparse
@@ -15,6 +16,7 @@ import csv
 import http.client
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -244,6 +246,10 @@ class PublicGitHub:
             "Accept": "application/vnd.github+json", "User-Agent": "ecosystem-requirements-snapshot",
             "X-GitHub-Api-Version": "2022-11-28",
         }, method="GET")
+        token = os.environ.get("GITHUB_TOKEN", "")
+        if token:
+            # Unredirected: urllib does not forward it if GitHub redirects the read.
+            request.add_unredirected_header("Authorization", f"Bearer {token}")
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
                 payload = response.read(MAX_RESPONSE + 1)
