@@ -29,7 +29,7 @@
    - Each license holder runs the station on their own machine. Their captures and the station's output stay there, and the station publishes nothing (SYS-REQ-074, DRS ADR-0017).
 4. **One snapshot schema, two builders.** The `ecosystem-requirements@1` JSON snapshot holds, per repository, the commit it was read at, every requirement row's ID, statuses and TestIDs, and the declared API with its confidence levels. It holds no requirement text.
    - **Public builder:** each release of this repository carries a snapshot built in CI. It covers the public members that `requirements/sources.json` lists, at named commits, and its SHA-256 is in `SHA256SUMS` (SYS-REQ-067).
-   - **Release workflow:** `.github/workflows/requirements-snapshot.yml` builds and validates the snapshot with a read-only token on each pull request that changes it and on dispatch; on a published release it also attaches the file and merges its line into `SHA256SUMS` (ecosystem#89).
+   - **Release workflow:** `.github/workflows/requirements-snapshot.yml` builds and validates the snapshot with a read-only token on each pull request that changes it and on dispatch. A dispatch with `release_tag` attaches the file to that draft release, whose target must be the run's commit, and merges its line into `SHA256SUMS`; a read-only job verifies the release once it is published (ecosystem#89).
    - **Local builder:** the concentrator builds a snapshot on the operator's laptop. It covers every repository in the concentrator's `requirement_sources`, private ones included, and never leaves the laptop (SYS-REQ-070). For a private repository it also leaves out the API element names, so it holds only metadata, as SYS-REQ-056 requires of the concentrator.
 
    DRS turns a snapshot into `requirements.tdms` and shows it in a "DRS Ecosystem Review" VIEW layout (DRS ADR-0018).
@@ -127,5 +127,5 @@ member surface declarations and the concentrator's private local snapshot remain
 
 ## Open
 
-- D15 is the operator's, because it touches the data boundary (SYS-REQ-032, SYS-REQ-050). Until he ticks D15's first box, no release carries the public snapshot; until he ticks the second, the concentrator builds no local snapshot. Code and its tests on synthetic fixtures go ahead.
+- D15 is the operator's, because it touches the data boundary (SYS-REQ-032, SYS-REQ-050). He ticked both boxes on ecosystem discussion #25 (reply 20164992, recorded again in reply 20175759): a release may carry the public snapshot, and the concentrator may build the local snapshot.
 - The developer-experience drafts DX-SYS-001 to DX-SYS-005 (ecosystem#74) stay drafts until the operator's feedback on using DIAdem and LBA. They enter the SyRS before the release of this repository.

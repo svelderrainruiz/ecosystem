@@ -3,7 +3,9 @@
   python -m concentrator.kit build --out kit-concentrator\\<12-hex commit> [--release-tag concentrator-vX.Y.Z]
   python -m concentrator.kit verify kit-concentrator\\<12-hex commit>
 
-The kit holds exactly concentrator-installer.exe and SHA256SUMS. It is built from a clean checkout whose commit names the folder; the
+The kit holds exactly concentrator-installer.exe and SHA256SUMS. A release's SHA256SUMS may also list ecosystem-requirements.json
+after the installer's line (SYS-REQ-067): verify accepts that one line, and checks it against the file when the folder holds it.
+It is built from a clean checkout whose commit names the folder; the
 compile uses the same pinned zip, defines, script commands and flags as the Runner installer, with no date or time macro. The build
 installs nothing and never starts the installer. This module runs from a checkout; the installer does not copy it.
 """
@@ -19,6 +21,9 @@ from installer import build
 
 EXE = "concentrator-installer.exe"
 KIT_FILES = (EXE,)
+# A release of this repository also lists its requirements snapshot in SHA256SUMS (SYS-REQ-067); the kit may hold it.
+SNAPSHOT = "ecosystem-requirements.json"
+SNAPSHOT_LINE = re.compile(rb"([0-9a-f]{64})  ecosystem-requirements\.json\n")
 RUN_TIMEOUT = 600
 
 
@@ -84,12 +89,22 @@ def verify(kit):
         raise KitError("kit is not a directory")
     if not re.fullmatch(r"[0-9a-f]{12}", kit.name):
         raise KitError("kit folder name must be 12 hex digits of the commit")
-    if {p.name for p in kit.iterdir()} != {*KIT_FILES, "SHA256SUMS"}:
-        raise KitError(f"kit must contain exactly {EXE} and SHA256SUMS")
+    names = {p.name for p in kit.iterdir()}
+    if names - {SNAPSHOT} != {*KIT_FILES, "SHA256SUMS"}:
+        raise KitError(f"kit must contain exactly {EXE} and SHA256SUMS, and may also hold {SNAPSHOT}")
     if any(p.is_symlink() or not p.is_file() for p in kit.iterdir()):
         raise KitError("kit members must be regular files, not links")
-    if (kit / "SHA256SUMS").read_bytes() != checksums(kit):
+    sums, expected = (kit / "SHA256SUMS").read_bytes(), checksums(kit)
+    if not sums.startswith(expected):
         raise KitError(f"SHA256SUMS does not match {EXE}")
+    extra = sums[len(expected):]
+    line = SNAPSHOT_LINE.fullmatch(extra)
+    if extra and not line:
+        raise KitError(f"SHA256SUMS may list only {SNAPSHOT}, once, after {EXE}")
+    if SNAPSHOT in names and not line:
+        raise KitError(f"SHA256SUMS does not list {SNAPSHOT}")
+    if SNAPSHOT in names and hashlib.sha256((kit / SNAPSHOT).read_bytes()).hexdigest().encode() != line.group(1):
+        raise KitError(f"SHA256SUMS does not match {SNAPSHOT}")
 
 
 def main(argv=None):

@@ -309,7 +309,7 @@ Verdict: **stays `specified`**. Re-checked on 2026-12-04 at `7f239d3` ([Re-check
 | … and leaves only the configuration file and the `secrets` folder with the persona's SSH key (SYS-REQ-058). | At `7f239d3`: `test_concentrator_surfaces.py::TestShortcuts::test_remove_keeps_the_configuration` (455: only `concentrator.json` and `secrets` remain; 456: the key file in `secrets` stays); the uninstaller runs `shortcuts --remove` and deletes neither the configuration nor `secrets` (`TestNsis` 495, 497–498). Until `7f239d3` the criterion said "leaves only the configuration file", which conflicted with SYS-REQ-058. |
 | CI `makensis -WX concentrator.nsi`, with the NSIS 3.10 that the statement pins. | **Fails.** CI run 47314029684 compiled it with the `nsis` 3.09 that apt installs (`.github/workflows/ci.yml` lines 46–62), not 3.10; the workstation has `makensis` v3.10-2, but its test run is not the CI compile check. ecosystem#45, part 2. |
 | A newer version installed over an older one stops the older server and replaces every file. | `TestNsis` (503–508: the server stops before files change; `RMDir` before reinstall). |
-| `python -m concentrator.kit verify` passes for the released kit. | `TestKit` (559–565). Inspection [I-057](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-057-kit-verify-on-the-released-kit) on the workstation: the `concentrator-v0.3.0` assets `concentrator-installer.exe` and `SHA256SUMS` in a folder named `9c772d672bbe`: `python3 -m concentrator.kit verify ../9c772d672bbe` prints `OK`, exit 0. |
+| `python -m concentrator.kit verify` passes for the released kit. | `TestKit` (571–580, 596–626). Since ecosystem#89, a release's `SHA256SUMS` may also list `ecosystem-requirements.json` (SYS-REQ-067): `verify` accepts exactly one such line after the installer's. When the kit folder holds that file, its SHA-256 must match the line; when it does not, the line is ignored. Any other extra line, a second snapshot line, the file without its line, and any other extra file are refused, and `kit build` still writes only the installer's line. Inspection [I-057](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#i-057-kit-verify-on-the-released-kit) on the workstation: the `concentrator-v0.3.0` assets `concentrator-installer.exe` and `SHA256SUMS` in a folder named `9c772d672bbe`: `python3 -m concentrator.kit verify ../9c772d672bbe` prints `OK`, exit 0. |
 
 Still open, in [ecosystem#45](https://github.com/svelderrainruiz/ecosystem/issues/45): CI compiles `concentrator.nsi` with NSIS 3.09, not the 3.10 that `installer/pins.json` pins (part 2), and D, a silent install and uninstall on the laptop, is not recorded. The offline Windows Sandbox run in [#30](https://github.com/svelderrainruiz/ecosystem/issues/30) left only `concentrator.json`, but it is not the laptop. [K18](https://github.com/svelderrainruiz/ecosystem/discussions/25#discussioncomment-20134581) installed 0.3.0 over 0.1.4 on the laptop, but with the installer's window, not `/S`, and it did not uninstall.
 
@@ -1387,6 +1387,8 @@ concentrator-installer.exe
 OK
 exit 0
 ```
+
+This ran before ecosystem#89. A later release's `SHA256SUMS` also lists `ecosystem-requirements.json` after the installer's line; the same script then downloads only the two kit files, and `verify` ignores that one line because the folder does not hold the snapshot.
 
 ### I-058: the persona prompt
 

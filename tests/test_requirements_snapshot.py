@@ -128,6 +128,18 @@ class RequirementsSnapshotTest(unittest.TestCase):
             self.fail(f"snapshot fixtures: first difference at line {first + 1}; review the received file")
         received.unlink(missing_ok=True)
 
+    def test_a_sha256_repository_keeps_its_64_hex_commit(self):
+        sha256 = "89abcdef01234567" * 4
+        client = StubGitHub()
+        client.commit = lambda repository, branch: sha256 if repository.endswith("/L1") else SHA
+        value = build_snapshot(sources("L0", "L1"), self.scale, client, sha256, NOW)
+        self.assertEqual(self.validator.errors(self.validator.root, value), [])
+        self.assertEqual([m["commit"] for m in value["members"]], [SHA, sha256])
+        self.assertEqual(value["builder"]["commit"], sha256)
+        self.assertIn(("checks", "fixture/L1", sha256), client.calls)
+        with self.assertRaises(ValueError):
+            build_snapshot(sources("L0"), self.scale, client, sha256[:63], NOW)
+
     def test_missing_and_pending_ci_cannot_promote_tested_claims(self):
         for runs, expected_ci, expected_level in [
             ([], "none", "L1"), ([check(status="in_progress", conclusion=None)], "pending", "L1"),

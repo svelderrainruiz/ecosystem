@@ -21,7 +21,9 @@ Windows or Linux, and exits 1 if any of them is not CPython 3.14.4.
 The SyRS specifies versioned releases of the Windows toolchain: immutable releases tagged `vX.Y.Z` from `v0.1.0`, each
 carrying the installer kit, the `verify/` package, the pinned NSIS 3.10 ZIP, `tools/build-windows.ps1`, the pinned
 CPython 3.14.4 Windows embeddable ZIP, and npTDMS with its runtime dependencies pinned for an offline install, with one
-`SHA256SUMS` over all of them. None exists yet: every release so far is an `installer-test-*` test kit.
+`SHA256SUMS` over all of them. None exists yet: every release so far is an `installer-test-*` test kit. Each release of this
+repository also carries `ecosystem-requirements.json`, the public requirements snapshot, attached to the draft before it is published;
+[`concentrator/README.md`](concentrator/README.md#release) has the procedure.
 
 ## Claim-verification loop
 
