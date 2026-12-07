@@ -86,6 +86,10 @@ class ReleaseSumsTest(unittest.TestCase):
         self.assertEqual(self.sums.read_bytes(), before + LINE)
 
 
+LISTED = ["svelderrainruiz/labview-benchmark-actor", "svelderrainruiz/ecosystem",
+          "labview-benchmark-actor-plugins/diadem-reviewer-station"]
+
+
 def release_snapshot():
     return snapshot(members=[member(), member(repository="svelderrainruiz/ecosystem"),
                              member(repository="labview-benchmark-actor-plugins/diadem-reviewer-station", commit=SHA256)])
@@ -97,13 +101,18 @@ class VerifyReleaseTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.sums, self.snapshot = self.root / "SHA256SUMS", self.root / ASSET
+        self.sources = self.root / "sources.json"
+        listed = [{"repository": name, "visibility": "public", "tables": []} for name in LISTED]
+        listed.append({"repository": "svelderrainruiz/private-member", "visibility": "private", "tables": []})
+        self.sources.write_text(json.dumps({"schema": "ecosystem-requirements-sources@1", "members": listed}),
+                                encoding="utf-8")
 
     def verify(self, value, commit=SHA1, sums=None):
         content = json.dumps(value).encode() if isinstance(value, dict) else value
         self.snapshot.write_bytes(content)
         line = f"{hashlib.sha256(content).hexdigest()}  {ASSET}\n".encode()
         self.sums.write_bytes(OTHER + line if sums is None else sums(line))
-        return verify_release(self.sums, self.snapshot, commit)
+        return verify_release(self.sums, self.snapshot, commit, self.sources)
 
     def refused(self, fragment, value=None, **options):
         problems = self.verify(release_snapshot() if value is None else value, **options)
@@ -125,6 +134,19 @@ class VerifyReleaseTest(unittest.TestCase):
         value["scope"] = "laptop"
         self.refused("schema: ", value)
         self.refused("is not UTF-8 JSON", b"{not json")
+
+    def test_the_snapshot_scope_is_public(self):
+        value = release_snapshot()
+        value["scope"] = "local"
+        self.refused("the snapshot's scope is local, not public", value)
+
+    def test_the_members_are_the_public_members_of_sources_json(self):
+        value = release_snapshot()
+        del value["members"][2]
+        self.refused(f"member {LISTED[2]} listed in requirements/sources.json is missing", value)
+        value = release_snapshot()
+        value["members"].append(member(repository="svelderrainruiz/unlisted-member"))
+        self.refused("member svelderrainruiz/unlisted-member is not listed in requirements/sources.json", value)
 
     def test_each_member_appears_once_with_a_full_commit(self):
         value = release_snapshot()
@@ -149,6 +171,15 @@ class VerifyReleaseTest(unittest.TestCase):
         value["members"][1]["commit"] = SHA256
         self.refused(f"member svelderrainruiz/ecosystem is at {SHA256}", value)
         self.refused("is not 40 or 64 lowercase hex digits", commit=SHA1[:12])
+
+    def test_the_builder_is_this_repository_and_its_own_member_is_checked_by_name(self):
+        value = release_snapshot()
+        value["builder"]["repository"] = "svelderrainruiz/labview-benchmark-actor"
+        value["members"][1]["commit"] = SHA256
+        problems = self.verify(value)
+        self.assertIn("the snapshot names builder svelderrainruiz/labview-benchmark-actor, not svelderrainruiz/ecosystem",
+                      problems)
+        self.assertIn(f"member svelderrainruiz/ecosystem is at {SHA256}, not at the release commit {SHA1}", problems)
 
     def test_the_cli_prints_every_refusal_and_writes_nothing(self):
         value = release_snapshot()

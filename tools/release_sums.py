@@ -16,9 +16,12 @@ line is appended.
 
 --verify checks a release's snapshot and SHA256SUMS without writing anything: the
 snapshot's line matches its bytes, the snapshot is valid against
-requirements/ecosystem-requirements.schema.json, each member appears once with a
-full commit and is not unknown, and the snapshot was built from COMMIT, the commit
-that the release tag resolves to. It prints every failed rule and exits 1.
+requirements/ecosystem-requirements.schema.json and its scope is public, its members
+are exactly the public members of requirements/sources.json in the checkout, each
+appears once with a full commit and is not unknown, its builder is
+svelderrainruiz/ecosystem, and both the builder commit and the
+svelderrainruiz/ecosystem member's commit are COMMIT, the commit that the release
+tag resolves to. It prints every failed rule and exits 1.
 """
 import argparse
 import hashlib
@@ -27,6 +30,9 @@ import re
 import sys
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+SOURCES = ROOT / "requirements" / "sources.json"
+BUILDER = "svelderrainruiz/ecosystem"
 ENTRY = re.compile(r"([0-9A-Fa-f]{64}) [ *](.+)")
 COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 SNAPSHOT = "ecosystem-requirements.json"
@@ -83,7 +89,15 @@ def merge(sums, asset, replace_stale=False):
     return "replaced" if stale else "appended"
 
 
-def verify_release(sums, snapshot, release_commit):
+def listed_members(sources):
+    value = json.loads(sources.read_text(encoding="utf-8"))
+    members = value.get("members") if isinstance(value, dict) else None
+    if not isinstance(members, list):
+        raise ValueError(f"{sources.name} has no members list")
+    return {m.get("repository") for m in members if isinstance(m, dict) and m.get("visibility") == "public"}
+
+
+def verify_release(sums, snapshot, release_commit, sources=SOURCES):
     """Return the failed rules of a published release's snapshot; an empty list means it passed."""
     problems = []
     if not COMMIT.fullmatch(release_commit or ""):
@@ -108,6 +122,9 @@ def verify_release(sums, snapshot, release_commit):
     from tests.test_requirements_schema import Validator, load
     validator = Validator(load("ecosystem-requirements.schema.json"))
     problems += [f"schema: {error}" for error in validator.errors(validator.root, value)]
+    scope = value.get("scope") if isinstance(value, dict) else None
+    if scope != "public":
+        problems.append(f"the snapshot's scope is {scope}, not public")
     members = value.get("members") if isinstance(value, dict) else None
     members = [m for m in members if isinstance(m, dict)] if isinstance(members, list) else []
     seen = {}
@@ -123,13 +140,24 @@ def verify_release(sums, snapshot, release_commit):
     problems += [f"member {repository} appears {count} times, not once" for repository, count in seen.items() if count != 1]
     if not members:
         problems.append("the snapshot has no members")
+    try:
+        listed = listed_members(Path(sources))
+    except (OSError, ValueError) as error:
+        problems.append(f"the members of requirements/sources.json cannot be read: {error}")
+    else:
+        problems += [f"member {repository} listed in requirements/sources.json is missing"
+                     for repository in sorted(listed - seen.keys())]
+        problems += [f"member {repository} is not listed in requirements/sources.json"
+                     for repository in sorted(seen.keys() - listed, key=str)]
     builder = value.get("builder") if isinstance(value, dict) else None
     builder = builder if isinstance(builder, dict) else {}
+    if builder.get("repository") != BUILDER:
+        problems.append(f"the snapshot names builder {builder.get('repository')}, not {BUILDER}")
     if builder.get("commit") != release_commit:
         problems.append(f"the snapshot was built from {builder.get('commit')}, not from the release commit {release_commit}")
-    own = [m for m in members if m.get("repository") == builder.get("repository")]
+    own = [m for m in members if m.get("repository") == BUILDER]
     if own and own[0].get("commit") != release_commit:
-        problems.append(f"member {builder.get('repository')} is at {own[0].get('commit')}, "
+        problems.append(f"member {BUILDER} is at {own[0].get('commit')}, "
                         f"not at the release commit {release_commit}")
     return problems
 

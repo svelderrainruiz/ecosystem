@@ -129,8 +129,9 @@ jobs:
         working-directory: ${{ runner.temp }}/snapshot
         run: sha256sum -c ecosystem-requirements.json.sha256
       # The release is looked up in the list, which shows drafts to this token; releases/tags/{tag} does not return
-      # drafts. It must be the only release with that tag, a draft, and target exactly the commit this run built from.
-      - name: The release is one draft whose target is this run's commit
+      # drafts. It must be the only release with that tag and a draft; if the tag exists it must point at the commit
+      # this run built from, and otherwise the draft's target must resolve to that commit.
+      - name: The release is one draft whose tag or target is this run's commit
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -148,13 +149,26 @@ jobs:
             echo "::error::release $TAG is not a draft (a published release is immutable); nothing was uploaded"
             exit 1
           fi
+          # Publication uses an existing tag's commit, not target_commitish. matching-refs is a prefix match, so
+          # the ref is compared exactly; commits/refs/tags/<tag> peels an annotated tag to its commit.
+          tag_ref="$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" \
+            | jq -r --arg ref "refs/tags/$TAG" '.[] | select(.ref == $ref) | .ref')"
+          if [ -n "$tag_ref" ]; then
+            tagged="$(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha)"
+            if [ "$tagged" != "$GITHUB_SHA" ]; then
+              echo "::error::tag $TAG already exists at $tagged, not this run's commit $GITHUB_SHA; publication would use the tag; nothing was uploaded"
+              exit 1
+            fi
+            echo "tag $TAG already exists at $tagged, the commit this run built from"
+            exit 0
+          fi
           target="$(jq -r .target_commitish <<<"$matches")"
           resolved="$(gh api "repos/$GH_REPO/commits/$target" --jq .sha)"
           if [ "$resolved" != "$GITHUB_SHA" ]; then
             echo "::error::draft $TAG targets $target ($resolved), not this run's commit $GITHUB_SHA; create the draft with --target $GITHUB_SHA or dispatch on its commit; nothing was uploaded"
             exit 1
           fi
-          echo "draft $TAG targets $resolved, the commit this run built from"
+          echo "draft $TAG has no tag yet and targets $resolved, the commit this run built from"
       # SHA256SUMS keeps its lines and gains the snapshot's (tools/release_sums.py), or the step fails before any
       # upload if it names the snapshot with another hash while the draft still carries a snapshot. The merged pair is
       # verified as the published release will be, and only files whose bytes differ from the draft's are uploaded,

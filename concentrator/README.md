@@ -299,16 +299,18 @@ the head of `main`: the snapshot reads this repository at the head of its defaul
 
 1. Create the draft at that commit with the kit's two files:
    `gh release create concentrator-vX.Y.Z --draft --target <40-hex commit> --title concentrator-vX.Y.Z kit-concentrator\<12-hex commit>\concentrator-installer.exe kit-concentrator\<12-hex commit>\SHA256SUMS`.
+   The tag must not exist yet, or must already point at that commit: publication uses an existing tag's commit, not `--target`.
 2. Dispatch the snapshot workflow on the same commit: `gh workflow run requirements-snapshot.yml --ref main -f release_tag=concentrator-vX.Y.Z`.
-   Its `attach` job, the only one that can write, refuses unless exactly one release has that tag, it is a draft, its target resolves
-   to the run's commit, and no member of the snapshot is `unknown`. It uploads `ecosystem-requirements.json` and appends its line to
+   Its `attach` job, the only one that can write, refuses unless exactly one release has that tag, it is a draft, the tag (if it
+   exists) or else the draft's target resolves to the run's commit, and no member of the snapshot is `unknown`. It uploads `ecosystem-requirements.json` and appends its line to
    the draft's `SHA256SUMS`; the installer's line keeps its bytes.
 3. Check the draft: `gh release view concentrator-vX.Y.Z --json assets --jq '.assets[].name'` lists the three files. Download them into
    a folder named by the 12-hex commit and run `sha256sum -c SHA256SUMS` and `python -m concentrator.kit verify <folder>`; `kit verify`
    accepts the snapshot's one line.
 4. Publish: `gh release edit concentrator-vX.Y.Z --draft=false`. The workflow's `verify` job then downloads the two files with a
-   read-only token and checks the snapshot's line, its schema, that each member appears once with a full commit (40 or 64 hex digits)
-   and none is `unknown`, and that it was built from the commit the tag resolves to. It fails loudly and writes nothing.
+   read-only token and checks the snapshot's line, its schema and public scope, that its members are exactly the public members of
+   `requirements/sources.json`, each once with a full commit (40 or 64 hex digits) and none `unknown`, and that this repository built
+   it from the commit the tag resolves to. It fails loudly and writes nothing.
 
 A dispatch, or a rerun of the whole workflow, builds the snapshot again with a new `builtAt`, so `attach` refuses it as a conflict when
 the draft already carries a snapshot. Delete that asset (`gh release delete-asset concentrator-vX.Y.Z ecosystem-requirements.json`) and
