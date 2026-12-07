@@ -80,7 +80,9 @@ def github_token():
 def local_text(path):
     data = path.read_bytes()
     try:
-        return io.TextIOWrapper(io.BytesIO(data), encoding="utf-8-sig").read()
+        # The non-incremental codec raises on a truncated BOM (EF or EF BB); the incremental one that read_text
+        # uses returns "" for it. The newlines are translated as read_text translates them.
+        return data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     except UnicodeDecodeError as error:
         # utf-8-sig decodes the bytes after a BOM, so the error's offset excludes it.
         offset = error.start + (len(codecs.BOM_UTF8) if data.startswith(codecs.BOM_UTF8) else 0)

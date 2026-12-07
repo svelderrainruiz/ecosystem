@@ -508,7 +508,8 @@ class RequirementsSnapshotTest(unittest.TestCase):
             root = Path(directory)
             table, surface = root / "requirements.csv", root / "api.csv"
             for bad, content, offset in ((surface, b"A\xffB\n", 1), (table, b"A\xffB\n", 1),
-                                         (surface, b"\xef\xbb\xbfA\xffB\n", 4)):
+                                         (surface, b"\xef\xbb\xbfA\xffB\n", 4), (surface, b"\xef", 0),
+                                         (surface, b"\xef\xbb", 0), (table, b"\xef\xbb", 0)):
                 table.write_text(REQUIREMENTS, encoding="utf-8")
                 surface.write_text(SURFACES["L3"], encoding="utf-8")
                 bad.write_bytes(content)
@@ -517,7 +518,12 @@ class RequirementsSnapshotTest(unittest.TestCase):
                                           str(surface), str(table)], cwd=ROOT, capture_output=True, text=True)
                     self.assertEqual((run.returncode, run.stdout), (1, ""))
                     self.assertEqual(run.stderr, f"requirements snapshot refused: {bad.name} is not UTF-8 text "
-                                                 f"(byte 0xff at offset {offset})\n")
+                                                 f"(byte 0x{content[offset]:02x} at offset {offset})\n")
+            table.write_bytes(b"\xef\xbb\xbf" + REQUIREMENTS.replace("\n", "\r\n").encode())
+            surface.write_text(SURFACES["L3"], encoding="utf-8")
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(["--check-surface", str(surface), str(table)]), 0)
+            self.assertEqual(out.getvalue(), "requirements surface: PASS (1 API elements)\n")
 
 
 if __name__ == "__main__":
