@@ -293,21 +293,26 @@ both files to the tag `concentrator-vX.Y.Z`.
 
 ## Release
 
-Releases of this repository are immutable once published, so every asset goes on the draft first. Each release also carries
-`ecosystem-requirements.json`, the public requirements snapshot, with its line in `SHA256SUMS` (SYS-REQ-067, ecosystem#89). Release
+Releases of this repository are immutable once published, so every asset goes on the draft first. Each versioned release
+(`vX.Y.Z` or `concentrator-vX.Y.Z`, with an optional `-suffix`) also carries `ecosystem-requirements.json`, the public requirements snapshot, with its line in `SHA256SUMS` (SYS-REQ-067, ecosystem#89). Release
 the head of `main`: the snapshot reads this repository at the head of its default branch.
 
-1. Create the draft at that commit with the kit's two files:
+1. Create the draft at that commit with the kit's two files; `SHA256SUMS` must be one of them, because `attach` refuses a draft
+   without it and never creates one:
    `gh release create concentrator-vX.Y.Z --draft --target <40-hex commit> --title concentrator-vX.Y.Z kit-concentrator\<12-hex commit>\concentrator-installer.exe kit-concentrator\<12-hex commit>\SHA256SUMS`.
-   The tag must not exist yet, or must already point at that commit: publication uses an existing tag's commit, not `--target`.
+   `--target` must be the full commit, not a branch name. The tag must not exist yet, or must already point at that commit:
+   publication uses an existing tag's commit, not `--target`.
 2. Dispatch the snapshot workflow on the same commit: `gh workflow run requirements-snapshot.yml --ref main -f release_tag=concentrator-vX.Y.Z`.
-   Its `attach` job, the only one that can write, refuses unless exactly one release has that tag, it is a draft, the tag (if it
-   exists) or else the draft's target resolves to the run's commit, and no member of the snapshot is `unknown`. It uploads `ecosystem-requirements.json` and appends its line to
-   the draft's `SHA256SUMS`; the installer's line keeps its bytes.
+   Its `attach` job, the only one that can write, refuses unless the tag is a versioned release tag (checked before any API call),
+   exactly one release has that tag, it is a draft that carries `SHA256SUMS`, the tag (if it exists) points at the run's commit or
+   else the draft's target is exactly that commit, and no member of the snapshot is `unknown`. It prints the draft's `SHA256SUMS`,
+   appends the snapshot's line (the installer's line keeps its bytes), uploads `SHA256SUMS` first and then
+   `ecosystem-requirements.json`, in two calls, each only if its bytes differ from the draft's.
 3. Check the draft: `gh release view concentrator-vX.Y.Z --json assets --jq '.assets[].name'` lists the three files. Download them into
    a folder named by the 12-hex commit and run `sha256sum -c SHA256SUMS` and `python -m concentrator.kit verify <folder>`; `kit verify`
    accepts the snapshot's one line.
-4. Publish: `gh release edit concentrator-vX.Y.Z --draft=false`. The workflow's `verify` job then downloads the two files with a
+4. Publish: `gh release edit concentrator-vX.Y.Z --draft=false`. The workflow's `verify` job, which runs for tags that start
+   with `v` or `concentrator-v` and fails any that does not match the full pattern, then downloads the two files with a
    read-only token and checks the snapshot's line, its schema and public scope, that its members are exactly the public members of
    `requirements/sources.json`, each once with a full commit (40 or 64 hex digits) and none `unknown`, and that this repository built
    it from the commit the tag resolves to. It fails loudly and writes nothing.
@@ -315,4 +320,7 @@ the head of `main`: the snapshot reads this repository at the head of its defaul
 A dispatch, or a rerun of the whole workflow, builds the snapshot again with a new `builtAt`, so `attach` refuses it as a conflict when
 the draft already carries a snapshot. Delete that asset (`gh release delete-asset concentrator-vX.Y.Z ecosystem-requirements.json`) and
 dispatch again; the new line then replaces the stale one in `SHA256SUMS`. Rerunning only the failed jobs reuses the built snapshot and
-uploads nothing that the draft already has.
+uploads nothing that the draft already has: if the snapshot's upload failed, its line is already in `SHA256SUMS`, so the rerun uploads
+only the snapshot. `gh release upload --clobber` deletes an asset before it uploads the new one; if an upload of `SHA256SUMS` failed
+after that delete, `attach` refuses the draft as having no `SHA256SUMS`. Restore the file from the bytes that the failed attempt printed
+in its log (`gh release upload concentrator-vX.Y.Z SHA256SUMS`) and rerun the failed jobs.

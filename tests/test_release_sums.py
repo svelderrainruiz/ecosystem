@@ -33,10 +33,25 @@ class ReleaseSumsTest(unittest.TestCase):
             code = main([*options, str(self.sums), str(self.root / ASSET)])
         return code, out.getvalue(), err.getvalue()
 
-    def test_absent_file_is_created_with_the_sha256sum_line(self):
-        code, out, _ = self.merge(None)
-        self.assertEqual((code, self.sums.read_bytes()), (0, LINE))
-        self.assertEqual(out, f"SHA256SUMS: {ASSET} appended\n")
+    def test_absent_file_is_refused_and_not_created(self):
+        for options in ((), ("--replace-stale",)):
+            with self.subTest(options=options):
+                code, out, err = self.merge(None, *options)
+                self.assertEqual((code, out, self.sums.exists()), (1, "", False))
+                self.assertIn("SHA256SUMS is absent: the draft must carry its kit's SHA256SUMS", err)
+                self.assertIn("restore it from that attempt's log and rerun the failed jobs", err)
+
+    def test_only_a_versioned_release_tag_is_accepted(self):
+        for tag, code in (("v1.2.3", 0), ("concentrator-v0.3.0", 0), ("v0.0.0-dryrun.2", 0),
+                          ("installer-test-d15f56810fb7", 1), ("v1.2", 1), ("v1.2.3#x", 1), ("v1.2.3%2F", 1),
+                          ("concentrator-1.2.3", 1), ("", 1), ("v1.2.3\n", 1)):
+            with self.subTest(tag=tag):
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    self.assertEqual(main(["--check-tag", tag]), code)
+                if code:
+                    self.assertIn("not a versioned release tag; installer-test-* kits do not carry the snapshot",
+                                  err.getvalue())
 
     def test_line_is_appended_and_the_other_lines_keep_their_bytes(self):
         for before in (OTHER, OTHER + b"bad line kept as it is\r\n"):
@@ -74,9 +89,8 @@ class ReleaseSumsTest(unittest.TestCase):
                 code, out, _ = self.merge(before, "--replace-stale")
                 self.assertEqual((code, self.sums.read_bytes()), (0, after))
                 self.assertEqual(out, f"SHA256SUMS: {ASSET} replaced its stale line\n")
-        for before, after in ((None, LINE), (OTHER, OTHER + LINE), (OTHER + LINE, OTHER + LINE)):
+        for before, after in ((OTHER, OTHER + LINE), (OTHER + LINE, OTHER + LINE)):
             with self.subTest(before=before):
-                self.sums.unlink(missing_ok=True)
                 self.assertEqual(self.merge(before, "--replace-stale")[0], 0)
                 self.assertEqual(self.sums.read_bytes(), after)
 

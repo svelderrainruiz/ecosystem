@@ -1,9 +1,10 @@
-# SYS-REQ-067 (ecosystem#89): each release of this repository carries ecosystem-requirements.json, the public
-# requirements snapshot of the requirements/sources.json members, and its SHA-256 in the release's SHA256SUMS.
+# SYS-REQ-067 (ecosystem#89): each versioned release of this repository (vX.Y.Z or concentrator-vX.Y.Z) carries
+# ecosystem-requirements.json, the public requirements snapshot of the requirements/sources.json members, and its
+# SHA-256 in the release's SHA256SUMS; the installer-test-* kits are not versioned and do not carry it.
 # Releases are immutable once published, so the snapshot goes on the draft: `build` runs with a read-only token on
 # every pull request that touches the snapshot and on dispatch; `attach` runs only on a dispatch that names a draft
-# release (release_tag) and is the only job that can write to the repository; `verify` checks a published release
-# with a read-only token and never writes.
+# versioned release (release_tag) and is the only job that can write to the repository; `verify` checks a published
+# versioned release with a read-only token and never writes.
 name: requirements snapshot
 
 on:
@@ -16,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Tag of the DRAFT release to attach the snapshot to; its target must be the commit this run checks out. Empty builds only.
+        description: Tag (vX.Y.Z or concentrator-vX.Y.Z) of the DRAFT release to attach the snapshot to; the draft must carry SHA256SUMS, and its target (or its tag, if it exists) must be the exact commit this run checks out. Empty builds only.
         type: string
         required: false
         default: ""
@@ -49,6 +50,11 @@ jobs:
           python-version-file: .python-version
       - name: The interpreter is the pinned patch version
         run: test "$(python3 --version)" = "Python $(cat .python-version)"
+      - name: The release tag is a versioned release tag (before any API call)
+        if: inputs.release_tag != ''
+        env:
+          TAG: ${{ inputs.release_tag }}
+        run: python3 -m tools.release_sums --check-tag "$TAG"
       # The read-only token lifts the anonymous rate limit; the builder sends it only in GET requests to the API and
       # never prints or writes it.
       - name: Build the snapshot (GET-only reads of the requirements/sources.json members)
@@ -121,6 +127,10 @@ jobs:
           python-version-file: .python-version
       - name: The interpreter is the pinned patch version
         run: test "$(python3 --version)" = "Python $(cat .python-version)"
+      - name: The release tag is a versioned release tag (before any API call)
+        env:
+          TAG: ${{ inputs.release_tag }}
+        run: python3 -m tools.release_sums --check-tag "$TAG"
       - uses: actions/download-artifact@v4
         with:
           name: ecosystem-requirements
@@ -130,7 +140,7 @@ jobs:
         run: sha256sum -c ecosystem-requirements.json.sha256
       # The release is looked up in the list, which shows drafts to this token; releases/tags/{tag} does not return
       # drafts. It must be the only release with that tag and a draft; if the tag exists it must point at the commit
-      # this run built from, and otherwise the draft's target must resolve to that commit.
+      # this run built from, and otherwise the draft's target must be exactly that commit, not a branch that can move.
       - name: The release is one draft whose tag or target is this run's commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -163,17 +173,20 @@ jobs:
             exit 0
           fi
           target="$(jq -r .target_commitish <<<"$matches")"
-          resolved="$(gh api "repos/$GH_REPO/commits/$target" --jq .sha)"
-          if [ "$resolved" != "$GITHUB_SHA" ]; then
-            echo "::error::draft $TAG targets $target ($resolved), not this run's commit $GITHUB_SHA; create the draft with --target $GITHUB_SHA or dispatch on its commit; nothing was uploaded"
+          if [ "$target" != "$GITHUB_SHA" ]; then
+            echo "::error::draft $TAG targets $target, not exactly this run's commit $GITHUB_SHA; create the draft with --target $GITHUB_SHA; nothing was uploaded"
             exit 1
           fi
-          echo "draft $TAG has no tag yet and targets $resolved, the commit this run built from"
-      # SHA256SUMS keeps its lines and gains the snapshot's (tools/release_sums.py), or the step fails before any
-      # upload if it names the snapshot with another hash while the draft still carries a snapshot. The merged pair is
-      # verified as the published release will be, and only files whose bytes differ from the draft's are uploaded,
-      # so rerunning the failed jobs with the same bytes changes nothing. A whole-workflow rerun builds new bytes and
-      # is refused; delete ecosystem-requirements.json from the draft and dispatch again.
+          echo "draft $TAG has no tag yet and targets $target, the commit this run built from"
+      # The draft must carry SHA256SUMS: tools/release_sums.py refuses an absent one and never creates it, since
+      # `gh release upload --clobber` deletes before it uploads and a rebuilt file would drop the kit's lines. Its
+      # current bytes are printed first, so a manifest that a failed --clobber deleted can be restored from this log.
+      # SHA256SUMS keeps its lines and gains the snapshot's, or the step fails before any upload if it names the
+      # snapshot with another hash while the draft still carries a snapshot. The merged pair is verified as the
+      # published release will be. SHA256SUMS is uploaded first and the snapshot second, in separate calls, each
+      # only if its bytes differ from the draft's: if the snapshot upload fails, rerunning the failed jobs finds its
+      # line present and uploads only the snapshot. A new dispatch or a whole-workflow rerun builds new bytes and is
+      # refused; delete ecosystem-requirements.json from the draft and dispatch again.
       - name: Attach the snapshot and merge its line into SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
@@ -190,6 +203,9 @@ jobs:
           if grep -qxF SHA256SUMS <<<"$assets"; then
             gh release download "$TAG" --pattern SHA256SUMS --dir "$WORK/release"
             cp "$WORK/release/SHA256SUMS" "$WORK/SHA256SUMS"
+            echo "::group::the draft's SHA256SUMS before this run (restore it from here if an upload deleted it)"
+            cat "$WORK/release/SHA256SUMS"
+            echo "::endgroup::"
           fi
           stale=(--replace-stale)
           if grep -qxF ecosystem-requirements.json <<<"$assets"; then
@@ -198,22 +214,21 @@ jobs:
           fi
           python3 -m tools.release_sums "${stale[@]}" "$WORK/SHA256SUMS" "$WORK/ecosystem-requirements.json"
           python3 -m tools.release_sums --verify "$GITHUB_SHA" "$WORK/SHA256SUMS" "$WORK/ecosystem-requirements.json"
-          upload=()
-          for name in ecosystem-requirements.json SHA256SUMS; do
+          uploaded=0
+          for name in SHA256SUMS ecosystem-requirements.json; do
             if ! cmp -s "$WORK/$name" "$WORK/release/$name"; then
-              upload+=("$WORK/$name")
+              gh release upload "$TAG" "$WORK/$name" --clobber
+              echo "uploaded to $TAG: $name"
+              uploaded=$((uploaded + 1))
             fi
           done
-          if [ "${#upload[@]}" -eq 0 ]; then
+          if [ "$uploaded" -eq 0 ]; then
             echo "draft $TAG already carries these bytes: nothing to upload"
-            exit 0
           fi
-          gh release upload "$TAG" "${upload[@]}" --clobber
-          echo "uploaded to $TAG: ${upload[*]##*/}"
 
   verify:
     name: verify the published release
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' && (startsWith(github.event.release.tag_name, 'v') || startsWith(github.event.release.tag_name, 'concentrator-v'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -236,6 +251,10 @@ jobs:
           WORK: ${{ runner.temp }}/verify
         run: |
           set -euo pipefail
+          if ! python3 -m tools.release_sums --check-tag "$TAG"; then
+            echo "::error::release $TAG starts like a versioned tag but does not match the full pattern; it is not verified"
+            exit 1
+          fi
           rm -rf "$WORK"
           mkdir -p "$WORK"
           assets="$(gh release view "$TAG" --json assets --jq '.assets[].name')"

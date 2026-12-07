@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """Merge one asset's checksum line into a release's SHA256SUMS, or verify a published snapshot (SYS-REQ-016, SYS-REQ-067).
 
+  python -m tools.release_sums --check-tag TAG
   python -m tools.release_sums [--replace-stale] SHA256SUMS ASSET
   python -m tools.release_sums --verify COMMIT SHA256SUMS ecosystem-requirements.json
 
+--check-tag exits 0 only for a versioned release tag, vX.Y.Z or concentrator-vX.Y.Z
+with an optional -suffix of [0-9A-Za-z.-]; the installer-test-* kits are not
+versioned and do not carry the snapshot (SYS-REQ-067).
+
 The line has the format that `sha256sum` writes and the concentrator kit uses: the
 64 lowercase hex digits of the asset's SHA-256, two spaces, the asset's file name and
-LF. An absent SHA256SUMS is created with that line. A file that lacks the line gets
-it appended; its own lines keep their bytes, and only a missing final newline is
+LF. An absent SHA256SUMS is refused and not created: a release's manifest lists its
+other assets too, and a file holding only this line would silently drop them. A
+file that lacks the line gets it appended; its own lines keep their bytes, and only a missing final newline is
 added. A file that already has the identical line is not written. A file that names
 the asset with another hash is refused with exit code 1, and nothing is written,
 unless --replace-stale says that the release no longer carries the asset: then the
@@ -35,14 +41,22 @@ SOURCES = ROOT / "requirements" / "sources.json"
 BUILDER = "svelderrainruiz/ecosystem"
 ENTRY = re.compile(r"([0-9A-Fa-f]{64}) [ *](.+)")
 COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+VERSIONED_TAG = re.compile(r"(concentrator-)?v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?")
 SNAPSHOT = "ecosystem-requirements.json"
-REMEDY = ("if a whole-workflow rerun built new bytes (a new builtAt), delete {name} from the draft "
-          "(gh release delete-asset <tag> {name}) and dispatch the workflow again; rerunning only the failed "
+REMEDY = ("a new dispatch or a whole-workflow rerun builds new bytes (a new builtAt): delete {name} from the "
+          "draft (gh release delete-asset <tag> {name}) and dispatch the workflow again; rerunning only the failed "
           "jobs reuses the built bytes")
+ABSENT = ("{sums} is absent: the draft must carry its kit's SHA256SUMS (concentrator/README.md, Release step 1); "
+          "if an earlier attempt's --clobber deleted it, restore it from that attempt's log and rerun the failed jobs; "
+          "nothing was changed")
 
 
 class SumsError(ValueError):
     pass
+
+
+def versioned_tag(tag):
+    return VERSIONED_TAG.fullmatch(tag or "") is not None
 
 
 def checksum_line(asset):
@@ -69,6 +83,8 @@ def merge(sums, asset, replace_stale=False):
     """Return "appended", "replaced" or "present"; raise SumsError, with SUMS untouched, on a conflict."""
     line = checksum_line(asset)
     digest, name = line[:64], asset.name
+    if not sums.is_file():
+        raise SumsError(ABSENT.format(sums=sums.name))
     data, text = read_text(sums)
     present, stale = False, False
     for existing in text.split("\n"):
@@ -164,13 +180,25 @@ def verify_release(sums, snapshot, release_commit, sources=SOURCES):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="tools.release_sums", description=__doc__.splitlines()[0])
-    parser.add_argument("sums", type=Path, help="the SHA256SUMS file; created when absent")
-    parser.add_argument("asset", type=Path, help="the asset whose line is merged or verified")
+    parser.add_argument("sums", type=Path, nargs="?", help="the SHA256SUMS file; it must exist")
+    parser.add_argument("asset", type=Path, nargs="?", help="the asset whose line is merged or verified")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-tag", metavar="TAG", help="exit 0 only if TAG names a versioned release")
     mode.add_argument("--replace-stale", action="store_true",
                       help="the release no longer carries ASSET: replace a line that names it with another hash")
     mode.add_argument("--verify", metavar="COMMIT", help="verify a release's snapshot against the commit of its tag")
     args = parser.parse_args(argv)
+    if args.check_tag is not None:
+        if args.sums or args.asset:
+            parser.error("--check-tag takes no files")
+        if not versioned_tag(args.check_tag):
+            print(f"release tag refused: {args.check_tag!r} is not a versioned release tag; "
+                  "installer-test-* kits do not carry the snapshot", file=sys.stderr)
+            return 1
+        print(f"{args.check_tag}: a versioned release tag")
+        return 0
+    if args.sums is None or args.asset is None:
+        parser.error("SHA256SUMS and ASSET are required")
     if args.verify is not None:
         problems = verify_release(args.sums, args.asset, args.verify)
         for problem in problems:
