@@ -507,16 +507,17 @@ class RequirementsSnapshotTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             table, surface = root / "requirements.csv", root / "api.csv"
-            for bad in (surface, table):
+            for bad, content, offset in ((surface, b"A\xffB\n", 1), (table, b"A\xffB\n", 1),
+                                         (surface, b"\xef\xbb\xbfA\xffB\n", 4)):
                 table.write_text(REQUIREMENTS, encoding="utf-8")
                 surface.write_text(SURFACES["L3"], encoding="utf-8")
-                bad.write_bytes(b"A\xffB\n")
-                with self.subTest(bad=bad.name):
+                bad.write_bytes(content)
+                with self.subTest(bad=bad.name, content=content):
                     run = subprocess.run([sys.executable, "-m", "tools.requirements_snapshot", "--check-surface",
                                           str(surface), str(table)], cwd=ROOT, capture_output=True, text=True)
                     self.assertEqual((run.returncode, run.stdout), (1, ""))
                     self.assertEqual(run.stderr, f"requirements snapshot refused: {bad.name} is not UTF-8 text "
-                                                 "(byte 0xff at offset 1)\n")
+                                                 f"(byte 0xff at offset {offset})\n")
 
 
 if __name__ == "__main__":

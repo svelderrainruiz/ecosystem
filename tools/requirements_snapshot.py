@@ -12,6 +12,7 @@ unknown. API levels stop at L3 and remain heuristic, separate from alw-judge.
 import argparse
 import base64
 import binascii
+import codecs
 import csv
 import http.client
 import io
@@ -77,11 +78,13 @@ def github_token():
 
 
 def local_text(path):
+    data = path.read_bytes()
     try:
-        return path.read_text(encoding="utf-8-sig")
+        return io.TextIOWrapper(io.BytesIO(data), encoding="utf-8-sig").read()
     except UnicodeDecodeError as error:
-        raise ReadError(f"{path.name} is not UTF-8 text (byte 0x{error.object[error.start]:02x} "
-                        f"at offset {error.start})") from None
+        # utf-8-sig decodes the bytes after a BOM, so the error's offset excludes it.
+        offset = error.start + (len(codecs.BOM_UTF8) if data.startswith(codecs.BOM_UTF8) else 0)
+        raise ReadError(f"{path.name} is not UTF-8 text (byte 0x{data[offset]:02x} at offset {offset})") from None
 
 
 def string(value, definition, label):
