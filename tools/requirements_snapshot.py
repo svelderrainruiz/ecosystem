@@ -5,8 +5,8 @@
   python -m tools.requirements_snapshot --check-surface API_CSV TABLE [TABLE ...]
 
 Only requirements/sources.json members are read. GitHub access is GET-only; it sends
-GITHUB_TOKEN as a bearer token when that variable is set and is anonymous otherwise.
-The token is never printed or written. Private repositories are refused. Unreadable member data is explicitly
+GITHUB_TOKEN as a bearer token when that variable is set and is anonymous otherwise; a
+token that is not visible ASCII is refused before any request is built. The token is never printed or written. Private repositories are refused. Unreadable member data is explicitly
 unknown. API levels stop at L3 and remain heuristic, separate from alw-judge.
 """
 import argparse
@@ -34,6 +34,7 @@ LEVELS = ("L0", "L1", "L2", "L3", "L4")
 SUCCESS = {"success", "neutral", "skipped"}
 CONCLUSIONS = set(SCHEMA["$defs"]["alw"]["properties"]["conclusion"]["enum"]) - {"none", "unknown", "pending"}
 MAX_RESPONSE = 16 * 1024 * 1024
+TOKEN = re.compile(r"[\x21-\x7e]+")
 HTML_BLOCK_TAGS = (
     "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|"
     "dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|"
@@ -65,6 +66,22 @@ class TableError(SnapshotError):
 
 class ReadError(RuntimeError):
     pass
+
+
+def github_token():
+    """Return GITHUB_TOKEN, or "" for an anonymous read; the refusal never contains the token."""
+    token = os.environ.get("GITHUB_TOKEN", "")
+    if token and not TOKEN.fullmatch(token):
+        raise SnapshotError("GITHUB_TOKEN is malformed (it must be visible ASCII with no whitespace); nothing was fetched")
+    return token
+
+
+def local_text(path):
+    try:
+        return path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise ReadError(f"{path.name} is not UTF-8 text (byte 0x{error.object[error.start]:02x} "
+                        f"at offset {error.start})") from None
 
 
 def string(value, definition, label):
@@ -246,7 +263,7 @@ class PublicGitHub:
             "Accept": "application/vnd.github+json", "User-Agent": "ecosystem-requirements-snapshot",
             "X-GitHub-Api-Version": "2022-11-28",
         }, method="GET")
-        token = os.environ.get("GITHUB_TOKEN", "")
+        token = github_token()
         if token:
             # Unredirected: urllib does not forward it if GitHub redirects the read.
             request.add_unredirected_header("Authorization", f"Bearer {token}")
@@ -427,11 +444,11 @@ def check_surface(surface, table_paths, scale):
                                                 "testIds": "TestID"}}))
     rows = {}
     for table_path, table in tables:
-        for row in requirements(table_path.read_text(encoding="utf-8-sig"), table, status_map(scale)):
+        for row in requirements(local_text(table_path), table, status_map(scale)):
             if row["id"] in rows:
                 raise TableError("requirements tables repeat a requirement ID")
             rows[row["id"]] = row
-    elements = api_surface(surface.read_text(encoding="utf-8-sig"))
+    elements = api_surface(local_text(surface))
     if any(req not in rows for element in elements for req in element["reqIds"]):
         raise SnapshotError("API surface traces a requirement absent from the table")
     return len(elements)
@@ -452,6 +469,7 @@ def main(argv=None):
             count = check_surface(args.check_surface[0], args.check_surface[1:], scale)
             print(f"requirements surface: PASS ({count} API elements)")
             return 0
+        github_token()
         sources = json.loads((ROOT / "requirements" / "sources.json").read_text(encoding="utf-8"))
         client = PublicGitHub(source_members(sources))
         commit = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()

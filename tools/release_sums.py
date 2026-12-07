@@ -142,10 +142,14 @@ def verify_release(sums, snapshot, release_commit, sources=SOURCES):
     if scope != "public":
         problems.append(f"the snapshot's scope is {scope}, not public")
     members = value.get("members") if isinstance(value, dict) else None
-    members = [m for m in members if isinstance(m, dict)] if isinstance(members, list) else []
+    numbered = [(n, m) for n, m in enumerate(members, 1) if isinstance(m, dict)] if isinstance(members, list) else []
+    members = [m for _, m in numbered]
     seen = {}
-    for member in members:
+    for number, member in numbered:
         repository = member.get("repository")
+        if not isinstance(repository, str):
+            problems.append(f"member #{number} has no repository name")
+            continue
         seen[repository] = seen.get(repository, 0) + 1
         if not COMMIT.fullmatch(str(member.get("commit", ""))):
             problems.append(f"member {repository} has no full commit (40 or 64 hex digits)")

@@ -3,13 +3,15 @@ import copy
 import hashlib
 import io
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from tests.test_requirements_schema import SHA1, SHA256, member, no_surface_member, snapshot, unread_member
-from tools.release_sums import main, verify_release
+from tools.release_sums import ROOT, main, verify_release
 
 ASSET = "ecosystem-requirements.json"
 CONTENT = b'{"schema": "ecosystem-requirements@1"}\n'
@@ -194,6 +196,18 @@ class VerifyReleaseTest(unittest.TestCase):
         self.assertIn("the snapshot names builder svelderrainruiz/labview-benchmark-actor, not svelderrainruiz/ecosystem",
                       problems)
         self.assertIn(f"member svelderrainruiz/ecosystem is at {SHA256}, not at the release commit {SHA1}", problems)
+
+    def test_a_member_without_a_repository_name_is_refused_without_a_traceback(self):
+        for name in (["x"], {}):
+            value = release_snapshot()
+            value["members"][2]["repository"] = name
+            self.verify(value)
+            with self.subTest(repository=name):
+                run = subprocess.run([sys.executable, "-m", "tools.release_sums", "--verify", SHA1, str(self.sums),
+                                      str(self.snapshot)], cwd=ROOT, capture_output=True, text=True)
+                self.assertEqual((run.returncode, run.stdout), (1, ""))
+                self.assertIn("release verify refused: member #3 has no repository name\n", run.stderr)
+                self.assertNotIn("Traceback", run.stderr)
 
     def test_the_cli_prints_every_refusal_and_writes_nothing(self):
         value = release_snapshot()
