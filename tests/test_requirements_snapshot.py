@@ -3,6 +3,8 @@ import http.client
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 import urllib.error
@@ -267,6 +269,23 @@ class RequirementsSnapshotTest(unittest.TestCase):
                 self.assertEqual(request.get_header("Authorization"), expected)
                 self.assertNotIn("Authorization", request.headers, "a redirect must not carry the token")
 
+    def test_a_malformed_token_is_refused_before_any_request_and_is_never_shown(self):
+        malformed = "requirements snapshot refused: GITHUB_TOKEN is malformed (it must be visible ASCII with no whitespace); nothing was fetched\n"
+        for token in (TOKEN + "\n", TOKEN[:8] + " " + TOKEN[8:], TOKEN[:8] + "\u00e9" + TOKEN[8:]):
+            with self.subTest(token=token), tempfile.TemporaryDirectory() as directory:
+                out = Path(directory) / "ecosystem-requirements.json"
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with patch.dict(os.environ, {"GITHUB_TOKEN": token}), redirect_stdout(stdout), redirect_stderr(stderr), \
+                        patch("tools.requirements_snapshot.urllib.request.urlopen") as opened:
+                    self.assertEqual(main(["--out", str(out)]), 1)
+                    with self.assertRaises(SnapshotError) as refused:
+                        PublicGitHub({"fixture/L3"}).get("fixture/L3")
+                opened.assert_not_called()
+                self.assertFalse(out.exists())
+                self.assertEqual((stdout.getvalue(), stderr.getvalue()), ("", malformed))
+                for text in (stdout.getvalue(), stderr.getvalue(), str(refused.exception)):
+                    self.assertNotIn(TOKEN[8:], text)
+
     def test_token_never_reaches_output_errors_or_the_snapshot(self):
         seen = []
 
@@ -483,6 +502,28 @@ class RequirementsSnapshotTest(unittest.TestCase):
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as usage:
                 main(["--check-surface", str(surface)])
             self.assertEqual(usage.exception.code, 2)
+
+    def test_surface_lint_mode_refuses_a_surface_or_table_that_is_not_utf8_and_names_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            table, surface = root / "requirements.csv", root / "api.csv"
+            for bad, content, offset in ((surface, b"A\xffB\n", 1), (table, b"A\xffB\n", 1),
+                                         (surface, b"\xef\xbb\xbfA\xffB\n", 4), (surface, b"\xef", 0),
+                                         (surface, b"\xef\xbb", 0), (table, b"\xef\xbb", 0)):
+                table.write_text(REQUIREMENTS, encoding="utf-8")
+                surface.write_text(SURFACES["L3"], encoding="utf-8")
+                bad.write_bytes(content)
+                with self.subTest(bad=bad.name, content=content):
+                    run = subprocess.run([sys.executable, "-m", "tools.requirements_snapshot", "--check-surface",
+                                          str(surface), str(table)], cwd=ROOT, capture_output=True, text=True)
+                    self.assertEqual((run.returncode, run.stdout), (1, ""))
+                    self.assertEqual(run.stderr, f"requirements snapshot refused: {bad.name} is not UTF-8 text "
+                                                 f"(byte 0x{content[offset]:02x} at offset {offset})\n")
+            table.write_bytes(b"\xef\xbb\xbf" + REQUIREMENTS.replace("\n", "\r\n").encode())
+            surface.write_text(SURFACES["L3"], encoding="utf-8")
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(["--check-surface", str(surface), str(table)]), 0)
+            self.assertEqual(out.getvalue(), "requirements surface: PASS (1 API elements)\n")
 
 
 if __name__ == "__main__":
