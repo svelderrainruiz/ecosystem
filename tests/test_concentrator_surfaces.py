@@ -593,6 +593,38 @@ class TestKit(unittest.TestCase):
         with self.assertRaises(kit.KitError):
             kit.verify(good)
 
+    def snapshot_kit(self):
+        out = kit.make_kit(self.base / "kit-concentrator" / HEAD[:12], self.base, None, self.builder, self.git())
+        installer = (out / "SHA256SUMS").read_bytes()
+        snapshot = b'{"schema": "ecosystem-requirements@1"}\n'
+        line = f"{hashlib.sha256(snapshot).hexdigest()}  ecosystem-requirements.json\n".encode()
+        (out / "SHA256SUMS").write_bytes(installer + line)
+        return out, installer, snapshot, line
+
+    def test_verify_accepts_the_release_snapshot_line_with_or_without_its_file(self):
+        out, _, snapshot, _ = self.snapshot_kit()
+        kit.verify(out)
+        (out / "ecosystem-requirements.json").write_bytes(snapshot)
+        kit.verify(out)
+
+    def test_verify_refuses_any_other_extra_line_or_file(self):
+        out, installer, snapshot, line = self.snapshot_kit()
+        refusals = [(installer + line, b"changed", "SHA256SUMS does not match ecosystem-requirements.json"),
+                    (installer + line + b"0" * 64 + b"  notes.txt\n", snapshot, "may list only"),
+                    (installer + line + line, snapshot, "may list only"),
+                    (installer, snapshot, "does not list ecosystem-requirements.json")]
+        for sums, content, message in refusals:
+            with self.subTest(message=message):
+                (out / "SHA256SUMS").write_bytes(sums)
+                (out / "ecosystem-requirements.json").write_bytes(content)
+                with self.assertRaisesRegex(kit.KitError, message):
+                    kit.verify(out)
+        (out / "SHA256SUMS").write_bytes(installer + line)
+        (out / "ecosystem-requirements.json").write_bytes(snapshot)
+        (out / "notes.txt").write_bytes(b"")
+        with self.assertRaisesRegex(kit.KitError, "kit must contain exactly"):
+            kit.verify(out)
+
 
 class TestPortArgument(unittest.TestCase):
     def test_serve_port_is_checked(self):

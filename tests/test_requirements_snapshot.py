@@ -2,6 +2,7 @@ import copy
 import http.client
 import io
 import json
+import os
 import tempfile
 import unittest
 import urllib.error
@@ -19,6 +20,7 @@ from tools.requirements_snapshot import (
 SHA = "1" * 40
 BUILDER = "b" * 40
 NOW = "2026-01-01T00:00:00Z"
+TOKEN = "ghs_fixtureTokenThatMustNeverBeShown0123"
 TABLE = {"path": "docs/requirements.csv", "format": "csv",
          "columns": {"id": "ReqID", "status": "Status", "testIds": "TestID"}}
 REQUIREMENTS = "ReqID,Statement,Status,TestID\nDEMO-REQ-1,Not exported,Proven,T-1\nDEMO-REQ-2,Not exported,Planned,\nDEMO-REQ-3,Not exported,Implemented,T-3\nDEMO-REQ-4,Not exported,Retired,\n"
@@ -126,6 +128,18 @@ class RequirementsSnapshotTest(unittest.TestCase):
             self.fail(f"snapshot fixtures: first difference at line {first + 1}; review the received file")
         received.unlink(missing_ok=True)
 
+    def test_a_sha256_repository_keeps_its_64_hex_commit(self):
+        sha256 = "89abcdef01234567" * 4
+        client = StubGitHub()
+        client.commit = lambda repository, branch: sha256 if repository.endswith("/L1") else SHA
+        value = build_snapshot(sources("L0", "L1"), self.scale, client, sha256, NOW)
+        self.assertEqual(self.validator.errors(self.validator.root, value), [])
+        self.assertEqual([m["commit"] for m in value["members"]], [SHA, sha256])
+        self.assertEqual(value["builder"]["commit"], sha256)
+        self.assertIn(("checks", "fixture/L1", sha256), client.calls)
+        with self.assertRaises(ValueError):
+            build_snapshot(sources("L0"), self.scale, client, sha256[:63], NOW)
+
     def test_missing_and_pending_ci_cannot_promote_tested_claims(self):
         for runs, expected_ci, expected_level in [
             ([], "none", "L1"), ([check(status="in_progress", conclusion=None)], "pending", "L1"),
@@ -216,7 +230,9 @@ class RequirementsSnapshotTest(unittest.TestCase):
 
     def test_transport_is_anonymous_get_only_and_pages_all_checks(self):
         client = PublicGitHub({"fixture/L3"})
-        with patch("tools.requirements_snapshot.urllib.request.urlopen", return_value=io.BytesIO(b'{"public":true}')) as opened:
+        with patch.dict(os.environ), patch("tools.requirements_snapshot.urllib.request.urlopen",
+                                           return_value=io.BytesIO(b'{"public":true}')) as opened:
+            os.environ.pop("GITHUB_TOKEN", None)
             self.assertEqual(client.get("fixture/L3"), {"public": True})
         request = opened.call_args.args[0]
         self.assertEqual(request.get_method(), "GET")
@@ -232,6 +248,58 @@ class RequirementsSnapshotTest(unittest.TestCase):
             with self.assertRaisesRegex(SnapshotError, "not in"):
                 client.get("fixture/unlisted")
             opened.assert_not_called()
+
+    def test_transport_sends_github_token_as_bearer_only_when_it_is_set(self):
+        for environment, expected in [({"GITHUB_TOKEN": TOKEN}, f"Bearer {TOKEN}"), ({"GITHUB_TOKEN": ""}, None),
+                                      ({}, None)]:
+            with self.subTest(environment=environment):
+                with patch.dict(os.environ, environment), patch(
+                        "tools.requirements_snapshot.urllib.request.urlopen", return_value=io.BytesIO(b"{}")) as opened:
+                    if not environment:
+                        os.environ.pop("GITHUB_TOKEN", None)
+                    PublicGitHub({"fixture/L3"}).get("fixture/L3")
+                    with self.assertRaisesRegex(SnapshotError, "not in"):
+                        PublicGitHub({"fixture/L3"}).get("fixture/unlisted")
+                self.assertEqual(opened.call_count, 1)
+                request = opened.call_args.args[0]
+                self.assertEqual(request.get_method(), "GET")
+                self.assertIsNone(request.data)
+                self.assertEqual(request.get_header("Authorization"), expected)
+                self.assertNotIn("Authorization", request.headers, "a redirect must not carry the token")
+
+    def test_token_never_reaches_output_errors_or_the_snapshot(self):
+        seen = []
+
+        def urlopen(request, timeout):
+            seen.append(request.get_header("Authorization"))
+            path = urllib.parse.urlsplit(request.full_url).path
+            repository = "/".join(path.split("/")[2:4])
+            if path == f"/repos/{repository}":
+                return io.BytesIO(json.dumps({"private": False, "visibility": "public", "full_name": repository,
+                                              "default_branch": "main"}).encode())
+            if path.endswith("/commits/main"):
+                return io.BytesIO(json.dumps({"sha": SHA}).encode())
+            if repository == "svelderrainruiz/ecosystem":
+                raise urllib.error.URLError(f"proxy refused {TOKEN}")
+            raise urllib.error.HTTPError(request.full_url, 401, f"Bad credentials {TOKEN}", {},
+                                         io.BytesIO(TOKEN.encode()))
+
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "ecosystem-requirements.json"
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with patch.dict(os.environ, {"GITHUB_TOKEN": TOKEN}), redirect_stdout(stdout), redirect_stderr(stderr), \
+                    patch("tools.requirements_snapshot.urllib.request.urlopen", side_effect=urlopen):
+                self.assertEqual(main(["--out", str(out)]), 0)
+            written = out.read_text(encoding="utf-8")
+        self.assertTrue(seen)
+        self.assertEqual(set(seen), {f"Bearer {TOKEN}"})
+        members = json.loads(written)["members"]
+        self.assertEqual([member["state"] for member in members], ["unknown"] * 3)
+        self.assertEqual({member["stateReason"] for member in members},
+                         {"GitHub read could not complete", "GitHub read failed with HTTP 401"})
+        self.assertIn("3 with unknown data", stdout.getvalue())
+        for text in (stdout.getvalue(), stderr.getvalue(), written):
+            self.assertNotIn(TOKEN, text)
 
     def test_successful_reruns_do_not_hide_earlier_failed_checks(self):
         transport = PublicGitHub({"fixture/L3"})
