@@ -2,7 +2,7 @@
 """Build the public, commit-pinned ecosystem requirements snapshot; never publish.
 
   python -m tools.requirements_snapshot --out NEW_FILE
-  python -m tools.requirements_snapshot --check-surface API_CSV REQUIREMENTS_TABLE
+  python -m tools.requirements_snapshot --check-surface API_CSV TABLE [TABLE ...]
 
 Only requirements/sources.json members are read. GitHub access is anonymous and
 GET-only; private repositories are refused. Unreadable member data is explicitly
@@ -408,13 +408,23 @@ def build_snapshot(sources, scale, client, builder_commit, built_at):
     }
 
 
-def check_surface(surface, table_path, scale):
-    suffix = table_path.suffix.lower()
-    if suffix not in {".csv", ".md"}:
-        raise SnapshotError("requirements table must be CSV or Markdown")
-    table = {"format": "csv" if suffix == ".csv" else "markdown",
-             "columns": {"id": "ReqID" if suffix == ".csv" else "ID", "status": "Status", "testIds": "TestID"}}
-    rows = {row["id"]: row for row in requirements(table_path.read_text(encoding="utf-8-sig"), table, status_map(scale))}
+def check_surface(surface, table_paths, scale):
+    """Check SURFACE against the rows of every table in TABLE_PATHS, merged by ID as build_member merges a member's
+    tables: an ID that two tables repeat is refused."""
+    tables = []
+    for table_path in table_paths:
+        suffix = table_path.suffix.lower()
+        if suffix not in {".csv", ".md"}:
+            raise SnapshotError("requirements table must be CSV or Markdown")
+        tables.append((table_path, {"format": "csv" if suffix == ".csv" else "markdown",
+                                    "columns": {"id": "ReqID" if suffix == ".csv" else "ID", "status": "Status",
+                                                "testIds": "TestID"}}))
+    rows = {}
+    for table_path, table in tables:
+        for row in requirements(table_path.read_text(encoding="utf-8-sig"), table, status_map(scale)):
+            if row["id"] in rows:
+                raise TableError("requirements tables repeat a requirement ID")
+            rows[row["id"]] = row
     elements = api_surface(surface.read_text(encoding="utf-8-sig"))
     if any(req not in rows for element in elements for req in element["reqIds"]):
         raise SnapshotError("API surface traces a requirement absent from the table")
@@ -425,12 +435,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--out", type=Path, help="new local snapshot file; never uploaded")
-    mode.add_argument("--check-surface", nargs=2, type=Path, metavar=("API_CSV", "REQUIREMENTS_TABLE"))
+    mode.add_argument("--check-surface", nargs="+", type=Path, metavar="PATH",
+                      help="API_CSV TABLE [TABLE ...]: one local surface against the rows of every table, merged by ID")
     args = parser.parse_args(argv)
+    if args.check_surface and len(args.check_surface) < 2:
+        parser.error("--check-surface needs API_CSV and at least one requirements TABLE")
     try:
         scale = json.loads((ROOT / "requirements" / "status-scale.json").read_text(encoding="utf-8"))
         if args.check_surface:
-            count = check_surface(*args.check_surface, scale)
+            count = check_surface(args.check_surface[0], args.check_surface[1:], scale)
             print(f"requirements surface: PASS ({count} API elements)")
             return 0
         sources = json.loads((ROOT / "requirements" / "sources.json").read_text(encoding="utf-8"))

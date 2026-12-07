@@ -389,6 +389,33 @@ class RequirementsSnapshotTest(unittest.TestCase):
                 opened.assert_not_called()
             self.assertEqual({p.name for p in root.iterdir()}, {"requirements.csv", "api.csv"})
 
+    def test_surface_lint_mode_merges_every_table_by_id_and_refuses_an_id_that_two_tables_repeat(self):
+        markdown = "| ID | Status | TestID |\n|---|---|---|\n| DEMO-SYS-1 | Verified | T-9 |\n"
+        refused = "requirements snapshot refused: "
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rtm, syrs, surface = root / "rtm.csv", root / "syrs.md", root / "api.csv"
+            rtm.write_text(REQUIREMENTS, encoding="utf-8")
+            syrs.write_text(markdown, encoding="utf-8")
+
+            def lint(text, *tables):
+                surface.write_text(text, encoding="utf-8")
+                out = io.StringIO()
+                with redirect_stdout(out), redirect_stderr(out):
+                    return main(["--check-surface", str(surface), *map(str, tables)]), out.getvalue()
+
+            mixed = API_HEADER + "command.one,command,One,DEMO-REQ-1,T-1\ncommand.two,command,Two,DEMO-SYS-1,\n"
+            self.assertEqual(lint(mixed, rtm, syrs), (0, "requirements surface: PASS (2 API elements)\n"))
+            absent = (1, refused + "API surface traces a requirement absent from the table\n")
+            self.assertEqual(lint(mixed, rtm), absent)
+            self.assertEqual(lint(mixed, syrs), absent)
+            self.assertEqual(lint(API_HEADER + "command.zero,command,Zero,DEMO-SYS-404,\n", rtm, syrs), absent)
+            syrs.write_text(markdown + "| DEMO-REQ-1 | Verified | T-1 |\n", encoding="utf-8")
+            self.assertEqual(lint(mixed, rtm, syrs), (1, refused + "requirements tables repeat a requirement ID\n"))
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as usage:
+                main(["--check-surface", str(surface)])
+            self.assertEqual(usage.exception.code, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
