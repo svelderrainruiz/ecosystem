@@ -104,7 +104,7 @@ Both forges on one PC would share one Docker engine and distort timings (INFERRE
 
 ## 8. Data boundary
 
-The first real PC is the operator's own PC (D-R4-7). A PC may hold customer data. Rules: the installer reads nothing outside its folder and the inputs the user gives; diagnostics are read and sent by the user; the local licence "yes" never leaves the PC; the only network destinations are the pinned NSIS source, the user's own forge and the user-chosen image registry (INST-REQ-060). Tests: INST-TC-026, 042, 049.
+The first real PC is the operator's own PC (D-R4-7). A PC may hold customer data. Rules: the installer reads nothing outside its folder and the inputs the user gives; diagnostics are read and sent by the user; the local licence "yes" never leaves the PC; the only network destinations are the pinned NSIS source, the pinned python.org and PyPI files (INST-REQ-105, 106), the user's own forge and the user-chosen image registry (INST-REQ-060). Tests: INST-TC-026, 042, 049.
 
 ## 9. The extension's role
 

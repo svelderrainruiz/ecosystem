@@ -87,7 +87,7 @@ Windows 10, Windows Home and the other refused editions (Windows 11 Education, W
 | INST-TC-046 | L1 | 056 | Instance trusting key A | Offer key B signed by A, then unsigned B | First accepted, second refused |
 | INST-TC-047 | L2 | 058 | Signer replaced by an unrelated key | Run the new installer | Pause shows a new fingerprint; the partner can reinstall; no recovery path exists |
 | INST-TC-048 | L0 | 057, 059 | Release procedure | Inspect | Signer rule written (operator alone until a partner asks for a second signer); the three prerequisites listed with owner and status; the screen text "not yet checked" is kept until two builders have matched |
-| INST-TC-049 | L2, L3 | 060 | Network capture | Run all modes | Only the three allowed destinations contacted |
+| INST-TC-049 | L2, L3 | 060 | Network capture | Run all modes | Only the destinations that INST-REQ-087 allows are contacted |
 | INST-TC-050 | L0 | 061, 063 | CI config; repository settings | Inspect | Hosted Windows job on every change; clean-base proof listed in the release checklist; repository public |
 | INST-TC-051 | L3 | 062 | The operator's own PC | The operator runs the installer himself | Footprint is one folder, one service and one uninstall entry; the operator reports the result |
 | INST-TC-052 | L0 | 064 | Release checklist | Inspect | A repo-standards-review run and an independent review are recorded |
