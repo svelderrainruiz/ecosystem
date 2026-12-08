@@ -60,7 +60,7 @@ $origin = (git -C $src remote get-url origin)
 if ($LASTEXITCODE -ne 0 -or "$origin" -cnotin @($Url, ($Url -replace '\.git$', ''))) {
     Stop-Build "Refused: $src is not a clone of $Url (origin '$origin'). Delete $src or pass another -Work." 2
 }
-Invoke-Step 'fetch origin' { git -C $src -c credential.helper= fetch --prune --tags origin }
+Invoke-Step 'fetch origin' { git -C $src -c credential.helper= fetch --prune --prune-tags --tags origin }
 $candidates = @()
 if ($Ref -match '^[0-9a-f]{40}$') { $candidates += , @('commit', $Ref) }
 $candidates += , @('tag', "refs/tags/$Ref")

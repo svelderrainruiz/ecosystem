@@ -98,7 +98,7 @@ class BuildScriptTests(unittest.TestCase):
         self.assertEqual(self.commands(), [
             f"git -c credential.helper= clone --quiet {URL} {self.src}",
             f"git -C {self.src} remote get-url origin",
-            f"git -C {self.src} -c credential.helper= fetch --prune --tags origin",
+            f"git -C {self.src} -c credential.helper= fetch --prune --prune-tags --tags origin",
             f"git -C {self.src} rev-parse --verify --quiet refs/tags/main^{{commit}}",
             f"git -C {self.src} rev-parse --verify --quiet refs/remotes/origin/main^{{commit}}",
             f"git -C {self.src} checkout --quiet --detach {HEAD}",
@@ -153,6 +153,7 @@ class BuildScriptTests(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         cmds = self.commands()
         self.assertFalse([c for c in cmds if " clone " in c])
+        self.assertIn(f"git -C {self.src} -c credential.helper= fetch --prune --prune-tags --tags origin", cmds)
         self.assertIn(f"git -C {self.src} rev-parse --verify --quiet refs/remotes/origin/feature/ui1-239^{{commit}}", cmds)
         self.assertIn(f"git -C {self.src} checkout --quiet --detach {HEAD}", cmds)
         self.assertIn("(feature/ui1-239)", out)
