@@ -3,7 +3,7 @@
   "tasks": [
     {
       "label": "Installer: build test kit",
-      "detail": "Builds and verifies a test installer kit from origin/<branch> on this Windows PC (tools/build-windows.ps1, installer/BUILD-WINDOWS.md). Installs nothing and never starts installer.exe.",
+      "detail": "Builds and verifies a test installer kit from a branch, tag or commit of this public repository on this Windows PC (tools/build-windows.ps1, installer/BUILD-WINDOWS.md). Needs no GitHub sign-in. Installs nothing and never starts installer.exe.",
       "type": "process",
       "command": "powershell.exe",
       "args": [
@@ -12,8 +12,8 @@
         "Bypass",
         "-File",
         "${workspaceFolder}\\tools\\build-windows.ps1",
-        "-Branch",
-        "${input:installerBranch}"
+        "-Ref",
+        "${input:installerRef}"
       ],
       "group": {
         "kind": "build",
@@ -29,10 +29,10 @@
   ],
   "inputs": [
     {
-      "id": "installerBranch",
+      "id": "installerRef",
       "type": "promptString",
-      "description": "Branch to build from origin (Enter for develop)",
-      "default": "develop"
+      "description": "Branch, tag (for example v0.1.0) or 40-digit commit to build (Enter for main)",
+      "default": "main"
     }
   ]
 }
