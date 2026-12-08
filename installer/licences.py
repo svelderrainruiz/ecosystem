@@ -3,10 +3,10 @@ pinned components (INST-REQ-107). Local only: this module opens no network."""
 import hashlib
 import json
 import os
+import re
 import sys
 import zipfile
 from pathlib import Path, PurePosixPath
-from urllib.parse import unquote
 
 RECORD_NAME = "licence-record.json"
 BOXES = ("ni_licence_held", "engine_licence_accepted")
@@ -74,7 +74,8 @@ def pinned_components(pins):
 
 
 def asset_name(pin):
-    return unquote(PurePosixPath(pin["url"]).name)
+    """The file name of the pinned URL, percent-decoded."""
+    return re.sub(r"%([0-9A-Fa-f]{2})", lambda m: chr(int(m[1], 16)), PurePosixPath(pin["url"]).name)
 
 
 def _load(path):
