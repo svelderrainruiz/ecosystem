@@ -43,6 +43,8 @@ jobs:
         run: python3 -m installer.schema check
       - name: The installer build check (Git and a container engine present; prints versions only)
         run: python3 -m installer.build check
+      - name: The licence check of the pinned components (pins only, offline; INST-REQ-107)
+        run: python3 -m installer.licences check
       - name: Install makensis (apt package nsis) and print its version
         shell: bash
         run: |
