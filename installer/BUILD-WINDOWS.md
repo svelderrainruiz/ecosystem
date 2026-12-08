@@ -86,7 +86,7 @@ Windows Sandbox needs Windows 11 Pro or Enterprise, and it must be turned on. Tu
 
 - Open Settings, System, Optional features, More Windows features.
 - Tick "Windows Sandbox", then restart.
-- Check: `Test-Path "$env:windir\System32\WindowsSandbox.exe"` prints `True` once Sandbox is on. On a Windows 11 test PC without it, it printed `False`. If it still prints `False` after the restart, report that on #235.
+- Check: `Test-Path "$env:windir\System32\WindowsSandbox.exe"` prints `True` once Sandbox is on. On a Windows 11 test PC without it, it printed `False`. If it still prints `False` after the restart, report it with a new issue in this repository.
 
 After a build by hand, run this in the same PowerShell window. After the VS Code task, open PowerShell and first set `$w = "$env:USERPROFILE\installer-test"; $c = '<kit folder name>'`, with the 12 hex digits from the `KIT OK` line.
 
@@ -118,9 +118,7 @@ Only one sandbox can run at a time.
 
 ## Report a test run
 
-This repository has no issue forms yet. The forms below, and the `Report your run:` link, are those of the repository the installer was imported from, `svelderrainruiz/ecosystem-control`, which is private.
-
-When you finish a run, open a new issue with the **Installer test run** form (<https://github.com/svelderrainruiz/ecosystem-control/issues/new?template=installer-test-run.yml>), whether every step passed or not. Use one issue per run.
+When you finish a run, open a new issue with the **Installer test run** form (<https://github.com/svelderrainruiz/ecosystem/issues/new?template=installer-test-run.yml>), whether every step passed or not. Use one issue per run.
 
 The form asks for:
 
@@ -129,7 +127,7 @@ The form asks for:
 - where it ran, and the Windows edition and build;
 - the parts of VM-TEST you ran;
 - one line per step, as in VM-TEST "How to report": `T4 ok`, or `T7 saw: <up to 80 characters>`;
-- the number of frames you marked, if you recorded the run with the Frame Correlator (#251);
+- the number of frames you marked, if you recorded the run with the Frame Correlator;
 - the result, your bug issues, and the minutes you spent.
 
 A maintainer answers on the run's issue: they record the result on the test request, link each bug fix, and close the run. When the test request is for a release candidate and a maintainer filed the run, the run is the UI half of that release's install gate (#247). It passes that half only if all four of these hold:
@@ -141,11 +139,11 @@ A maintainer answers on the run's issue: they record the result on the test requ
 
 A run with a step that differs holds the release until the bug is fixed and a new run passes.
 
-Builds that need testers are open issues with the label `test-request` (<https://github.com/svelderrainruiz/ecosystem-control/issues?q=is%3Aissue+is%3Aopen+label%3Atest-request>). Maintainers post them with the **Installer test request** form.
+Builds that need testers are open issues with the label `test-request` (<https://github.com/svelderrainruiz/ecosystem/issues?q=is%3Aissue+is%3Aopen+label%3Atest-request>). Maintainers post them with the **Installer test request** form.
 
 ## Report a UI bug
 
-Open a new issue with the **Installer UI bug** form (<https://github.com/svelderrainruiz/ecosystem-control/issues/new?template=installer-ui-bug.yml>). Use one issue per bug.
+Open a new issue with the **Installer UI bug** form (<https://github.com/svelderrainruiz/ecosystem/issues/new?template=installer-ui-bug.yml>). Use one issue per bug.
 
 The form asks for:
 

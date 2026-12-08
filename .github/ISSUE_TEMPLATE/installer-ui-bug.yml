@@ -1,0 +1,73 @@
+name: Installer UI bug
+description: A bug you saw while hand-testing the interactive installer (installer/BUILD-WINDOWS.md).
+title: "UI: "
+labels: ["installer-ui"]
+body:
+  - type: markdown
+    attributes:
+      value: One bug per issue. Show only the installer window; no customer data, user names or paths from your real PC.
+  - type: input
+    id: built-from
+    attributes:
+      label: Built from
+      description: The kit folder name (12 hex digits), the first 12 digits of the "built from:" line at the end of the kit's VM-TEST.md.
+      placeholder: 0123456789ab
+    validations:
+      required: true
+  - type: input
+    id: installer-sha256
+    attributes:
+      label: installer.exe sha256
+      description: The installer.exe line of the kit's SHA256SUMS.
+    validations:
+      required: true
+  - type: input
+    id: step
+    attributes:
+      label: VM-TEST step
+      description: The step you were on (for example T6), or "none".
+    validations:
+      required: true
+  - type: input
+    id: page
+    attributes:
+      label: Page or box
+      description: The page's first field (for example "Install folder"), or the title of the box.
+    validations:
+      required: true
+  - type: textarea
+    id: did
+    attributes:
+      label: What you did
+      description: Keys, typed text and buttons, in order.
+    validations:
+      required: true
+  - type: textarea
+    id: saw
+    attributes:
+      label: What you saw
+      description: The exact text on the screen.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: Your expectation, or the step's "See:" text in VM-TEST.md.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it ran
+      options:
+        - Windows Sandbox
+        - Windows VM
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: Screenshot (optional)
+      description: The installer window only.

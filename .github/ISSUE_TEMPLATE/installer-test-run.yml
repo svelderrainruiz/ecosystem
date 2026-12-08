@@ -1,0 +1,119 @@
+name: Installer test run
+description: Report one run of the installer test kit (installer/BUILD-WINDOWS.md, installer/VM-TEST.md), whether every step passed or not.
+title: "Test run: "
+labels: ["installer-test"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One issue per run. Run the kit only in Windows Sandbox or a VM you can throw away, never on your real system.
+        File each bug with the **Installer UI bug** form too, and list those issues below.
+  - type: input
+    id: built-from
+    attributes:
+      label: Built from
+      description: The kit folder name (12 hex digits), the first 12 digits of the "built from:" line at the end of the kit's VM-TEST.md.
+      placeholder: 0123456789ab
+    validations:
+      required: true
+  - type: input
+    id: installer-sha256
+    attributes:
+      label: installer.exe sha256
+      description: The installer.exe line of the kit's SHA256SUMS.
+    validations:
+      required: true
+  - type: input
+    id: request
+    attributes:
+      label: Test request
+      description: The number of the test request issue you ran, or "none".
+      placeholder: "#N or none"
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it ran
+      options:
+        - Windows Sandbox
+        - Windows VM
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows edition and build
+      description: From `winver` inside the sandbox or VM.
+      placeholder: Windows 11 Pro 26100
+    validations:
+      required: true
+  - type: checkboxes
+    id: parts
+    attributes:
+      label: Parts you ran
+      description: The parts of VM-TEST.md. In Windows Sandbox, skip T1's snapshot and copy, and T23 (BUILD-WINDOWS.md says how).
+      options:
+        - label: "Part A: install (T1 to T13)"
+        - label: "Part B: repair, Apps & Features, uninstall (T14 to T19, T23)"
+        - label: "Part B optional steps (T20 to T22)"
+        - label: "Part C: the ten command lines"
+        - label: "Part D: Docker container type probe (T24)"
+  - type: textarea
+    id: steps
+    attributes:
+      label: Step lines
+      description: |
+        One line per step, as in VM-TEST.md "How to report": `T4 ok`, or `T7 saw: <up to 80 characters>`.
+        For part C, paste the lines the block prints. A step with several parts: report the first part that differs.
+      placeholder: |
+        T1 ok
+        T2 ok
+        T5 saw: Local only (no forge) was preselected
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: capture
+    attributes:
+      label: Capture marks
+      description: If you recorded the run with the Frame Correlator, the number of frames you marked. Leave it empty if you did not record.
+      placeholder: "12"
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Every step I ran matched VM-TEST.md
+        - Some steps differ (each one is in an Installer UI bug issue)
+        - I stopped before the end
+    validations:
+      required: true
+  - type: input
+    id: bugs
+    attributes:
+      label: Installer UI bug issues
+      description: The numbers of the bug issues you filed for this run, or "none".
+      placeholder: "#N, #N or none"
+    validations:
+      required: true
+  - type: input
+    id: minutes
+    attributes:
+      label: Minutes spent
+      description: From opening the kit to your last step. It tells us what a test run costs.
+      placeholder: "45"
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Before you submit
+      options:
+        - label: I ran the kit in Windows Sandbox or a VM I can throw away, not on my real system.
+          required: true
+        - label: This report has no customer data, and no user names, host names or paths from my real PC.
+          required: true
+        - label: I typed only made-up values (like `dummy token`), never a real secret.
+          required: true
