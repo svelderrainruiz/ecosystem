@@ -222,8 +222,8 @@ file list is a build input. `installer/README.md` has the details.
 
 A kit built on Linux compiles with the distribution's makensis 3.10; one built on Windows uses the pinned
 NSIS 3.10 ZIP. So the same commit gives different hashes on the two systems; each release states where it
-was built. The Windows build (`installer/BUILD-WINDOWS.md`, `tools/build-windows.ps1`) is imported unchanged and still
-clones and builds `svelderrainruiz/ecosystem-control`.
+was built. The Windows build (`installer/BUILD-WINDOWS.md`, `tools/build-windows.ps1`) builds from this repository's own tree: it
+clones this public repository without credentials and builds the branch, tag or commit given by `-Ref` (ecosystem#36).
 
 ## Licence
 

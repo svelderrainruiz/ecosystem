@@ -1,6 +1,7 @@
-"""OPBUILD-2 (#243): the VS Code build task and tools/build-windows.ps1. The real script runs under pwsh with stub git, gh and
-python on a PATH that holds only the stubs, so no real clone, build or network call happens. Script tests are skipped when pwsh is
-absent; the tasks.json and guide checks always run."""
+"""OPBUILD-2 (#243): the VS Code build task and tools/build-windows.ps1. The real script runs under pwsh with stub git and python
+on a PATH that holds only the stubs, so no real clone, build or network call happens, and no gh is there to sign in with: the build
+uses only this public repository (ecosystem#36). Script tests are skipped when pwsh is absent; the tasks.json and guide checks
+always run."""
 import json
 import os
 import shutil
@@ -16,6 +17,8 @@ TASKS = ROOT / ".vscode" / "tasks.json"
 GUIDE = ROOT / "installer" / "BUILD-WINDOWS.md"
 PWSH = shutil.which("pwsh")
 HEAD = "0123456789abcdef0123456789abcdef01234567"
+OTHER = "fedcba9876543210fedcba9876543210fedcba98"
+URL = "https://github.com/svelderrainruiz/ecosystem.git"
 PAYLOAD = "Stand-in runner payload for a UI test build."
 SUMS_LINE = "abcd0123" * 8 + "  installer.exe"
 REPORT_LINE = ("Report your run: https://github.com/svelderrainruiz/ecosystem-control/issues/new"
@@ -23,14 +26,23 @@ REPORT_LINE = ("Report your run: https://github.com/svelderrainruiz/ecosystem-co
 
 STUB_HEAD = "#!/bin/sh\nPATH=/usr/bin:/bin; export PATH\nprintf '%s|%s|%s\\n' \"$(basename \"$0\")\" \"$PWD\" \"$*\" >> \"$STUB_LOG\"\n"
 STUBS = {
-    "gh": STUB_HEAD + 'mkdir -p "$4"\nexit "${STUB_GH_RC:-0}"\n',
-    "git": STUB_HEAD + """case "$3" in
-  fetch) echo "From github.com:svelderrainruiz/ecosystem-control" >&2; exit "${STUB_FETCH_RC:-0}" ;;
+    "gh": STUB_HEAD + 'exit 9\n',
+    "git": STUB_HEAD + """echo "GIT_TERMINAL_PROMPT=$GIT_TERMINAL_PROMPT" >> "$STUB_LOG"
+for a; do last=$a; done
+while [ $# -gt 0 ]; do case "$1" in -C|-c) shift 2 ;; *) break ;; esac; done
+case "$1" in
+  clone) mkdir -p "$last"; exit "${STUB_CLONE_RC:-0}" ;;
+  remote) echo "${STUB_ORIGIN-@URL@}"; exit 0 ;;
+  fetch) echo "From https://github.com/svelderrainruiz/ecosystem" >&2; exit "${STUB_FETCH_RC:-0}" ;;
   checkout) exit "${STUB_CHECKOUT_RC:-0}" ;;
-  rev-parse) echo "%s"; exit 0 ;;
+  rev-parse)
+    [ "$2" = HEAD ] && { echo "@HEAD@"; exit 0; }
+    for t in $STUB_TAGS; do [ "$4" = "refs/tags/$t^{commit}" ] && { echo "${STUB_TAG_COMMIT:-@HEAD@}"; exit 0; }; done
+    for b in ${STUB_BRANCHES-main}; do [ "$4" = "refs/remotes/origin/$b^{commit}" ] && { echo "@HEAD@"; exit 0; }; done
+    exit 1 ;;
 esac
 exit 9
-""" % HEAD,
+""".replace("@HEAD@", HEAD).replace("@URL@", URL),
     "python": STUB_HEAD + """echo "PYTHONDONTWRITEBYTECODE=$PYTHONDONTWRITEBYTECODE" >> "$STUB_LOG"
 case "$2 $3" in
   "installer.build check") exit "${STUB_CHECK_RC:-0}" ;;
@@ -55,7 +67,7 @@ class BuildScriptTests(unittest.TestCase):
         self.src = self.work / "src"
         self.kit = self.work / "kit" / HEAD[:12]
 
-    def run_script(self, branch="develop", stubs=("gh", "git", "python"), request=None, **rcs):
+    def run_script(self, ref="main", stubs=("git", "python"), request=None, flag="-Ref", **rcs):
         for old in self.bin.iterdir():
             old.unlink()
         for name in stubs:
@@ -65,7 +77,7 @@ class BuildScriptTests(unittest.TestCase):
         env = {**os.environ, "PATH": str(self.bin), "STUB_LOG": str(self.log)}
         env.pop("PYTHONDONTWRITEBYTECODE", None)
         env.update({k: str(v) for k, v in rcs.items()})
-        args = [PWSH, "-NoProfile", "-NonInteractive", "-File", str(SCRIPT), "-Branch", branch, "-Work", str(self.work)]
+        args = [PWSH, "-NoProfile", "-NonInteractive", "-File", str(SCRIPT), flag, ref, "-Work", str(self.work)]
         if request is not None:
             args += ["-Request", str(request)]
         r = subprocess.run(args, capture_output=True, text=True, env=env, cwd=self.tmp, timeout=120)
@@ -79,13 +91,16 @@ class BuildScriptTests(unittest.TestCase):
     def commands(self):
         return [f"{name} {args}" for name, _, args in self.calls()]
 
-    def test_fresh_build_clones_builds_and_verifies(self):
+    def test_fresh_build_clones_this_public_repository_without_credentials(self):
         rc, out = self.run_script()
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.commands(), [
-            f"gh repo clone svelderrainruiz/ecosystem-control {self.src}",
-            f"git -C {self.src} fetch --prune origin",
-            f"git -C {self.src} checkout --detach origin/develop",
+            f"git -c credential.helper= clone --quiet {URL} {self.src}",
+            f"git -C {self.src} remote get-url origin",
+            f"git -C {self.src} -c credential.helper= fetch --prune --tags origin",
+            f"git -C {self.src} rev-parse --verify --quiet refs/tags/main^{{commit}}",
+            f"git -C {self.src} rev-parse --verify --quiet refs/remotes/origin/main^{{commit}}",
+            f"git -C {self.src} checkout --quiet --detach {HEAD}",
             f"git -C {self.src} rev-parse HEAD",
             "python -m installer.build check",
             f"python -m installer.guest.vmkit build --out {self.kit} --payload {self.work / 'stand-in-payload.txt'}",
@@ -94,9 +109,11 @@ class BuildScriptTests(unittest.TestCase):
         self.assertEqual({cwd for name, cwd, _ in self.calls() if name == "python"}, {str(self.src)})
         self.assertNotIn("PYTHONDONTWRITEBYTECODE=\n", self.log.read_text())
         self.assertIn("PYTHONDONTWRITEBYTECODE=1", self.log.read_text())
+        self.assertNotIn("GIT_TERMINAL_PROMPT=\n", self.log.read_text())
+        self.assertIn("GIT_TERMINAL_PROMPT=0", self.log.read_text())
         self.assertEqual(Path(str(self.log) + ".payload").read_text().strip(), PAYLOAD)
         self.assertIn(f"KIT OK {self.kit}", out)
-        self.assertIn(f"Commit: {HEAD} (origin/develop)", out)
+        self.assertIn(f"Commit: {HEAD} (main)", out)
         lines = out.splitlines()
         self.assertEqual(lines[lines.index(f"installer.exe line of SHA256SUMS: {SUMS_LINE}") + 1], REPORT_LINE)
         self.assertEqual(out.count("Report your run:"), 1)
@@ -129,14 +146,49 @@ class BuildScriptTests(unittest.TestCase):
                 self.assertIn(f"KIT OK {self.kit}", out)
                 self.assertNotIn("Report your run:", out)
 
-    def test_existing_clone_needs_no_gh_and_builds_the_named_branch(self):
+    def test_existing_clone_builds_the_named_branch_given_by_the_old_branch_flag(self):
         self.src.mkdir(parents=True)
-        rc, out = self.run_script(branch="feature/ui1-239", stubs=("git", "python"))
+        rc, out = self.run_script(ref="feature/ui1-239", flag="-Branch", STUB_BRANCHES="feature/ui1-239")
         self.assertEqual(rc, 0, out)
         cmds = self.commands()
-        self.assertFalse([c for c in cmds if c.startswith("gh ")])
-        self.assertIn(f"git -C {self.src} checkout --detach origin/feature/ui1-239", cmds)
-        self.assertIn("(origin/feature/ui1-239)", out)
+        self.assertFalse([c for c in cmds if " clone " in c])
+        self.assertIn(f"git -C {self.src} rev-parse --verify --quiet refs/remotes/origin/feature/ui1-239^{{commit}}", cmds)
+        self.assertIn(f"git -C {self.src} checkout --quiet --detach {HEAD}", cmds)
+        self.assertIn("(feature/ui1-239)", out)
+
+    def test_a_tag_or_a_full_commit_is_built(self):
+        for ref, env in [("v0.1.0", {"STUB_TAGS": "v0.1.0"}), (HEAD, {"STUB_BRANCHES": ""})]:
+            with self.subTest(ref=ref):
+                shutil.rmtree(self.work, ignore_errors=True)
+                self.log.unlink(missing_ok=True)
+                rc, out = self.run_script(ref=ref, **env)
+                self.assertEqual(rc, 0, out)
+                self.assertIn(f"git -C {self.src} checkout --quiet --detach {HEAD}", self.commands())
+                self.assertIn(f"Commit: {HEAD} ({ref})", out)
+
+    def test_an_unknown_or_ambiguous_ref_is_refused_before_checkout(self):
+        for case, ref, env, line in [
+            ("unknown", "nope", {}, "Refused: 'nope' is not a branch, tag or full commit of " + URL + "."),
+            ("short commit", HEAD[:12], {}, f"Refused: '{HEAD[:12]}' is not a branch, tag or full commit of {URL}."),
+            ("branch and tag", "main", {"STUB_TAGS": "main", "STUB_TAG_COMMIT": OTHER}, "Refused: 'main' names more than one commit"),
+        ]:
+            with self.subTest(case=case):
+                shutil.rmtree(self.work, ignore_errors=True)
+                self.log.unlink(missing_ok=True)
+                rc, out = self.run_script(ref=ref, **env)
+                self.assertEqual(rc, 2, out)
+                self.assertIn(line, out)
+                self.assertFalse([c for c in self.commands() if " checkout " in c or c.startswith("python")])
+
+    def test_an_existing_clone_of_another_repository_is_refused(self):
+        self.src.mkdir(parents=True)
+        for origin in ("https://github.com/svelderrainruiz/ecosystem-control.git", ""):
+            with self.subTest(origin=origin):
+                self.log.unlink(missing_ok=True)
+                rc, out = self.run_script(STUB_ORIGIN=origin)
+                self.assertEqual(rc, 2, out)
+                self.assertIn(f"Refused: {self.src} is not a clone of {URL}", out)
+                self.assertEqual(self.commands(), [f"git -C {self.src} remote get-url origin"])
 
     def test_existing_kit_is_verified_not_rebuilt(self):
         self.src.mkdir(parents=True)
@@ -172,14 +224,15 @@ class BuildScriptTests(unittest.TestCase):
     def test_fetch_progress_on_stderr_does_not_stop_the_build(self):
         rc, out = self.run_script()
         self.assertEqual(rc, 0, out)
-        self.assertIn("From github.com:svelderrainruiz/ecosystem-control", out)
+        self.assertIn("From https://github.com/svelderrainruiz/ecosystem", out)
         self.assertNotIn("STOPPED", out)
 
     def test_each_failing_step_stops_the_build_with_its_exit_code(self):
-        cases = [("STUB_FETCH_RC", 128, "fetch origin", "checkout"),
-                 ("STUB_CHECKOUT_RC", 1, "check out origin/develop", "rev-parse"),
+        cases = [("STUB_CLONE_RC", 128, f"clone {URL} into {self.src}", "fetch"),
+                 ("STUB_FETCH_RC", 128, "fetch origin", "checkout"),
+                 ("STUB_CHECKOUT_RC", 1, "check out main", "rev-parse HEAD"),
                  ("STUB_CHECK_RC", 2, "installer.build check", "vmkit"),
-                 ("STUB_BUILD_RC", 2, "vmkit build", "verify"),
+                 ("STUB_BUILD_RC", 2, "vmkit build", "vmkit verify"),
                  ("STUB_VERIFY_RC", 2, "vmkit verify", None)]
         for var, code, step, never in cases:
             with self.subTest(step=step):
@@ -192,24 +245,22 @@ class BuildScriptTests(unittest.TestCase):
                 if never:
                     self.assertFalse([c for c in self.commands() if never in c], self.commands())
 
-    def test_bad_branch_is_refused_before_any_command(self):
-        for branch in ("x;rm", "a..b", "a b", "/x", "x$y"):
-            with self.subTest(branch=branch):
-                rc, out = self.run_script(branch=branch)
+    def test_bad_ref_is_refused_before_any_command(self):
+        for ref in ("x;rm", "a..b", "a b", "/x", "x$y"):
+            with self.subTest(ref=ref):
+                rc, out = self.run_script(ref=ref)
                 self.assertEqual(rc, 2, out)
-                self.assertIn("Refused: branch name", out)
+                self.assertIn("Refused: ref", out)
                 self.assertEqual(self.calls(), [])
                 self.assertFalse(self.work.exists())
 
     def test_missing_tool_is_refused_before_any_command(self):
-        rc, out = self.run_script(stubs=("gh", "git"))
-        self.assertEqual(rc, 2, out)
-        self.assertIn("Refused: python is not on PATH.", out)
-        self.assertEqual(self.calls(), [])
-        rc, out = self.run_script(stubs=("git", "python"))
-        self.assertEqual(rc, 2, out)
-        self.assertIn("Refused: gh is not on PATH.", out)
-        self.assertEqual(self.calls(), [])
+        for stubs, tool in ((("gh", "git"), "python"), (("gh", "python"), "git")):
+            with self.subTest(tool=tool):
+                rc, out = self.run_script(stubs=stubs)
+                self.assertEqual(rc, 2, out)
+                self.assertIn(f"Refused: {tool} is not on PATH.", out)
+                self.assertEqual(self.calls(), [])
 
 
 class TaskAndGuideTests(unittest.TestCase):
@@ -223,9 +274,9 @@ class TaskAndGuideTests(unittest.TestCase):
         self.assertEqual(task["command"], "powershell.exe")
         args = task["args"]
         self.assertEqual(args[args.index("-File") + 1], "${workspaceFolder}\\tools\\build-windows.ps1")
-        self.assertEqual(args[args.index("-Branch") + 1], "${input:installerBranch}")
+        self.assertEqual(args[args.index("-Ref") + 1], "${input:installerRef}")
         inputs = {i["id"]: i for i in data["inputs"]}
-        self.assertEqual(inputs["installerBranch"]["default"], "develop")
+        self.assertEqual(inputs["installerRef"]["default"], "main")
         self.assertTrue(SCRIPT.is_file())
         self.assertTrue(SCRIPT.read_bytes().isascii())
 
