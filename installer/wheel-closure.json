@@ -1,0 +1,19 @@
+{
+  "root": "npTDMS",
+  "target": {"python": "3.14", "abi": "cp314", "platform": "win_amd64"},
+  "source": "PyPI JSON API, info.requires_dist of each pinned release, resolved on 2026-12-08: requirements under an extra (test, pandas, hdf) are left out; no other marker applies to CPython 3.14 on Windows amd64.",
+  "packages": [
+    {
+      "name": "npTDMS",
+      "version": "1.14.0",
+      "metadata": "https://pypi.org/pypi/npTDMS/1.14.0/json",
+      "requires_dist": ["numpy"]
+    },
+    {
+      "name": "numpy",
+      "version": "2.5.5",
+      "metadata": "https://pypi.org/pypi/numpy/2.5.5/json",
+      "requires_dist": []
+    }
+  ]
+}

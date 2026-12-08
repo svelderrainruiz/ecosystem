@@ -20,5 +20,27 @@
   "runner_payload": {
     "sha256": null
   },
-  "plugins": {}
+  "plugins": {},
+  "cpython": {
+    "version": "3.14.4",
+    "url": "https://www.python.org/ftp/python/3.14.4/python-3.14.4-embed-amd64.zip",
+    "size": 12034740,
+    "sha256": "cda80a9b1e75c0f1b4f9872ca1b417f0d19bce32facc811aea9180e70fad5fb9"
+  },
+  "wheels": [
+    {
+      "name": "npTDMS",
+      "version": "1.14.0",
+      "url": "https://files.pythonhosted.org/packages/f5/99/483d8f6ea332b6c8980c1eabb66ba40a5e8fcc7b91843ca0694dfc51b275/nptdms-1.14.0-py3-none-any.whl",
+      "size": 182088,
+      "sha256": "e0f618937ae28d63613f800764667b4af0e4cb0e7f81efd1d54c9d5ddfea843e"
+    },
+    {
+      "name": "numpy",
+      "version": "2.5.5",
+      "url": "https://files.pythonhosted.org/packages/74/e2/494516771374b43060c1b778b371cba53d576abd3aee1275eecd73896e3b/numpy-2.5.5-cp314-cp314-win_amd64.whl",
+      "size": 12710543,
+      "sha256": "20145b11776d2f7570cd61351b156a51d3a341822282095baa819d87272bc710"
+    }
+  ]
 }
