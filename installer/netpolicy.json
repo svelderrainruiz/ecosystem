@@ -2,6 +2,8 @@
  "upload": false,
  "allowed": [
   {"id": "nsis-source", "host": "downloads.sourceforge.net"},
+  {"id": "cpython-source", "host": "www.python.org"},
+  {"id": "wheel-source", "host": "files.pythonhosted.org"},
   {"id": "user-forge", "host": "$USER_FORGE"},
   {"id": "vendor-registry", "host": "$PINNED_REGISTRY"}
  ],

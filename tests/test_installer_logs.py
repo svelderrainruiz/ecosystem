@@ -283,7 +283,7 @@ class DataBoundaryTests(unittest.TestCase):
         """INST-REQ-050, 060, 080, 087: URLs only to policy hosts; no forge of ours; no network code outside build.py."""
         pol = self.policy()
         self.assertIs(pol["upload"], False)
-        self.assertEqual({a["id"] for a in pol["allowed"]}, {"nsis-source", "user-forge", "vendor-registry"})
+        self.assertEqual({a["id"] for a in pol["allowed"]}, {"nsis-source", "cpython-source", "wheel-source", "user-forge", "vendor-registry"})
         allowed = {a["host"] for a in pol["allowed"]}
         for p in self.sources():
             text = p.read_text(encoding="utf-8")

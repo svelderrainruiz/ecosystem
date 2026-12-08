@@ -137,7 +137,7 @@ Priority: M = must, S = should. Method: T = test, I = inspection, D = demonstrat
 | INST-REQ-064 | A release shall pass a repo-standards-review run and an independent reviewer. | D-R1-5, D-R2-7 | M | I | INST-TC-052 |
 | INST-REQ-065 | The specification folder shall be machine-checked for traceability, links, forbidden content, titles and the singular rule per requirement. | D-R1-5 | M | T | INST-TC-053 |
 | INST-REQ-086 | Installed instances shall accept a replacement signing key only when it is signed by the old key (INFERRED). | INFERRED | M | T | INST-TC-046 |
-| INST-REQ-087 | The installer shall make no network request except to the pinned NSIS source, the user's own forge and the vendor registry that holds the pinned image digest. | D-R6-5, D-R2-2 | M | T | INST-TC-049 |
+| INST-REQ-087 | The installer shall make no network request except to the pinned NSIS source, the python.org and PyPI files that INST-REQ-105 and INST-REQ-106 pin, the user's own forge and the vendor registry that holds the pinned image digest. | D-R6-5, D-R2-2 | M | T | INST-TC-049 |
 | INST-REQ-088 | A clean Windows 11 machine shall run the proof before each release. | D-R4-3 | M | I | INST-TC-050 |
 | INST-REQ-089 | On the operator's own PC the installer shall touch only its folder, its service and its uninstall entry. | D-R4-7, D-R3-4, D-R6-4 | M | D | INST-TC-051 |
 | INST-REQ-090 | The specification set shall stay complete: every requirement, decision and test case traced. | D-R2-7 | M | T | INST-TC-052 |
