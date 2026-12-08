@@ -985,8 +985,8 @@ Verdict: **stays `specified`**. DRS `v0.2.0` is not published, so no condition c
 |-----------|----------|
 | The conversion, the one-command review and the trace check each take the run folder as their only run input (DRS-REQ-005, DRS-REQ-018, DRS-REQ-024). | **Not shown**: DRS `v0.2.0` is not tagged. |
 | An ambiguous or mismatched `NITraces` folder is refused (DRS-REQ-009). | **Not shown**: DRS `v0.2.0` is not tagged. |
-| A folder that is not a finished LBA run is refused without naming its path or content. | **Not shown**: DRS `v0.2.0` is not tagged. |
-| Each of the three leaves the run folder's listing and bytes as they were (DRS-REQ-014). | **Not shown**: DRS `v0.2.0` is not tagged. |
+| The trace check refuses a folder that is not a finished LBA run with exit code 4 and one line on stderr, `<cause>. <fix hint>`, and writes nothing (DRS-REQ-024, whose code table takes code 4 from DRS-REQ-018's). | **Not shown**: DRS `v0.2.0` is not tagged. |
+| Each of the three leaves the run folder unchanged (DRS-REQ-014; DRS-REQ-018, criterion 3, the tree digest in T-018; DRS-REQ-024, criterion 5, nothing written). | **Not shown**: DRS `v0.2.0` is not tagged. |
 | Every cited row that is not `Implemented` in DRS's RTM at the tag is listed as an open condition. | **Not shown**: DRS `v0.2.0` is not tagged. |
 
 ## SYS-REQ-076
