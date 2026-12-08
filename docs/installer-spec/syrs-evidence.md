@@ -1022,6 +1022,7 @@ Verdict: **stays `specified`**. DRS `v0.2.0` is not published, so neither its re
 | `test/fixtures/APPROVED.md` lists each waived file with a link to its approval item on ecosystem discussion #25. | **Not shown**: DRS `v0.2.0` is not tagged. |
 | The release asset holds no file under `test/`. | **Not shown**: the release asset does not exist. |
 | T-014 shows the run folder unchanged after a conversion, with only `<stationRoot>\run-<uuid>\` changed (DRS-REQ-014). | **Not shown**: DRS `v0.2.0` is not tagged. |
+| Every cited row that is not `Implemented` in DRS's RTM at the tag is listed as an open condition. | **Not shown**: DRS `v0.2.0` is not tagged. |
 
 ## Inspection scripts
 
