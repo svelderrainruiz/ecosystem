@@ -2,7 +2,7 @@
 
 Private until the operator publishes it. Shape: requirements with an identifier, one testable sentence with exactly one `shall`, a rationale (decision id), a priority, a verification method and a test case, in the manner of ISO/IEC/IEEE 29148 (requirements quality and traceability), as listed in the repo-standards-review standards map. Ids are stable and need not be in numeric order: rows split out for the singular rule, or added later by the operator's answers, carry ids from 067 up and sit at the end of their section.
 
-Priority: M = must, S = should. Method: T = test, I = inspection, D = demonstration, A = analysis. "The installer" means the NSIS installer that a contributor or partner builds from source. "The extension" means the VS Code extension. In the Decision column, "INFERRED" means no decision states it: the row rests on reviewer reasoning, and a gap behind it is recorded as an open question (OQ) or an accepted risk in [risks-and-open-questions.md](./risks-and-open-questions.md). Decisions are in [decisions.md](./decisions.md), tests in [test-plan.md](./test-plan.md), the mapping in [rtm.md](./rtm.md).
+Priority: M = must, S = should. Method: T = test, I = inspection, D = demonstration, A = analysis. "The installer" means the NSIS installer that a contributor or partner builds from source. "The extension" means the VS Code extension. In the Decision column, "INFERRED" means no decision states it: the row rests on reviewer reasoning, and a gap behind it is recorded as an open question (OQ) or an accepted risk in [risks-and-open-questions.md](./risks-and-open-questions.md). A row that implements a system requirement names its `SYS-REQ` row of [syrs.md](./syrs.md) in the Decision column instead; that row's Source gives the decisions. Decisions are in [decisions.md](./decisions.md), tests in [test-plan.md](./test-plan.md), the mapping in [rtm.md](./rtm.md).
 
 ## 1. Trust anchor and first run
 
@@ -35,6 +35,8 @@ Priority: M = must, S = should. Method: T = test, I = inspection, D = demonstrat
 | INST-REQ-070 | The build script shall tell the user when it refuses an NSIS zip. | D-R4-5 | M | T | INST-TC-007 |
 | INST-REQ-071 | The build script and the installer shall never install or change Git or the container engine. | D-R4-5 | M | T | INST-TC-008 |
 | INST-REQ-072 | The result of the agent's rebuild shall be compared with the release. | D-R2-5 | S | D | INST-TC-012 |
+| INST-REQ-105 | Each versioned release shall carry the CPython 3.14.4 Windows embeddable ZIP for amd64 whose size and sha256 equal its pin in `installer/pins.json`, a pin that names the file's python.org download URL. | SYS-REQ-014 | M | T | INST-TC-061 |
+| INST-REQ-106 | Each versioned release shall carry npTDMS and every package of its run-time dependency closure for CPython 3.14.4 on Windows amd64 as wheels, each pinned in `installer/pins.json` by name, version, PyPI URL, size and sha256. | SYS-REQ-015 | M | T | INST-TC-062 |
 
 ## 3. Accepted PCs, licences and inputs
 
@@ -83,6 +85,7 @@ Priority: M = must, S = should. Method: T = test, I = inspection, D = demonstrat
 | INST-REQ-094 | The installer shall keep the GitLab authentication token only in the runner's local configuration file under the install folder (reviewer r2, OBSERVED: saved in `config.toml`). | INFERRED | M | T | INST-TC-031 |
 | INST-REQ-095 | At uninstall the installer shall run the runner's unregister command only when the forge is reachable (reviewer r5, OBSERVED). | INFERRED | M | T | INST-TC-054 |
 | INST-REQ-096 | At uninstall the installer shall list the GitLab runner for deletion at the forge when unregistering is not possible. | D-R5-1, D-R5-5 | M | T | INST-TC-054 |
+| INST-REQ-108 | The Ecosystem Runner installer shall install the release's CPython 3.14.4 embeddable ZIP, only after its sha256 equals the pin of INST-REQ-105, into its install folder as the interpreter of the ecosystem tools. | SYS-REQ-049 | M | T | INST-TC-064 |
 
 ## 5. Update, rollback, repair, uninstall
 
@@ -142,5 +145,6 @@ Priority: M = must, S = should. Method: T = test, I = inspection, D = demonstrat
 | INST-REQ-100 | The installer shall never ship or mirror the NI docker image. | D-R6-5, D-R3-1 | M | I | INST-TC-056 |
 | INST-REQ-097 | The operator's own-PC test shall be completed before the first partner joins (INFERRED). | INFERRED | S | I | INST-TC-051 |
 | INST-REQ-101 | The source repository's rules shall accept changes by pull request only, never run a pull request from a fork on any self-hosted runner, and name the operator as the only code owner. | D-R6-9 | M | I | INST-TC-057 |
+| INST-REQ-107 | The pull request that prepares a versioned release shall run a licence check that names each component the release redistributes (at least NSIS, CPython, npTDMS and NumPy) with its licence, and fails when a redistributed component has no entry or a notice its licence requires is missing from the release. | SYS-REQ-017 | M | T | INST-TC-063 |
 
-Requirement count: 104.
+Requirement count: 108.

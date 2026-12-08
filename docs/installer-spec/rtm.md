@@ -1,6 +1,6 @@
 # Installer framework: requirements traceability matrix
 
-Private until the operator publishes it. Every requirement has a decision (or the word INFERRED), an architecture element and at least one test case. Status "specified" means written down and reviewed as a document; no installer code exists in this slice, so nothing is "implemented" or "verified" yet. Rows are grouped by section of [srs.md](./srs.md); ids need not be in numeric order. Other sources: [decisions.md](./decisions.md), [architecture.md](./architecture.md), [test-plan.md](./test-plan.md).
+Private until the operator publishes it. Every requirement has a decision (or the word INFERRED, or the `SYS-REQ` row of [syrs.md](./syrs.md) it implements), an architecture element and at least one test case. Status "specified" means written down and reviewed as a document; no installer code exists in this slice, so nothing is "implemented" or "verified" yet. Rows are grouped by section of [srs.md](./srs.md); ids need not be in numeric order. Other sources: [decisions.md](./decisions.md), [architecture.md](./architecture.md), [test-plan.md](./test-plan.md).
 
 ## 1. Requirements to decisions, architecture and tests
 
@@ -28,6 +28,8 @@ Private until the operator publishes it. Every requirement has a decision (or th
 | INST-REQ-070 | D-R4-5 | ARCH-2 | INST-TC-007 | specified |
 | INST-REQ-071 | D-R4-5 | ARCH-2 | INST-TC-008 | specified |
 | INST-REQ-072 | D-R2-5 | ARCH-14 | INST-TC-012 | specified |
+| INST-REQ-105 | SYS-REQ-014 | ARCH-2, ARCH-14 | INST-TC-061 | specified |
+| INST-REQ-106 | SYS-REQ-015 | ARCH-2, ARCH-14 | INST-TC-062 | specified |
 | INST-REQ-016 | D-R4-2, D-R6-6 | ARCH-4 | INST-TC-014 | specified |
 | INST-REQ-017 | D-R4-2, D-R6-6 | ARCH-4 | INST-TC-015 | specified |
 | INST-REQ-018 | D-R4-2, D-R3-1, D-R6-5, D-R6-8 | ARCH-4 | INST-TC-016 | specified |
@@ -65,6 +67,7 @@ Private until the operator publishes it. Every requirement has a decision (or th
 | INST-REQ-094 | INFERRED | ARCH-7 | INST-TC-031 | specified |
 | INST-REQ-095 | INFERRED | ARCH-9 | INST-TC-054 | specified |
 | INST-REQ-096 | D-R5-1, D-R5-5 | ARCH-9 | INST-TC-054 | specified |
+| INST-REQ-108 | SYS-REQ-049 | ARCH-6 | INST-TC-064 | specified |
 | INST-REQ-037 | D-R5-6 | ARCH-8, ARCH-13 | INST-TC-033 | specified |
 | INST-REQ-038 | D-R5-6 | ARCH-8 | INST-TC-032 | specified |
 | INST-REQ-039 | D-R5-6 | ARCH-8 | INST-TC-034 | specified |
@@ -110,6 +113,7 @@ Private until the operator publishes it. Every requirement has a decision (or th
 | INST-REQ-099 | D-R6-5 | ARCH-4, ARCH-12 | INST-TC-055 | specified |
 | INST-REQ-100 | D-R6-5, D-R3-1 | ARCH-4 | INST-TC-056 | specified |
 | INST-REQ-101 | D-R6-9 | ARCH-14 | INST-TC-057 | specified |
+| INST-REQ-107 | SYS-REQ-017 | ARCH-14 | INST-TC-063 | specified |
 
 ## 2. Decisions to requirements
 
