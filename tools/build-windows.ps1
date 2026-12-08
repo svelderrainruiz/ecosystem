@@ -21,8 +21,7 @@ $ErrorActionPreference = 'Continue'
 Set-StrictMode -Version Latest
 
 $Url = 'https://github.com/svelderrainruiz/ecosystem.git'
-# The issue forms for test runs exist only in the repository the installer was imported from; this one has none yet.
-$ReportRepo = 'svelderrainruiz/ecosystem-control'
+$ReportRepo = 'svelderrainruiz/ecosystem'
 $PayloadText = 'Stand-in runner payload for a UI test build.'
 
 function Stop-Build([string]$Line, [int]$Code) {

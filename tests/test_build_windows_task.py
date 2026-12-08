@@ -4,6 +4,7 @@ uses only this public repository (ecosystem#36). Script tests are skipped when p
 always run."""
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -15,13 +16,14 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools" / "build-windows.ps1"
 TASKS = ROOT / ".vscode" / "tasks.json"
 GUIDE = ROOT / "installer" / "BUILD-WINDOWS.md"
+FORMS = ROOT / ".github" / "ISSUE_TEMPLATE"
 PWSH = shutil.which("pwsh")
 HEAD = "0123456789abcdef0123456789abcdef01234567"
 OTHER = "fedcba9876543210fedcba9876543210fedcba98"
 URL = "https://github.com/svelderrainruiz/ecosystem.git"
 PAYLOAD = "Stand-in runner payload for a UI test build."
 SUMS_LINE = "abcd0123" * 8 + "  installer.exe"
-REPORT_LINE = ("Report your run: https://github.com/svelderrainruiz/ecosystem-control/issues/new"
+REPORT_LINE = ("Report your run: https://github.com/svelderrainruiz/ecosystem/issues/new"
                f"?template=installer-test-run.yml&built-from={HEAD[:12]}&installer-sha256=" + "abcd0123" * 8)
 
 STUB_HEAD = "#!/bin/sh\nPATH=/usr/bin:/bin; export PATH\nprintf '%s|%s|%s\\n' \"$(basename \"$0\")\" \"$PWD\" \"$*\" >> \"$STUB_LOG\"\n"
@@ -314,6 +316,30 @@ class TaskAndGuideTests(unittest.TestCase):
         self.assertIn("{ code -n $r } else", guide)
         self.assertIn(f"-Value '{PAYLOAD}'", guide)
         self.assertIn(f"$PayloadText = '{PAYLOAD}'", SCRIPT.read_text(encoding="ascii"))
+
+    def test_report_links_open_the_forms_of_this_repository(self):
+        """ecosystem#95: every report link of the script and the guides opens an issue form of this public repository."""
+        self.assertIn("$ReportRepo = 'svelderrainruiz/ecosystem'\n", SCRIPT.read_text(encoding="ascii").replace("\r\n", "\n"))
+        self.assertIn("'installer-test-run.yml'", SCRIPT.read_text(encoding="ascii"))
+        self.assertTrue((FORMS / "installer-test-run.yml").is_file())
+        links = []
+        for doc in (GUIDE, ROOT / "installer" / "VM-TEST.md", FORMS / "config.yml"):
+            links += re.findall(r"https://github\.com/svelderrainruiz/[^\s>)'\"`]+", doc.read_text(encoding="utf-8"))
+        self.assertTrue(links)
+        for link in links:
+            with self.subTest(link=link):
+                self.assertRegex(link, r"^https://github\.com/svelderrainruiz/ecosystem(\.git)?([/?#]|$)")
+                template = re.search(r"[?&]template=([^&]+)", link)
+                if template:
+                    self.assertTrue((FORMS / template.group(1)).is_file())
+        for form in FORMS.iterdir():
+            with self.subTest(form=form.name):
+                text = form.read_text(encoding="utf-8")
+                self.assertNotRegex(text, r"ecosystem-(control|ops)")
+                if form.name != "config.yml":
+                    self.assertRegex(text, r"(?m)^name: \S")
+                    self.assertRegex(text, r"(?m)^description: \S")
+                    self.assertRegex(text, r"(?m)^body:$")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,74 @@
+name: Installer test request
+description: "For maintainers: post a build that needs testers. To report a run, use the Installer test run form."
+title: "Test request: "
+labels: ["test-request"]
+body:
+  - type: markdown
+    attributes:
+      value: Testers answer with the **Installer test run** form, one issue per run, and name this issue in it.
+  - type: input
+    id: ref
+    attributes:
+      label: Branch, tag or commit
+      description: The branch, tag or 40-digit commit testers type when the build task asks for one (installer/BUILD-WINDOWS.md, step 3).
+      placeholder: main
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+      description: The 40 hex digits of the commit it names. Its first 12 digits name the kit folder; a different kit folder means the branch moved.
+    validations:
+      required: true
+  - type: input
+    id: installer-sha256
+    attributes:
+      label: Reference installer.exe sha256
+      description: For reference only, or "not known yet". The installer.exe line of SHA256SUMS from one Windows build of this commit. A tester's own line may differ ("Your hashes are your own", installer/BUILD-WINDOWS.md), so a different line alone is not a failure.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where to run it
+      options:
+        - Windows Sandbox (installer/BUILD-WINDOWS.md)
+        - Windows VM (installer/VM-TEST.md)
+        - Either
+    validations:
+      required: true
+  - type: checkboxes
+    id: parts
+    attributes:
+      label: Parts to run
+      description: The parts of VM-TEST.md.
+      options:
+        - label: "Part A: install (T1 to T13)"
+        - label: "Part B: repair, Apps & Features, uninstall (T14 to T19, T23)"
+        - label: "Part B optional steps (T20 to T22)"
+        - label: "Part C: the ten command lines"
+        - label: "Part D: Docker container type probe (T24)"
+  - type: input
+    id: runs
+    attributes:
+      label: Runs wanted
+      description: How many test run reports this request needs.
+      placeholder: "2"
+    validations:
+      required: true
+  - type: input
+    id: deadline
+    attributes:
+      label: Deadline
+      description: Date and time, Amsterdam clock.
+      placeholder: 24 Nov 18:00
+    validations:
+      required: true
+  - type: textarea
+    id: focus
+    attributes:
+      label: What to look at
+      description: The steps or changes that need the most attention, and why.
+    validations:
+      required: true

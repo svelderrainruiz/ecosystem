@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Open test requests
+    url: https://github.com/svelderrainruiz/ecosystem/issues?q=is%3Aissue+is%3Aopen+label%3Atest-request
+    about: Builds that need testers. Pick one, run it, and report with the Installer test run form.
+  - name: Questions about testing
+    url: https://github.com/svelderrainruiz/ecosystem/discussions/categories/q-a
+    about: Ask before you start, or when a step is not clear.
