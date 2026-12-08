@@ -8,7 +8,7 @@ Batch 3 ([ecosystem#37](https://github.com/svelderrainruiz/ecosystem/issues/37))
 
 Batch 5 ([ecosystem#38](https://github.com/svelderrainruiz/ecosystem/issues/38)) inventories the first persona, SYS-REQ-026 to SYS-REQ-045, on the laptop and the workstation on 2026-12-05 against `7b7a088`; its runs are listed under [Batch 5 runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#batch-5-runs). Every inspection only reads, and from the laptop only names, counts, versions, ports and hashes are recorded. Neither machine runs the first persona, no bake-off record, labelled test set, `owui-doc-sync` job or challenge record exists, and no passing install is recorded, so all 20 rows stay `specified`; SYS-REQ-026 and SYS-REQ-040 fail outright. Each gap has its own issue, [#59](https://github.com/svelderrainruiz/ecosystem/issues/59) to [#67](https://github.com/svelderrainruiz/ecosystem/issues/67). After batch 5, of the SyRS's 66 rows 22 are `Verified`, 3 are `Partial` and 41 are `specified`.
 
-The DRS intake ([ecosystem#52](https://github.com/svelderrainruiz/ecosystem/issues/52)) adds SYS-REQ-075 to SYS-REQ-078, which take in the released interfaces of the DIAdem Reviewer Station (DRS). They cite DRS's `DRS-REQ` rows at its `v0.2.0` tag commit, which is not published yet and is written as the placeholder `DRS-V020-TAG-COMMIT` (SyRS Open Issue 12). Their fit criteria name the release, so nothing on DRS's `develop` branch counts as evidence, and all four rows stay `specified` with ecosystem#52 as their issue. Once the release is published, each row is checked against its tag commit, its RTM and its release asset. Of the 78 rows, 22 are `Verified`, 3 are `Partial` and 53 are `specified`.
+The DRS intake ([ecosystem#52](https://github.com/svelderrainruiz/ecosystem/issues/52)) adds SYS-REQ-075 to SYS-REQ-078, which take in the released interfaces of the DIAdem Reviewer Station (DRS). They are checked on 2026-12-08 against DRS `v0.2.0`, published at 05:44:15Z as an immutable release, with tag commit `d6daafdfe034ea9376426bc4a9fe0f4803c2116b739444c83a4348f0f89ab714`: the RTM and the SRS at the tag, the release asset, and the tests at the tag. Nothing on DRS's `develop` branch counts as evidence. SYS-REQ-078 is `Verified`. SYS-REQ-075, SYS-REQ-076 and SYS-REQ-077 are `Partial`: every condition of their fit criteria is shown, but each cites a DRS row that is `Partial` at the tag, whose open conditions it keeps. Of the 78 rows, 23 are `Verified`, 6 are `Partial` and 49 are `specified`. The runs are listed under [DRS intake runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#drs-intake-runs).
 
 ## Batch 1 runs
 
@@ -979,50 +979,56 @@ Verdict: **stays `specified`**. No statement without an overage is recorded. Iss
 
 ## SYS-REQ-075
 
-Verdict: **stays `specified`**. DRS `v0.2.0` is not published, so no condition can be checked at its tag commit `DRS-V020-TAG-COMMIT`. Issue: [#52](https://github.com/svelderrainruiz/ecosystem/issues/52).
+Verdict: **Partial**. Every condition is shown at the tag, but DRS-REQ-005, DRS-REQ-018 and DRS-REQ-024 are `Partial` there. Open conditions: DRS-REQ-005 criterion 5, `run.tdms` opened in Measurement Data Viewer 0.6.0 on the laptop; DRS-REQ-018, opening a run from LBA 3.0.0 (LBA#178, DRS#55); DRS-REQ-024, calling the trace check from LBA (LBA-REQ-129). Issue: [#52](https://github.com/svelderrainruiz/ecosystem/issues/52).
 
 | Condition | Evidence |
 |-----------|----------|
-| The conversion, the one-command review and the trace check each take the run folder as their only run input (DRS-REQ-005, DRS-REQ-018, DRS-REQ-024). | **Not shown**: DRS `v0.2.0` is not tagged. |
-| An ambiguous or mismatched `NITraces` folder is refused (DRS-REQ-009). | **Not shown**: DRS `v0.2.0` is not tagged. |
-| The trace check refuses a folder that is not a finished LBA run with exit code 4 and one line on stderr, `<cause>. <fix hint>`, and writes nothing (DRS-REQ-024, whose code table takes code 4 from DRS-REQ-018's). | **Not shown**: DRS `v0.2.0` is not tagged. |
-| Each of the three leaves the run folder unchanged (DRS-REQ-014; DRS-REQ-018, criterion 3, the tree digest in T-018; DRS-REQ-024, criterion 5, nothing written). | **Not shown**: DRS `v0.2.0` is not tagged. |
-| Every cited row that is not `Implemented` in DRS's RTM at the tag is listed as an open condition. | **Not shown**: DRS `v0.2.0` is not tagged. |
+| The conversion, the one-command review and the trace check each take the run folder as their only run input (DRS-REQ-005, DRS-REQ-018, DRS-REQ-024). | The SRS at the tag states it: DRS-REQ-018's inputs are the run folder and the station root, and DRS-REQ-024's are the run folder and, optionally, the expected UTC offset. T-005 (7 cases), T-018 (5 cases, DIAdem stubbed) and T-024 (12 cases) pass in D-1 and D-2. |
+| An ambiguous or mismatched `NITraces` folder is refused (DRS-REQ-009). | T-009 (7 cases) passes in D-1 and D-2. DRS-REQ-009 is `Implemented` at the tag. |
+| The trace check refuses a folder that is not a finished LBA run with exit code 4 and one line on stderr, `<cause>. <fix hint>`, and writes nothing (DRS-REQ-024, whose code table takes code 4 from DRS-REQ-018's). | DRS-REQ-024's code table at the tag gives code 4, "Not a finished LBA run". The T-024 case "each refusal of check-traces.ps1 exits with its code and one line, and writes nothing" passes in D-1. |
+| Each of the three leaves the run folder unchanged (DRS-REQ-014; DRS-REQ-018, criterion 3, the tree digest in T-018; DRS-REQ-024, criterion 5, nothing written). | T-014 (16 cases), T-018 and T-024 pass in D-1 and D-2. DRS-REQ-014 is `Implemented`. The RTM notes of DRS-REQ-018 and DRS-REQ-024 at the tag record the unchanged tree digest, with DIAdem stubbed. |
+| Every cited row that is not `Implemented` in DRS's RTM at the tag is listed as an open condition. | Shown: DRS-REQ-005, DRS-REQ-018 and DRS-REQ-024 are `Partial` at the tag, and the verdict lists their open conditions. DRS-REQ-009 and DRS-REQ-014 are `Implemented`. |
 
 ## SYS-REQ-076
 
-Verdict: **stays `specified`**. DRS `v0.2.0` is not published, so no condition can be checked at its tag commit `DRS-V020-TAG-COMMIT`. Issue: [#52](https://github.com/svelderrainruiz/ecosystem/issues/52).
+Verdict: **Partial**. Every condition is shown at the tag, but DRS-REQ-005 is `Partial` there. Open condition: its criterion 5, `run.tdms` opened in Measurement Data Viewer 0.6.0 on the laptop. Issue: [#52](https://github.com/svelderrainruiz/ecosystem/issues/52).
 
 | Condition | Evidence |
 |-----------|----------|
-| `run.tdms` holds the seven groups and the root property `drs_schema` that names `diadem-reviewer-station/run@1` (DRS-REQ-005). | **Not shown**: DRS `v0.2.0` is not tagged. |
-| Every instant is `Time_s` on the DETT host clock (DRS-REQ-007). | **Not shown**: DRS `v0.2.0` is not tagged. |
-| The markers, the uniform 0.1 s curves, the 1 ms event counts and each input's first and last instant are in the file (DRS-REQ-010 to DRS-REQ-013). | **Not shown**: DRS `v0.2.0` is not tagged. |
-| The file is written only under `<stationRoot>\run-<uuid>\`, and a station root inside a `captures\run-*` folder is refused (DRS-REQ-014). | **Not shown**: DRS `v0.2.0` is not tagged. |
-| Every cited row that is not `Implemented` in DRS's RTM at the tag is listed as an open condition. | **Not shown**: DRS `v0.2.0` is not tagged. |
+| `run.tdms` holds the seven groups and the root property `drs_schema` that names `diadem-reviewer-station/run@1` (DRS-REQ-005). | T-005 "run.tdms holds the seven groups and drs_schema" and the other T-005 cases (7 in all) pass in D-1 and D-2, with DRS's npTDMS cross-check. |
+| Every instant is `Time_s` on the DETT host clock (DRS-REQ-007). | T-007 (4 cases) passes in D-1 and D-2. DRS-REQ-007 is `Implemented`. |
+| The markers, the uniform 0.1 s curves, the 1 ms event counts and each input's first and last instant are in the file (DRS-REQ-010 to DRS-REQ-013). | T-010 to T-013 pass in D-1 and D-2. DRS-REQ-010 to DRS-REQ-013 are `Implemented`. |
+| The file is written only under `<stationRoot>\run-<uuid>\`, and a station root inside a `captures\run-*` folder is refused (DRS-REQ-014). | T-014 (16 cases), including T-014.3, passes in D-1 and D-2. DRS-REQ-014 is `Implemented`. |
+| Every cited row that is not `Implemented` in DRS's RTM at the tag is listed as an open condition. | Shown: DRS-REQ-005 is `Partial` at the tag, and the verdict lists its open condition. The other cited rows are `Implemented`. |
 
 ## SYS-REQ-077
 
-Verdict: **stays `specified`**. DRS `v0.2.0` is not published, so neither its release asset nor its tag commit `DRS-V020-TAG-COMMIT` can be inspected. Issue: [#52](https://github.com/svelderrainruiz/ecosystem/issues/52).
+Verdict: **Partial**. Every condition is shown at the tag, but DRS-REQ-018 is `Partial` there. Open condition: opening a run from LBA 3.0.0 (LBA#178, DRS#55). DRS-REQ-019 is `Implemented`; its RTM note says a native refusal of an unlisted release cannot be exercised, because none is installed, so that case is shown with DIAdem stubbed. Issue: [#52](https://github.com/svelderrainruiz/ecosystem/issues/52).
 
 | Condition | Evidence |
 |-----------|----------|
-| Each file of `diadem-reviewer-station-v0.2.0.zip` is named by DRS's packaging list, and none is NI content. | **Not shown**: the release asset does not exist. |
-| `diadem-support.json` names the supported 64-bit releases by product name and version only (DRS-REQ-019). | **Not shown**: DRS `v0.2.0` is not tagged. |
-| An absent, unlisted or 32-bit DIAdem registration is refused with a fix hint before conversion or DIAdem contact, and detection reads registration metadata only (DRS-REQ-018, DRS-REQ-019). | **Not shown**: DRS `v0.2.0` is not tagged. |
-| Every cited row that is not `Implemented` in DRS's RTM at the tag is listed as an open condition. | **Not shown**: DRS `v0.2.0` is not tagged. |
+| Each file of `diadem-reviewer-station-v0.2.0.zip` is named by DRS's packaging list, and none is NI content. | D-3: its 54 entries are exactly `FILES` at the tag, and none is an NI binary, help file, manual, installer or TDMS file. |
+| `diadem-support.json` names the supported 64-bit releases by product name and version only (DRS-REQ-019). | At the tag it lists one release: `product` `DIAdem 2026 Q4`, `productVersion` `26.8.0f10135`, `bitness` 64, and no other key. T-019 (6 cases) passes in D-1 and D-2. |
+| An absent, unlisted or 32-bit DIAdem registration is refused with a fix hint before conversion or DIAdem contact, and detection reads registration metadata only (DRS-REQ-018, DRS-REQ-019). | The T-019 cases "absent, unlisted and 32-bit registrations are refused with a fix hint", "a verified 64-bit product version is admitted using registration metadata only" and "the live route refuses an unlisted DIAdem release before conversion or DIAdem contact" pass in D-1, with DIAdem stubbed. |
+| Every cited row that is not `Implemented` in DRS's RTM at the tag is listed as an open condition. | Shown: DRS-REQ-018 is `Partial` at the tag, and the verdict lists its open condition. DRS-REQ-019 is `Implemented`. |
 
 ## SYS-REQ-078
 
-Verdict: **stays `specified`**. DRS `v0.2.0` is not published, so neither its release asset nor its tag commit `DRS-V020-TAG-COMMIT` can be inspected. Issue: [#52](https://github.com/svelderrainruiz/ecosystem/issues/52).
+Verdict: **Verified**. Every condition is shown at the tag, and DRS-REQ-014 and DRS-REQ-016 are both `Implemented` there.
 
 | Condition | Evidence |
 |-----------|----------|
-| DRS's data-boundary check runs on every pull request and each push to `develop`, and passes on the tag commit (DRS-REQ-016). | **Not shown**: DRS `v0.2.0` is not tagged. |
-| `test/fixtures/APPROVED.md` lists each waived file with a link to its approval item on ecosystem discussion #25. | **Not shown**: DRS `v0.2.0` is not tagged. |
-| The release asset holds no file under `test/`. | **Not shown**: the release asset does not exist. |
-| T-014 shows the run folder unchanged after a conversion, with only `<stationRoot>\run-<uuid>\` changed (DRS-REQ-014). | **Not shown**: DRS `v0.2.0` is not tagged. |
-| Every cited row that is not `Implemented` in DRS's RTM at the tag is listed as an open condition. | **Not shown**: DRS `v0.2.0` is not tagged. |
+| DRS's data-boundary check runs on every pull request and each push to `develop`, and passes on the tag commit (DRS-REQ-016). | `.github/workflows/data-boundary.yml` at the tag runs on `pull_request` and on `push` to `main` and `develop`. Its run on the tag commit, [`data-boundary`](https://github.com/labview-benchmark-actor-plugins/diadem-reviewer-station/actions/runs/47996630006/job/147241461440), is `success` (D-2). The Python tests of the check pass in D-1. |
+| `test/fixtures/APPROVED.md` lists each waived file with a link to its approval item on ecosystem discussion #25. | At the tag it waives one file, `test/fixtures/example/resources.jsonl` ("Truncated subset, times shifted, GPU names replaced"), with the link of item D5 on ecosystem discussion #25 (`#discussioncomment-20137499`). |
+| The release asset holds no file under `test/`. | D-3: no entry of `diadem-reviewer-station-v0.2.0.zip` is under `test/` or `tests/`. |
+| T-014 shows the run folder unchanged after a conversion, with only `<stationRoot>\run-<uuid>\` changed (DRS-REQ-014). | The T-014.1 and T-014.2 case for a read-only run folder (it converts, only `<stationRoot>\run-<uuid>\` changes, and the run listing stays) passes in D-1 and D-2, with the other T-014 cases (16 in all). |
+| Every cited row that is not `Implemented` in DRS's RTM at the tag is listed as an open condition. | Shown: none is. DRS-REQ-014 and DRS-REQ-016 are `Implemented` at the tag. |
+
+## DRS intake runs
+
+- D-1, the laptop (Windows, Node 24, Python 3.14.4), on 2026-12-08: a detached worktree of DRS at `v0.2.0` (`git rev-parse HEAD` prints `d6daafdfe034ea9376426bc4a9fe0f4803c2116b739444c83a4348f0f89ab714`), then `npm ci`, `npm test` and `python -m unittest discover -s tests`. `npm test`: 551 tests, 545 pass, 0 fail, 6 skipped. The six skips are Windows limits (a folder holding an open file cannot be renamed, symbolic links, an owner-unwritable folder, FIFOs); DRS's `tests` check on Linux runs them. The Python suite: 46 tests, OK, 2 skipped.
+- D-2: DRS's CI on the tag commit: [`tests`](https://github.com/labview-benchmark-actor-plugins/diadem-reviewer-station/actions/runs/47996629964/job/147241460934), [`data-boundary`](https://github.com/labview-benchmark-actor-plugins/diadem-reviewer-station/actions/runs/47996630006/job/147241461440), `wiki-validate`, `consumer-check` and CodeQL are `success`, and the commit statuses `drs/A5` and `drs/A6` are `success`.
+- D-3: `gh release download v0.2.0` of DRS. `diadem-reviewer-station-v0.2.0.zip` (215360 bytes) has SHA-256 `e787a34d1e5f05c86147a50f9e9749d3b4a2364332adc86bd7778cacdbcfeab3`, the line that `SHA256SUMS` gives it. It holds 54 entries, exactly the `FILES` list of `tools/package_release.py` at the tag, with the extensions `.json`, `.md`, `.mjs`, `.ps1`, `.vbs` and none (`LICENSE`). No entry is under `test/` or `tests/`, and none is a `.dll`, `.exe`, `.chm`, `.pdf`, `.msi`, `.vi`, `.lvlib`, `.tdm`, `.tdms` or `.nipkg` file.
 
 ## Inspection scripts
 
