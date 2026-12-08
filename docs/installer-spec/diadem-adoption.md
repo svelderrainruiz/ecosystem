@@ -3,7 +3,7 @@
 - Status: Proposed. Decisions D12 to D15 on [ecosystem discussion #25](https://github.com/svelderrainruiz/ecosystem/discussions/25) settle it.
 - Date: 2026-12-05.
 - Owner: the laptop commander, under the operator's grant G25 (ecosystem-ops#56).
-- Requirements: SYS-REQ-067 to SYS-REQ-074 in [syrs.md](./syrs.md), section 12.
+- Requirements: SYS-REQ-067 to SYS-REQ-074 in [syrs.md](./syrs.md), section 12, and SYS-REQ-075 to SYS-REQ-078, which take in DRS's released interfaces at its `v0.2.0` tag (ecosystem#52).
 - Member records: LabVIEW Benchmark Actor (LBA) ADR-0097; DIAdem Reviewer Station (DRS) ADR-0017 and ADR-0018.
 
 ## Context

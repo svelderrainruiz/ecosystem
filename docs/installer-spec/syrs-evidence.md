@@ -8,6 +8,8 @@ Batch 3 ([ecosystem#37](https://github.com/svelderrainruiz/ecosystem/issues/37))
 
 Batch 5 ([ecosystem#38](https://github.com/svelderrainruiz/ecosystem/issues/38)) inventories the first persona, SYS-REQ-026 to SYS-REQ-045, on the laptop and the workstation on 2026-12-05 against `7b7a088`; its runs are listed under [Batch 5 runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#batch-5-runs). Every inspection only reads, and from the laptop only names, counts, versions, ports and hashes are recorded. Neither machine runs the first persona, no bake-off record, labelled test set, `owui-doc-sync` job or challenge record exists, and no passing install is recorded, so all 20 rows stay `specified`; SYS-REQ-026 and SYS-REQ-040 fail outright. Each gap has its own issue, [#59](https://github.com/svelderrainruiz/ecosystem/issues/59) to [#67](https://github.com/svelderrainruiz/ecosystem/issues/67). After batch 5, of the SyRS's 66 rows 22 are `Verified`, 3 are `Partial` and 41 are `specified`.
 
+The DRS intake ([ecosystem#52](https://github.com/svelderrainruiz/ecosystem/issues/52)) adds SYS-REQ-075 to SYS-REQ-078, which take in the released interfaces of the DIAdem Reviewer Station (DRS). They cite DRS's `DRS-REQ` rows at its `v0.2.0` tag commit, which is not published yet and is written as the placeholder `DRS-V020-TAG-COMMIT` (SyRS Open Issue 12). Their fit criteria name the release, so nothing on DRS's `develop` branch counts as evidence, and all four rows stay `specified` with ecosystem#52 as their issue. Once the release is published, each row is checked against its tag commit, its RTM and its release asset. Of the 78 rows, 22 are `Verified`, 3 are `Partial` and 53 are `specified`.
+
 ## Batch 1 runs
 
 All runs use CPython 3.14.4.
@@ -974,6 +976,52 @@ Verdict: **stays `specified`**. No statement without an overage is recorded. Iss
 | Condition | Evidence |
 |-----------|----------|
 | One billing period's statement shows no overage charge. | **Not shown.** No billing statement is recorded. The laptop concentrator's status of 2026-12-04 14:11:46 shows the current period's billing section as `{"state":"over"}` (I-027b), the level that `concentrator/render.py` `billing_level` (46–50 at `7b7a088`) gives when the net amount is above zero or the credits used exceed those included ("over: paid beyond the included credits"). Only the level is recorded here, not an amount. |
+
+## SYS-REQ-075
+
+Verdict: **stays `specified`**. DRS `v0.2.0` is not published, so no condition can be checked at its tag commit `DRS-V020-TAG-COMMIT`. Issue: [#52](https://github.com/svelderrainruiz/ecosystem/issues/52).
+
+| Condition | Evidence |
+|-----------|----------|
+| The conversion, the one-command review and the trace check each take the run folder as their only run input (DRS-REQ-005, DRS-REQ-018, DRS-REQ-024). | **Not shown**: DRS `v0.2.0` is not tagged. |
+| An ambiguous or mismatched `NITraces` folder is refused (DRS-REQ-009). | **Not shown**: DRS `v0.2.0` is not tagged. |
+| A folder that is not a finished LBA run is refused without naming its path or content. | **Not shown**: DRS `v0.2.0` is not tagged. |
+| Each of the three leaves the run folder's listing and bytes as they were (DRS-REQ-014). | **Not shown**: DRS `v0.2.0` is not tagged. |
+| Every cited row that is not `Implemented` in DRS's RTM at the tag is listed as an open condition. | **Not shown**: DRS `v0.2.0` is not tagged. |
+
+## SYS-REQ-076
+
+Verdict: **stays `specified`**. DRS `v0.2.0` is not published, so no condition can be checked at its tag commit `DRS-V020-TAG-COMMIT`. Issue: [#52](https://github.com/svelderrainruiz/ecosystem/issues/52).
+
+| Condition | Evidence |
+|-----------|----------|
+| `run.tdms` holds the seven groups and the root property `drs_schema` that names `diadem-reviewer-station/run@1` (DRS-REQ-005). | **Not shown**: DRS `v0.2.0` is not tagged. |
+| Every instant is `Time_s` on the DETT host clock (DRS-REQ-007). | **Not shown**: DRS `v0.2.0` is not tagged. |
+| The markers, the uniform 0.1 s curves, the 1 ms event counts and each input's first and last instant are in the file (DRS-REQ-010 to DRS-REQ-013). | **Not shown**: DRS `v0.2.0` is not tagged. |
+| The file is written only under `<stationRoot>\run-<uuid>\`, and a station root inside a `captures\run-*` folder is refused (DRS-REQ-014). | **Not shown**: DRS `v0.2.0` is not tagged. |
+| Every cited row that is not `Implemented` in DRS's RTM at the tag is listed as an open condition. | **Not shown**: DRS `v0.2.0` is not tagged. |
+
+## SYS-REQ-077
+
+Verdict: **stays `specified`**. DRS `v0.2.0` is not published, so neither its release asset nor its tag commit `DRS-V020-TAG-COMMIT` can be inspected. Issue: [#52](https://github.com/svelderrainruiz/ecosystem/issues/52).
+
+| Condition | Evidence |
+|-----------|----------|
+| Each file of `diadem-reviewer-station-v0.2.0.zip` is named by DRS's packaging list, and none is NI content. | **Not shown**: the release asset does not exist. |
+| `diadem-support.json` names the supported 64-bit releases by product name and version only (DRS-REQ-019). | **Not shown**: DRS `v0.2.0` is not tagged. |
+| An absent, unlisted or 32-bit DIAdem registration is refused with a fix hint before conversion or DIAdem contact, and detection reads registration metadata only (DRS-REQ-018, DRS-REQ-019). | **Not shown**: DRS `v0.2.0` is not tagged. |
+| Every cited row that is not `Implemented` in DRS's RTM at the tag is listed as an open condition. | **Not shown**: DRS `v0.2.0` is not tagged. |
+
+## SYS-REQ-078
+
+Verdict: **stays `specified`**. DRS `v0.2.0` is not published, so neither its release asset nor its tag commit `DRS-V020-TAG-COMMIT` can be inspected. Issue: [#52](https://github.com/svelderrainruiz/ecosystem/issues/52).
+
+| Condition | Evidence |
+|-----------|----------|
+| DRS's data-boundary check runs on every pull request and each push to `develop`, and passes on the tag commit (DRS-REQ-016). | **Not shown**: DRS `v0.2.0` is not tagged. |
+| `test/fixtures/APPROVED.md` lists each waived file with a link to its approval item on ecosystem discussion #25. | **Not shown**: DRS `v0.2.0` is not tagged. |
+| The release asset holds no file under `test/`. | **Not shown**: the release asset does not exist. |
+| T-014 shows the run folder unchanged after a conversion, with only `<stationRoot>\run-<uuid>\` changed (DRS-REQ-014). | **Not shown**: DRS `v0.2.0` is not tagged. |
 
 ## Inspection scripts
 
