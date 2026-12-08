@@ -33,7 +33,7 @@ The task runs [tools/build-windows.ps1](../tools/build-windows.ps1) with Windows
 
 - **A kit that already exists** for that commit is verified again, not rebuilt. Delete its folder to rebuild it. A build that failed or was stopped can leave a partial kit folder; the verify step then fails and says to delete that folder and run the task again.
 - **A failing step stops the build.** The panel shows `STOPPED at <step> (exit <code>)`, and the task ends with that exit code.
-- **Its own refusals** are one line and exit code 2: a name that does not start with a letter or digit, holds a character other than letters, digits, `.`, `_`, `/` and `-`, or holds `..`; a name that is not a branch, a tag or a full 40-digit commit of this repository, or that is both a branch and a tag of different commits; `git` or `python` missing from `PATH`; or a `src` folder that is not a clone of this repository. An earlier version of the task cloned the private repository the installer was imported from into that folder: delete the folder and run the task again.
+- **Its own refusals** are one line and exit code 2: a name that does not start with a letter or digit, holds a character other than letters, digits, `.`, `_`, `/` and `-`, or holds `..`; a name that is not a branch, a tag or a full 40-digit commit of this repository, or that is both a branch and a tag of different commits (the line names both commits: pass the 40-digit commit you mean); `git` or `python` missing from `PATH`; or a `src` folder that is not a clone of this repository. An earlier version of the task cloned the private repository the installer was imported from into that folder: delete the folder and run the task again.
 
 Run `git pull` in the folder you opened now and then: that updates the task itself. The build always fetches the branches and tags fresh.
 
@@ -44,15 +44,22 @@ The `build-windows.ps1` asset of a release builds that release without a clone o
 ```powershell
 $w = "$env:USERPROFILE\installer-test"
 if (-not (Test-Path "$w\src")) { git -c credential.helper= clone https://github.com/svelderrainruiz/ecosystem.git "$w\src" }
-git -C "$w\src" -c credential.helper= fetch --prune --tags origin
-git -C "$w\src" checkout --detach origin/main
-$c = (git -C "$w\src" rev-parse HEAD).Substring(0, 12)
-Set-Content -Path "$w\stand-in-payload.txt" -Value 'Stand-in runner payload for a UI test build.' -Encoding ascii
-Set-Location "$w\src"; $env:PYTHONDONTWRITEBYTECODE = '1'
-python -m installer.build check
-python -m installer.guest.vmkit build --out "$w\kit\$c" --payload "$w\stand-in-payload.txt"
-python -m installer.guest.vmkit verify "$w\kit\$c"
+$o = git -C "$w\src" remote get-url origin
+if ($o -notin @('https://github.com/svelderrainruiz/ecosystem.git', 'https://github.com/svelderrainruiz/ecosystem')) {
+  "Stopped: $w\src is not a clone of https://github.com/svelderrainruiz/ecosystem.git (origin '$o'). Delete $w\src or use another folder, then start again."
+} else {
+  git -C "$w\src" -c credential.helper= fetch --prune --tags origin
+  git -C "$w\src" checkout --detach origin/main
+  $c = (git -C "$w\src" rev-parse HEAD).Substring(0, 12)
+  Set-Content -Path "$w\stand-in-payload.txt" -Value 'Stand-in runner payload for a UI test build.' -Encoding ascii
+  Set-Location "$w\src"; $env:PYTHONDONTWRITEBYTECODE = '1'
+  python -m installer.build check
+  python -m installer.guest.vmkit build --out "$w\kit\$c" --payload "$w\stand-in-payload.txt"
+  python -m installer.guest.vmkit verify "$w\kit\$c"
+}
 ```
+
+The `if` stops before any fetch when `src` is a clone of another repository, for example the private repository an earlier version of these steps cloned. Paste the block as a whole: PowerShell runs the `if` and `else` together.
 
 If the build works, you see three things:
 

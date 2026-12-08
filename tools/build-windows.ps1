@@ -61,18 +61,22 @@ if ($LASTEXITCODE -ne 0 -or "$origin" -cnotin @($Url, ($Url -replace '\.git$', '
     Stop-Build "Refused: $src is not a clone of $Url (origin '$origin'). Delete $src or pass another -Work." 2
 }
 Invoke-Step 'fetch origin' { git -C $src -c credential.helper= fetch --prune --tags origin }
-$found = @()
-if ($Ref -match '^[0-9a-f]{40}$') { $found += $Ref }
-foreach ($name in @("refs/tags/$Ref", "refs/remotes/origin/$Ref")) {
-    $id = (git -C $src rev-parse --verify --quiet "$name^{commit}")
-    if ($LASTEXITCODE -eq 0 -and "$id" -match '^[0-9a-f]{40}$') { $found += "$id" }
+$candidates = @()
+if ($Ref -match '^[0-9a-f]{40}$') { $candidates += , @('commit', $Ref) }
+$candidates += , @('tag', "refs/tags/$Ref")
+$candidates += , @('branch', "refs/remotes/origin/$Ref")
+$found = [ordered]@{}
+foreach ($candidate in $candidates) {
+    $id = (git -C $src rev-parse --verify --quiet "$($candidate[1])^{commit}")
+    if ($LASTEXITCODE -eq 0 -and "$id" -match '^[0-9a-f]{40}$') { $found[$candidate[0]] = "$id" }
 }
-$found = @($found | Select-Object -Unique)
-if ($found.Count -ne 1) {
-    if ($found.Count -eq 0) { Stop-Build "Refused: '$Ref' is not a branch, tag or full commit of $Url." 2 }
-    Stop-Build "Refused: '$Ref' names more than one commit (a branch and a tag); pass the tag or the 40-digit commit." 2
+$ids = @($found.Values | Select-Object -Unique)
+if ($ids.Count -eq 0) { Stop-Build "Refused: '$Ref' is not a branch, tag or full commit of $Url." 2 }
+if ($ids.Count -gt 1) {
+    $list = ($found.Keys | ForEach-Object { "$_ -> $($found[$_])" }) -join ', '
+    Stop-Build "Refused: '$Ref' names more than one commit ($list); pass the 40-digit commit you mean." 2
 }
-Invoke-Step "check out $Ref" { git -C $src checkout --quiet --detach $found[0] }
+Invoke-Step "check out $Ref" { git -C $src checkout --quiet --detach $ids[0] }
 $head = (git -C $src rev-parse HEAD)
 if ($LASTEXITCODE -ne 0 -or "$head" -notmatch '^[0-9a-f]{40}$') { Stop-Build 'Refused: could not read the commit of the checkout.' 2 }
 $c = "$head".Substring(0, 12)

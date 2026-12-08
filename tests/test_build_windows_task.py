@@ -37,6 +37,7 @@ case "$1" in
   checkout) exit "${STUB_CHECKOUT_RC:-0}" ;;
   rev-parse)
     [ "$2" = HEAD ] && { echo "@HEAD@"; exit 0; }
+    for k in ${STUB_COMMITS-@HEAD@}; do [ "$4" = "$k^{commit}" ] && { echo "$k"; exit 0; }; done
     for t in $STUB_TAGS; do [ "$4" = "refs/tags/$t^{commit}" ] && { echo "${STUB_TAG_COMMIT:-@HEAD@}"; exit 0; }; done
     for b in ${STUB_BRANCHES-main}; do [ "$4" = "refs/remotes/origin/$b^{commit}" ] && { echo "@HEAD@"; exit 0; }; done
     exit 1 ;;
@@ -163,6 +164,8 @@ class BuildScriptTests(unittest.TestCase):
                 self.log.unlink(missing_ok=True)
                 rc, out = self.run_script(ref=ref, **env)
                 self.assertEqual(rc, 0, out)
+                if ref == HEAD:
+                    self.assertIn(f"git -C {self.src} rev-parse --verify --quiet {HEAD}^{{commit}}", self.commands())
                 self.assertIn(f"git -C {self.src} checkout --quiet --detach {HEAD}", self.commands())
                 self.assertIn(f"Commit: {HEAD} ({ref})", out)
 
@@ -170,7 +173,9 @@ class BuildScriptTests(unittest.TestCase):
         for case, ref, env, line in [
             ("unknown", "nope", {}, "Refused: 'nope' is not a branch, tag or full commit of " + URL + "."),
             ("short commit", HEAD[:12], {}, f"Refused: '{HEAD[:12]}' is not a branch, tag or full commit of {URL}."),
-            ("branch and tag", "main", {"STUB_TAGS": "main", "STUB_TAG_COMMIT": OTHER}, "Refused: 'main' names more than one commit"),
+            ("unknown full commit", OTHER, {}, f"Refused: '{OTHER}' is not a branch, tag or full commit of {URL}."),
+            ("branch and tag", "main", {"STUB_TAGS": "main", "STUB_TAG_COMMIT": OTHER},
+             f"Refused: 'main' names more than one commit (tag -> {OTHER}, branch -> {HEAD}); pass the 40-digit commit you mean."),
         ]:
             with self.subTest(case=case):
                 shutil.rmtree(self.work, ignore_errors=True)
