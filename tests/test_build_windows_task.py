@@ -29,13 +29,18 @@ STUBS = {
     "gh": STUB_HEAD + 'exit 9\n',
     "git": STUB_HEAD + """echo "GIT_TERMINAL_PROMPT=$GIT_TERMINAL_PROMPT" >> "$STUB_LOG"
 for a; do last=$a; done
-while [ $# -gt 0 ]; do case "$1" in -C|-c) shift 2 ;; *) break ;; esac; done
+dir=$PWD
+while [ $# -gt 0 ]; do case "$1" in -C) dir=$2; shift 2 ;; -c) shift 2 ;; *) break ;; esac; done
+not_git() { echo "fatal: not a git repository (or any of the parent directories): .git" >&2; exit 128; }
 case "$1" in
   clone) mkdir -p "$last"; exit "${STUB_CLONE_RC:-0}" ;;
-  remote) echo "${STUB_ORIGIN-@URL@}"; exit 0 ;;
+  remote) [ -n "$STUB_NOT_GIT" ] && not_git
+    [ -n "$STUB_NO_ORIGIN" ] && { echo "error: No such remote 'origin'" >&2; exit 2; }
+    echo "${STUB_ORIGIN-@URL@}"; exit 0 ;;
   fetch) echo "From https://github.com/svelderrainruiz/ecosystem" >&2; exit "${STUB_FETCH_RC:-0}" ;;
   checkout) exit "${STUB_CHECKOUT_RC:-0}" ;;
   rev-parse)
+    [ "$2" = --show-toplevel ] && { [ -n "$STUB_NOT_GIT" ] && not_git; echo "${STUB_TOPLEVEL:-$dir}"; exit 0; }
     [ "$2" = HEAD ] && { echo "@HEAD@"; exit 0; }
     for k in ${STUB_COMMITS-@HEAD@}; do [ "$4" = "$k^{commit}" ] && { echo "$k"; exit 0; }; done
     for t in $STUB_TAGS; do [ "$4" = "refs/tags/$t^{commit}" ] && { echo "${STUB_TAG_COMMIT:-@HEAD@}"; exit 0; }; done
@@ -97,6 +102,7 @@ class BuildScriptTests(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.commands(), [
             f"git -c credential.helper= clone --quiet {URL} {self.src}",
+            f"git -C {self.src} rev-parse --show-toplevel",
             f"git -C {self.src} remote get-url origin",
             f"git -C {self.src} -c credential.helper= fetch --prune --prune-tags --tags origin",
             f"git -C {self.src} rev-parse --verify --quiet refs/tags/main^{{commit}}",
@@ -194,7 +200,21 @@ class BuildScriptTests(unittest.TestCase):
                 rc, out = self.run_script(STUB_ORIGIN=origin)
                 self.assertEqual(rc, 2, out)
                 self.assertIn(f"Refused: {self.src} is not a clone of {URL}", out)
-                self.assertEqual(self.commands(), [f"git -C {self.src} remote get-url origin"])
+                self.assertEqual(self.commands(), [f"git -C {self.src} rev-parse --show-toplevel",
+                                                   f"git -C {self.src} remote get-url origin"])
+
+    def test_a_src_that_is_not_its_own_checkout_is_refused_in_one_line(self):
+        self.src.mkdir(parents=True)
+        for case, env in [("not a git checkout", {"STUB_NOT_GIT": "1"}),
+                          ("nested in another checkout", {"STUB_TOPLEVEL": str(self.work)}),
+                          ("no origin", {"STUB_NO_ORIGIN": "1"})]:
+            with self.subTest(case=case):
+                self.log.unlink(missing_ok=True)
+                rc, out = self.run_script(**env)
+                self.assertEqual(rc, 2, out)
+                self.assertEqual(len(out.splitlines()), 1, out)
+                self.assertTrue(out.startswith(f"Refused: {self.src} is not a clone of {URL} ("), out)
+                self.assertFalse([c for c in self.commands() if " fetch " in c])
 
     def test_existing_kit_is_verified_not_rebuilt(self):
         self.src.mkdir(parents=True)

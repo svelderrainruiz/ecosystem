@@ -44,8 +44,9 @@ The `build-windows.ps1` asset of a release builds that release without a clone o
 ```powershell
 $w = "$env:USERPROFILE\installer-test"
 if (-not (Test-Path "$w\src")) { git -c credential.helper= clone https://github.com/svelderrainruiz/ecosystem.git "$w\src" }
-$o = git -C "$w\src" remote get-url origin
-if ($o -notin @('https://github.com/svelderrainruiz/ecosystem.git', 'https://github.com/svelderrainruiz/ecosystem')) {
+$t = git -C "$w\src" rev-parse --show-toplevel 2>$null
+$o = git -C "$w\src" remote get-url origin 2>$null
+if (-not $t -or [IO.Path]::GetFullPath("$t") -ne [IO.Path]::GetFullPath("$w\src") -or $o -notin @('https://github.com/svelderrainruiz/ecosystem.git', 'https://github.com/svelderrainruiz/ecosystem')) {
   "Stopped: $w\src is not a clone of https://github.com/svelderrainruiz/ecosystem.git (origin '$o'). Delete $w\src or use another folder, then start again."
 } else {
   git -C "$w\src" -c credential.helper= fetch --prune --prune-tags --tags origin
@@ -59,7 +60,7 @@ if ($o -notin @('https://github.com/svelderrainruiz/ecosystem.git', 'https://git
 }
 ```
 
-The `if` stops before any fetch when `src` is a clone of another repository, for example the private repository an earlier version of these steps cloned. Paste the block as a whole: PowerShell runs the `if` and `else` together.
+The `if` stops before any fetch when `src` is not the top of its own Git checkout, or is a clone of another repository, for example the private repository an earlier version of these steps cloned. Paste the block as a whole: PowerShell runs the `if` and `else` together.
 
 If the build works, you see three things:
 

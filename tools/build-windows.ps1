@@ -56,7 +56,16 @@ $env:GIT_TERMINAL_PROMPT = '0'
 if (-not (Test-Path -LiteralPath $src)) {
     Invoke-Step "clone $Url into $src" { git -c credential.helper= clone --quiet $Url $src }
 }
-$origin = (git -C $src remote get-url origin)
+# src must be the top of its own checkout: git -C on a plain folder inside another checkout would read that checkout's origin.
+$top = (git -C $src rev-parse --show-toplevel 2>$null)
+$isTop = $false
+if ($LASTEXITCODE -eq 0 -and "$top") {
+    $a = [IO.Path]::GetFullPath("$top").TrimEnd('\', '/')
+    $b = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($src)).TrimEnd('\', '/')
+    $isTop = if ([IO.Path]::DirectorySeparatorChar -eq '\') { $a -eq $b } else { $a -ceq $b }
+}
+if (-not $isTop) { Stop-Build "Refused: $src is not a clone of $Url (it is not the top of a Git checkout). Delete $src or pass another -Work." 2 }
+$origin = (git -C $src remote get-url origin 2>$null)
 if ($LASTEXITCODE -ne 0 -or "$origin" -cnotin @($Url, ($Url -replace '\.git$', ''))) {
     Stop-Build "Refused: $src is not a clone of $Url (origin '$origin'). Delete $src or pass another -Work." 2
 }
