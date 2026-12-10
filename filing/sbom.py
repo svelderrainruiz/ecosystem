@@ -29,63 +29,131 @@ NAMESPACE = uuid.UUID("6f1d3c52-9d0e-4c1b-8a51-0f0a6a2f1060")
 REDACTED = "[redacted]"
 _PROFILE_PATH = re.compile(r"(?i)(?:\b[a-z]:)?\\(?:users|documents and settings)\\[^\"\r\n;,|<>]*")
 _PROFILE_VAR = re.compile(r"(?i)%(?:userprofile|homepath|appdata|localappdata|username)%[^\"\r\n;,|<>]*")
-# The licence-key shape of installer/log.py, and a long token of capitals and digits (a serial number or product key).
+_PATH_TAIL = r"(?![^\\\"\r\n;,|<>\s)])[^\"\r\n;,|<>]*"
+# The licence-key shape of installer/log.py, a long token of capitals and digits (a serial number or product key) and the NI serial
+# number shape (a letter, two digits, a letter and five digits, as in M12X34567).
 _LICENCE_SHAPE = re.compile(r"\b[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}\b")
 _SERIAL_SHAPE = re.compile(r"\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{10,}\b")
+_NI_SERIAL_SHAPE = re.compile(r"\b[A-Z]\d{2}[A-Z]\d{5}\b")
+_SERIAL_VALUE_NAMES = {"serialno", "serialnumber", "serial", "productkey", "licensekey"}
 _NOT_PEOPLE = {"public", "default", "default user", "all users", "systemprofile", "localservice", "networkservice", "administrator",
                "defaultapppool"}
+# Receipt values the kit itself writes (schema names, states, reason codes, pinned ids): user names are not looked for in them, so a
+# short account name such as "pro" cannot turn "vipm-not-pro" into nonsense. Shapes and profile paths are still removed everywhere.
+KIT_OWNED_KEYS = frozenset({"schema", "state", "reason", "refusalReasons", "capabilities", "steps", "kit", "source", "id", "name",
+                            "commit", "key", "bitness", "expected", "inputs", "label"})
 
 
 class Redactor:
-    """Removes user-profile paths, licence-key and serial shapes, and the given user names (whole words, any case)."""
+    """Removes user-profile paths (under Users and every profile folder of the machine, relocated ones included), licence-key and
+    serial shapes, the machine's recorded serial values, and the given user names (whole words, any case, any length)."""
 
-    def __init__(self, user_names=()):
-        names = sorted({n for n in user_names if isinstance(n, str) and len(n.strip()) >= 3 and n.strip().casefold() not in _NOT_PEOPLE},
+    def __init__(self, user_names=(), profile_paths=(), secrets=()):
+        names = sorted({n.strip() for n in user_names if isinstance(n, str) and n.strip() and n.strip().casefold() not in _NOT_PEOPLE},
                        key=len, reverse=True)
-        self._names = re.compile(r"(?i)(?<!\w)(?:%s)(?!\w)" % "|".join(re.escape(n.strip()) for n in names)) if names else None
+        self._names = re.compile(r"(?i)(?<!\w)(?:%s)(?!\w)" % "|".join(re.escape(n) for n in names)) if names else None
+        paths = sorted({p.strip().rstrip("\\") for p in profile_paths if isinstance(p, str) and len(p.strip().rstrip("\\")) > 3},
+                       key=len, reverse=True)
+        self._paths = re.compile(r"(?i)(?:%s)%s" % ("|".join(re.escape(p) for p in paths), _PATH_TAIL)) if paths else None
+        values = sorted({s.strip() for s in secrets if isinstance(s, str) and len(s.strip()) >= 4}, key=len, reverse=True)
+        self._secrets = re.compile(r"(?i)(?:%s)" % "|".join(re.escape(s) for s in values)) if values else None
 
-    def __call__(self, text):
+    @classmethod
+    def for_machine(cls, reg, environ):
+        return cls(user_names(reg, environ), profile_paths(reg, environ), machine_serials(reg))
+
+    def __call__(self, text, names=True):
+        if self._paths:
+            text = self._paths.sub(REDACTED, text)
         text = _PROFILE_PATH.sub(REDACTED, text)
         text = _PROFILE_VAR.sub(REDACTED, text)
+        if self._secrets:
+            text = self._secrets.sub(REDACTED, text)
         text = _LICENCE_SHAPE.sub(REDACTED, text)
         text = _SERIAL_SHAPE.sub(REDACTED, text)
-        return self._names.sub(REDACTED, text) if self._names else text
+        text = _NI_SERIAL_SHAPE.sub(REDACTED, text)
+        return self._names.sub(REDACTED, text) if names and self._names else text
 
-    def deep(self, obj):
-        """A copy of obj with every string value redacted (keys are the kit's own and stay as they are)."""
+    def deep(self, obj, names=True):
+        """A copy of obj with every string value redacted. Keys are the kit's own and stay as they are; under KIT_OWNED_KEYS only
+        shapes, serials and profile paths are removed."""
         if isinstance(obj, dict):
-            return {k: self.deep(v) for k, v in obj.items()}
+            return {k: self.deep(v, names and k not in KIT_OWNED_KEYS) for k, v in obj.items()}
         if isinstance(obj, list):
-            return [self.deep(v) for v in obj]
-        return self(obj) if isinstance(obj, str) else obj
+            return [self.deep(v, names) for v in obj]
+        return self(obj, names) if isinstance(obj, str) else obj
 
-    def leaks(self, obj):
+    def leaks(self, obj, names=True):
         """Every string in obj (keys included) that redaction would change: what would leak if written as is."""
         found = []
         if isinstance(obj, dict):
             for k, v in obj.items():
-                found += self.leaks(k) + self.leaks(v)
+                found += self.leaks(k, names) + self.leaks(v, names)
         elif isinstance(obj, list):
             for v in obj:
-                found += self.leaks(v)
-        elif isinstance(obj, str) and self(obj) != obj:
+                found += self.leaks(v, names)
+        elif isinstance(obj, str) and self(obj, names) != obj:
             found.append(obj)
         return found
+
+    def inventory_leaks(self, doc):
+        """leaks() for the inventory: shapes, serials and profile paths anywhere; user names in the machine-sourced values (the
+        installed programs' name, version and publisher), not in the kit's own identifiers such as 'application' or 'vcs'."""
+        found = self.leaks(doc, names=False)
+        for c in doc.get("components", []) if isinstance(doc, dict) else []:
+            if isinstance(c, dict) and _subject_of(c) == "3":
+                found += [v for v in self.leaks([c.get(f) for f in ("name", "version", "publisher")]) if v not in found]
+        return found
+
+
+def _profiles(reg):
+    for sid in reg.subkeys(PROFILE_LIST, 64):
+        path = (reg.values(f"{PROFILE_LIST}\\{sid}", 64) or {}).get("ProfileImagePath")
+        if isinstance(path, str) and path.strip():
+            yield path.strip().rstrip("\\")
 
 
 def user_names(reg, environ):
     """The account names of this PC: the folder names of its user profiles and the name this process runs under."""
-    names = set()
-    for sid in reg.subkeys(PROFILE_LIST, 64):
-        v = reg.values(f"{PROFILE_LIST}\\{sid}", 64) or {}
-        path = v.get("ProfileImagePath")
-        if isinstance(path, str) and path.strip():
-            names.add(ntpath.basename(path.strip().rstrip("\\")))
+    names = {ntpath.basename(p) for p in _profiles(reg)}
     for var in ("USERNAME", "USER"):
         value = env_get(environ, var)
         if value:
             names.add(value)
     return sorted(names)
+
+
+def profile_paths(reg, environ):
+    """The full folder of every user profile (ProfileList), wherever it lives (D:\\Profiles\\x as well as C:\\Users\\x), with
+    %SystemDrive%-style variables expanded. System and service profiles are left out."""
+    paths = set()
+    for p in _profiles(reg):
+        if ntpath.basename(p).casefold() in _NOT_PEOPLE:
+            continue
+        paths.add(p)
+        expanded = re.sub(r"%([^%]+)%", lambda m: env_get(environ, m.group(1)) or m.group(0), p)
+        if "%" not in expanded:
+            paths.add(expanded)
+    return sorted(paths)
+
+
+def machine_serials(reg, depth=3):
+    """The serial and licence values the machine records (NI's registry tree and the uninstall entries), redacted wherever they
+    appear verbatim, whatever their shape."""
+    found = set()
+
+    def walk(path, view, level):
+        for name, value in (reg.values(path, view) or {}).items():
+            if isinstance(name, str) and name.casefold() in _SERIAL_VALUE_NAMES and isinstance(value, str) and value.strip():
+                found.add(value.strip())
+        if level < depth:
+            for sub in reg.subkeys(path, view):
+                walk(f"{path}\\{sub}", view, level + 1)
+
+    for view in (64, 32):
+        walk("SOFTWARE\\National Instruments", view, 0)
+        walk(UNINSTALL, view, depth - 1)
+    return sorted(found)
 
 
 def installed_programs(reg, redact):
@@ -112,6 +180,12 @@ def _github_purl(url, commit):
 
 def _subject(n):
     return [{"name": "ecosystem:subject", "value": str(n)}]
+
+
+def _subject_of(component):
+    props = component.get("properties")
+    return next((p.get("value") for p in props if isinstance(p, dict) and p.get("name") == "ecosystem:subject"), None) \
+        if isinstance(props, list) else None
 
 
 def build_inventory(copies, programs, kit_version, kit_sha256=None):

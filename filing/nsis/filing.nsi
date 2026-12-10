@@ -98,7 +98,11 @@ Section "Install"
     nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\bootstrap-python.ps1" -Pins "$INSTDIR\filing\pins.json" -Work "$PLUGINSDIR\work"'
     Pop $0
     Call ReadPython
-    ${If} $Python == ""
+    ${If} $0 == 44
+      DetailPrint "The Python installer did not finish in time and was ended (bootstrap exit 44)."
+    ${EndIf}
+    ${If} $0 != 0
+    ${OrIf} $Python == ""
       DetailPrint "Python 3.14 is not available (bootstrap exit $0): no receipt, filing.json or inventory was written."
       SetErrorLevel 4
       Abort "Python 3.14 could not be installed."

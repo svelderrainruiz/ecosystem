@@ -203,7 +203,8 @@ def ensure_copy(m, git, copy, path, env):
             return {"state": "failed", "reason": "not-a-copy"}
         if r.stdout.strip().removesuffix(".git").casefold() != copy["url"].removesuffix(".git").casefold():
             return {"state": "failed", "reason": "other-origin"}
-        r = _git(m, git, path, ["status", "--porcelain", "--untracked-files=no"], env)
+        # Untracked files count as local changes too: an extra VI in the copy would otherwise be filed as the pinned commit.
+        r = _git(m, git, path, ["status", "--porcelain", "--untracked-files=all"], env)
         if not r.ok:
             return {"state": "failed", "reason": "status-failed"}
         if r.stdout.strip():
@@ -267,6 +268,12 @@ def detect_all(m, pins, env):
     return vipm, labview
 
 
+def _readiness(step):
+    """The receipt records where the machine ended up, not what this run did ('installed' this time, 'present' the next), so a rerun
+    on an unchanged machine writes the same bytes (INST-REQ-121). The action itself goes to the log."""
+    return {"state": "ready"} if step["state"] in ("present", "installed") else step
+
+
 def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, log=print):
     """Run the whole setup; returns the exit code. program_data is %ProgramData%\\VITechnologies\\ecosystem."""
     env = child_env(base=m.environ)
@@ -298,8 +305,10 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
         log(f"plugins copy {copy['name']}: {state['state']}{' (' + state['reason'] + ')' if state.get('reason') else ''}")
     steps["pluginsCopies"] = {"state": "ready"} if len(ready) == len(copies) else \
         {"state": "failed", "reason": "copies-not-ready" if git["present"] else "git-missing"}
+    for name in ("vscode", "node", "extension"):
+        log(f"{name}: {steps[name]['state']}{' (' + steps[name]['reason'] + ')' if steps[name].get('reason') else ''}")
 
-    redact = sbom.Redactor(sbom.user_names(m.registry, m.environ))
+    redact = sbom.Redactor.for_machine(m.registry, m.environ)
     programs = sbom.installed_programs(m.registry, redact)
     kit_sha = sha256_file(kit_exe) if kit_exe and os.path.isfile(kit_exe) else None
     inventory = sbom.build_inventory([c for c, _ in ready], programs, kit_version, kit_sha)
@@ -309,11 +318,11 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
         "kit": {"name": sbom.KIT_NAME, "version": kit_version, "sha256": kit_sha},
         "capabilities": capabilities(vipm, labview, labview["probe"]),
         "vipm": vipm, "labview": labview, "node": node, "python": python, "git": git, "vscode": vscode, "extension": extension,
-        "pluginsCopies": copies, "steps": steps,
+        "pluginsCopies": copies, "steps": {k: _readiness(v) for k, v in steps.items()},
     })
 
     errors = sbom.validate_inventory(inventory) + sbom.validate_filing(filing, pins["labview"]["label"])
-    leaks = redact.leaks(inventory)
+    leaks = redact.inventory_leaks(inventory)
     if errors or leaks:
         # Never write an inventory that fails its own check or would carry a user name, serial or profile path.
         log(f"refusing to write: {len(errors)} structural problem(s), {len(leaks)} value(s) to redact")

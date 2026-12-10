@@ -1,9 +1,11 @@
 # Installs the pinned Python 3.14 for all users when the machine has none (the filing kit, ecosystem#106). The installer is downloaded
 # over https, kept only if its size and sha256 match filing\pins.json, and run silently without touching PATH (ops#78: no global PATH
-# rewrite). Exit codes: 0 installed, 40 bad pins, 41 download failed, 42 size or sha256 mismatch, 43 the installer failed.
+# rewrite). Every step is bounded. Exit codes: 0 installed, 40 bad pins, 41 download failed, 42 size or sha256 mismatch, 43 the
+# installer failed, 44 the installer did not finish within -TimeoutSeconds and was ended.
 param(
     [Parameter(Mandatory = $true)][string]$Pins,
-    [Parameter(Mandatory = $true)][string]$Work
+    [Parameter(Mandatory = $true)][string]$Work,
+    [int]$TimeoutSeconds = 1800
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -40,7 +42,14 @@ if ($size -ne [int64]$pin.size -or $hash -ne $pin.sha256) {
 }
 
 Write-Output "Installing Python $($pin.version) for all users"
-$p = Start-Process -FilePath $exe -ArgumentList @('/quiet', 'InstallAllUsers=1', 'PrependPath=0', 'Include_test=0', 'Include_launcher=1', 'Shortcuts=0') -Wait -PassThru
+$p = Start-Process -FilePath $exe -ArgumentList @('/quiet', 'InstallAllUsers=1', 'PrependPath=0', 'Include_test=0', 'Include_launcher=1', 'Shortcuts=0') -PassThru
+# Bounded like every other external call of the kit (INST-REQ-109): a stalled installer is ended with its whole process tree.
+if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {
+    & "$env:SystemRoot\System32\taskkill.exe" /PID $p.Id /T /F 2>&1 | Out-Null
+    Write-Output "The Python installer did not finish within $TimeoutSeconds s and was ended."
+    Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
+    exit 44
+}
 Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
 if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) {
     Write-Output "The Python installer ended with $($p.ExitCode)."

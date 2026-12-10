@@ -18,7 +18,7 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
      counts as present only when `Version` starts with `25.3.` and `LabVIEW.exe` exists. The kit never reads `SerialNo`,
      `RegisteredOwner` and `RegisteredOrganization` into a result. It keeps `Type` (Pro or Eval) as advisory only.
    - **LabVIEW activation.** Activation is proven only by a known-answer probe: `LabVIEWCLI -OperationName RunVI` on NI's
-     `AddTwoNumbers.vi` with 20 and 22 must exit 0 and print 42. The probe's state is `passed`, `failed` (timeout, exit-code or
+     `AddTwoNumbers.vi` with 20 and 22 must exit 0 and print 42 as a complete number on a line of its own: -42, 42e3, or a 42 inside other text, do not count. The probe's state is `passed`, `failed` (timeout, exit-code or
      wrong-answer) or `not-run`. It is `not-run` when LabVIEW is absent, when LabVIEWCLI is missing, or when no candidate VI
      exists. The VI candidates are in `pins.json`.
    - **Runtimes and tools.** The kit also detects Node (24 or later), Python (PEP 514 registry), Git and the system-wide VS Code.
@@ -29,17 +29,17 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
    - **Downloads.** Every download is pinned in [pins.json](pins.json) by https URL, size and sha256. The kit deletes a download
      that does not match its pin and does not run it.
    - **Python.** Before the helper runs, the NSIS kit installs the pinned Python 3.14 for all users when the machine has none. The
-     script is [nsis/bootstrap-python.ps1](nsis/bootstrap-python.ps1). It does not add Python to PATH.
+     script is [nsis/bootstrap-python.ps1](nsis/bootstrap-python.ps1). It does not add Python to PATH. The Python installer gets at most 30 minutes; after that the script ends its process tree and exits 44, and the kit stops.
 3. **Clone the plugins copies.** The kit clones the labview-icon-editor (IE) and actor-framework (AF) copies to
    `%ProgramData%\VITechnologies\ecosystem\plugins\<name>`. Each copy is checked out detached at its pinned commit.
-   - If a copy already has local changes or another origin, the kit leaves it untouched and does not list it.
+   - If a copy already has local changes (untracked files included) or another origin, the kit leaves it untouched and does not list it.
    - Git is detected, not installed. Without Git no copy is made.
 4. **Write three files** under `%ProgramData%\VITechnologies\ecosystem`. The kit writes a file only when its content changed, so a
    rerun on the same machine is byte-identical and touches nothing.
 
 | File | Content |
 |------|---------|
-| `receipts\detection.json` | Schema `ecosystem-filing-detection@1`. Holds the VIPM edition and activation, the LabVIEW installs, the probe, the Node, Python, Git and VS Code versions, the extension, each step's state, and `capabilities`, with `prerequisitesMet` and `refusalReasons` (`vipm-absent`, `vipm-not-pro`, `labview-absent`, `labview-activation-not-proven`). It holds no serial, installation id, user name, path or time stamp. |
+| `receipts\detection.json` | Schema `ecosystem-filing-detection@1`. Holds the VIPM edition and activation, the LabVIEW installs, the probe, the Node, Python, Git and VS Code versions, the extension, each step's final state (`ready`, `failed` or `skipped`, never whether this run installed it, so the rerun is identical), and `capabilities`, with `prerequisitesMet` and `refusalReasons` (`vipm-absent`, `vipm-not-pro`, `labview-absent`, `labview-activation-not-proven`). It holds no serial, installation id, user name, path or time stamp. |
 | `filing.json` | `{ "schema": "ecosystem-filing@1", "pluginsCopies": ["<abs path>", ...], "labview": "2025 Q3 64-bit" }`. It lists only the copies that are ready at their pinned commit. |
 | `sbom\inventory.cdx.json` | CycloneDX 1.5. Subject 2: the plugins copies at their commits (purl and VCS reference). Subject 3: the installed programs of the machine's uninstall registry (name, version and publisher only). Subject 4: this kit (name, version and the sha256 of the exe that ran). It has no time stamp and a serial number derived from its content. |
 
@@ -47,9 +47,9 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
 
 Before anything is written, the kit removes these values from the inventory and the receipt:
 
-- user-profile paths (`C:\Users\...` and `%USERPROFILE%`-style variables);
-- licence-key and serial-number shapes;
-- the PC's account names, read from the profile list and the current user.
+- user-profile paths: `C:\Users\...`, `%USERPROFILE%`-style variables, and the full folder of every profile in the profile list, relocated ones such as `D:\Profiles\<name>` included;
+- licence-key and serial-number shapes, NI's serial shape (as in `M12X34567`), and every serial or licence value that the NI registry tree or the uninstall entries record;
+- the PC's account names of any length, read from the profile list and the current user. They are looked for in the values read from the machine, not in the kit's own values (reason codes, schema names and pinned ids).
 
 If the inventory still fails its CycloneDX structural check, or would still carry such a value, the kit writes nothing.
 

@@ -187,6 +187,20 @@ def find_labview_cli(environ, exists):
     return None
 
 
+_NUMBER_LINE = re.compile(r"\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*")
+
+
+def probe_answer(stdout):
+    """The VI's result: the complete number on the last stdout line that holds nothing but a number, or None. A number inside other
+    text (a port, a version, a diagnostic) is never taken as the answer, and -42, 42e3 or 420 are not 42."""
+    for line in reversed((stdout or "").splitlines()):
+        m = _NUMBER_LINE.fullmatch(line)
+        if m:
+            value = float(m.group(1))
+            return int(value) if value.is_integer() else value
+    return None
+
+
 def probe_labview(run, env, exe, folder, cli, probe, exists):
     """The known-answer probe: LabVIEWCLI RunVI adds 20 and 22 and must print 42 and exit 0. The VI is NI's AddTwoNumbers example
     (prior art: ProjectBuddy capture-activation.sh); where no candidate exists the probe is not run, never guessed."""
@@ -213,7 +227,7 @@ def probe_labview(run, env, exe, folder, cli, probe, exists):
         out.update(state="failed", reason="timeout")
     elif r.exit_code != 0:
         out.update(state="failed", reason="exit-code")
-    elif not re.search(r"(?<![\d.])%d(?![\d.])" % probe["expected"], f"{r.stdout}\n{r.stderr}"):
+    elif probe_answer(r.stdout) != probe["expected"]:
         out.update(state="failed", reason="wrong-answer")
     else:
         out["state"] = "passed"

@@ -125,7 +125,7 @@ def exe(path):
 class World:
     """A fake machine with a real ProgramData folder. Every external program answers like the laptop's (VIPM Pro, LabVIEW active)."""
 
-    def __init__(self, test, reg=None, vipm=ok(PRO), probe=ok("Result: 42\n"), files=None, extension="1.2.3", git=True):
+    def __init__(self, test, reg=None, vipm=ok(PRO), probe=ok("Operation output:\n42\n"), files=None, extension="1.2.3", git=True):
         self.tmp = tempfile.TemporaryDirectory()
         test.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -136,6 +136,7 @@ class World:
             self.files.discard(GIT)
         self.heads = {}
         self.dirty = set()
+        self.untracked = set()
         self.ext = extension
         rules = [
             (exe(VIPM), vipm),
@@ -144,7 +145,9 @@ class World:
             (exe(PY), ok("Python 3.14.4\n")),
             (has("clone"), self._clone),
             (has("remote", "get-url"), lambda a: ok(self._copy(a)["url"] + "\n")),
-            (has("status", "--porcelain"), lambda a: ok(" M x.vi\n" if Path(self._path(a)).name in self.dirty else "")),
+            (has("status", "--porcelain"), lambda a: ok(" M x.vi\n" if Path(self._path(a)).name in self.dirty else
+                                                         "?? extra.vi\n" if Path(self._path(a)).name in self.untracked
+                                                         and "--untracked-files=no" not in a else "")),
             (has("rev-parse", "HEAD"), lambda a: ok(self.heads.get(self._path(a), "0" * 40) + "\n")),
             (has("fetch"), ok()),
             (has("checkout"), self._checkout),
@@ -313,11 +316,17 @@ class LabviewDetection(unittest.TestCase):
         self.assertEqual(run.calls[0][1], PINS["labview"]["probe"]["timeoutSeconds"])
 
     def test_probe_failures(self):
-        cases = {"exit-code": Result(exit_code=1, stdout="42"), "timeout": Result(timed_out=True),
-                 "wrong-answer": ok("420 4.2 142"), }
-        for reason, result in cases.items():
+        cases = [("exit-code", Result(exit_code=1, stdout="42")), ("timeout", Result(timed_out=True))]
+        cases += [("wrong-answer", ok(out)) for out in ("420 4.2 142", "-42\n", "42e3\n", "4.2\n", "Listening on port 42\n",
+                                                         "Error 42: VI not found\n", "", "42\nRun failed: 7\n7\n")]
+        cases += [("wrong-answer", Result(exit_code=0, stdout="no result", stderr="42"))]
+        for reason, result in cases:
             p, _ = self.probe(result)
-            self.assertEqual((p["state"], p["reason"]), ("failed", reason))
+            self.assertEqual((p["state"], p["reason"]), ("failed", reason), result)
+
+    def test_probe_answer_is_the_complete_number_on_a_line_of_its_own(self):
+        for out, answer in (("42", 42), ("Operation output:\n 42.0 \r\n", 42), ("-42", -42), ("42e3", 42000), ("x 42", None)):
+            self.assertEqual(detect.probe_answer(out), answer, out)
 
     def test_probe_not_run(self):
         self.assertEqual(self.probe(ok("42"), exe_=None)[0]["reason"], "labview-absent")
@@ -395,11 +404,49 @@ class Inventory(unittest.TestCase):
         r = sbom.Redactor(sbom.user_names(registry(), ENV))
         self.assertEqual(r("systemprofile JDOE C:\\Users\\Public\\x %USERPROFILE%\\y"), "systemprofile [redacted] [redacted]")
 
+    def test_relocated_profiles_embedded_serials_and_short_names_are_redacted(self):
+        reg = registry({
+            (64, f"{PROFILES}\\S-1-5-21-1-1003"): {"ProfileImagePath": "D:\\Profiles\\kw"},
+            (64, f"{PROFILES}\\S-1-5-21-1-1004"): {"ProfileImagePath": "%SystemDrive%\\Homes\\Al"},
+            (64, f"{UNINSTALL}\\Moved"): {"DisplayName": "Moved (D:\\Profiles\\kw\\AppData\\Moved)", "Publisher": "Acme"},
+            (64, f"{UNINSTALL}\\Homed"): {"DisplayName": "Homed app", "DisplayVersion": "1 (C:\\Homes\\Al\\bin)"},
+            (64, f"{UNINSTALL}\\Short"): {"DisplayName": "Tool for Al", "Publisher": "KW"},
+            (64, f"{UNINSTALL}\\Serial"): {"DisplayName": "NI License M12X34567", "DisplayVersion": "1.0 m99x99999",
+                                           "Publisher": "NI"},
+            (64, f"{LV_KEY}\\Licensing"): {"SerialNumber": "lic9-7"},
+            (64, f"{UNINSTALL}\\Lic"): {"DisplayName": "Vendor tool LIC9-7"},
+            (64, f"{UNINSTALL}\\Kin"): {"DisplayName": "D:\\Profiles\\kwx is someone else"},
+        })
+        env = dict(ENV, SystemDrive="C:")
+        r = sbom.Redactor.for_machine(reg, env)
+        self.assertIn("D:\\Profiles\\kw", sbom.profile_paths(reg, env))
+        self.assertIn("C:\\Homes\\Al", sbom.profile_paths(reg, env))
+        programs = sbom.installed_programs(reg, r)
+        text = json.dumps(programs)
+        for leak in ("Profiles\\\\kw\\\\", "Homes", "Al\"", "M12X34567", "m99x99999", "LIC9-7", "KW"):
+            self.assertNotIn(leak, text)
+        self.assertIn(("Tool for [redacted]", "", "[redacted]"), programs)
+        self.assertIn(("D:\\Profiles\\kwx is someone else", "", ""), programs)
+        doc = sbom.build_inventory(PINS["pluginsCopies"], programs, "0.1.0")
+        self.assertEqual(r.inventory_leaks(doc), [])
+        self.assertNotEqual(r.inventory_leaks(sbom.build_inventory([], [("Tool for Al", "1", "")], "0.1.0")), [])
+
+    def test_short_account_names_do_not_corrupt_the_kit_s_own_values(self):
+        r = sbom.Redactor(["pro", "vcs", "kit"])
+        receipt = {"schema": "ecosystem-filing-detection@1", "kit": {"name": sbom.KIT_NAME},
+                   "capabilities": {"refusalReasons": ["vipm-not-pro"]}, "vipm": {"state": "pro", "edition": "Pro by pro"}}
+        out = r.deep(receipt)
+        self.assertEqual(out["capabilities"]["refusalReasons"], ["vipm-not-pro"])
+        self.assertEqual((out["vipm"]["state"], out["kit"]["name"]), ("pro", sbom.KIT_NAME))
+        self.assertEqual(out["vipm"]["edition"], "[redacted] by [redacted]")
+        doc = sbom.build_inventory(PINS["pluginsCopies"], [("App", "1", "Vendor")], "0.1.0")
+        self.assertEqual(r.inventory_leaks(doc), [])
+
     def test_build_and_validate(self):
         programs, redact = self.programs()
         doc = sbom.build_inventory(PINS["pluginsCopies"], programs, "0.1.0", "ab" * 32)
         self.assertEqual(sbom.validate_inventory(doc), [])
-        self.assertEqual(redact.leaks(doc), [])
+        self.assertEqual(redact.inventory_leaks(doc), [])
         self.assertEqual((doc["bomFormat"], doc["specVersion"], doc["version"]), ("CycloneDX", "1.5", 1))
         subjects = [next(p["value"] for p in c["properties"] if p["name"] == "ecosystem:subject") for c in doc["components"]]
         self.assertEqual(subjects, ["2", "2"] + ["3"] * len(programs) + ["4"])
@@ -529,11 +576,19 @@ class Setup(unittest.TestCase):
         self.assertEqual(w.fetched, [PINS["vscode"]["url"], PINS["node"]["url"]])
         steps = w.read("receipts/detection.json")["steps"]
         self.assertEqual({k: v["state"] for k, v in steps.items()},
-                         {"vscode": "installed", "node": "installed", "extension": "installed", "pluginsCopies": "ready"})
+                         {"vscode": "ready", "node": "ready", "extension": "ready", "pluginsCopies": "ready"})
+        self.assertIn("vscode: installed", log)
         vscode = next(c[0] for c in w.run.calls if c[0][0].endswith("VSCodeSetup-x64.exe"))
         self.assertEqual(vscode[1:], list(provision.VSCODE_ARGS))
         msi = next(c[0] for c in w.run.calls if "/i" in c[0])
         self.assertEqual((msi[0], msi[3:]), ("C:\\Windows\\System32\\msiexec.exe", ["/qn", "/norestart", "ALLUSERS=1"]))
+        # The next run finds everything present: the receipt (and the other files) keep their bytes.
+        before = w.snapshot()
+        code, log = w.setup()
+        self.assertEqual(code, 0, log)
+        self.assertIn("vscode: present", log)
+        self.assertEqual(log.count("unchanged:"), 3, log)
+        self.assertEqual(w.snapshot(), before)
 
     def test_a_failed_download_is_a_failed_step_and_the_files_are_still_written(self):
         reg = registry({(64, detect.NODE_KEY): None})
@@ -563,6 +618,15 @@ class Setup(unittest.TestCase):
         self.assertEqual(copies[1]["reason"], "local-changes")
         touched = [c[0] for c in w.run.calls[first:] if {"fetch", "checkout"} & set(c[0])]
         self.assertFalse([a for a in touched if a[a.index("-C") + 1].endswith("actor-framework")], touched)
+
+    def test_an_untracked_file_in_a_copy_counts_as_a_local_change(self):
+        w = World(self)
+        w.setup()
+        w.untracked.add("labview-icon-editor")
+        code, _ = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED)
+        self.assertEqual([Path(p).name for p in w.read("filing.json")["pluginsCopies"]], ["actor-framework"])
+        self.assertEqual(w.read("receipts/detection.json")["pluginsCopies"][0]["reason"], "local-changes")
 
     def test_without_git_the_copies_are_skipped_and_filing_json_lists_none(self):
         w = World(self, git=False)
