@@ -18,7 +18,7 @@ import tempfile
 import urllib.request
 from dataclasses import dataclass, field
 
-from . import __version__, detect, sbom
+from . import __version__, acl, detect, sbom
 from .run import child_env, run_bounded
 
 RECEIPT_SCHEMA = "ecosystem-filing-detection@1"
@@ -102,6 +102,12 @@ class Machine:
     isdir: object = os.path.isdir
     environ: dict = field(default_factory=lambda: dict(os.environ))
     fetch: object = fetch_pinned
+    trust: object = acl.trust_problem
+    secure: object = acl.secure_dir
+
+
+def _trust(m, path, recursive=False):
+    return m.trust(m.run, path, recursive, m.environ)
 
 
 def load_pins(path):
@@ -198,6 +204,11 @@ def ensure_copy(m, git, copy, path, env):
         if not r.ok:
             return {"state": "failed", "reason": "timeout" if r.timed_out else "clone-failed"}
     else:
+        # The helper runs elevated: Git config and hooks in a copy a standard user could have planted or changed would run as
+        # administrator, so an existing copy is used only when it and its .git are admin-only (safe.directory below relies on this).
+        problem = _trust(m, path) or _trust(m, os.path.join(path, ".git"), recursive=True)
+        if problem:
+            return {"state": "failed", "reason": f"untrusted-{problem}"}
         r = _git(m, git, path, ["remote", "get-url", "origin"], env)
         if not r.ok:
             return {"state": "failed", "reason": "not-a-copy"}
@@ -229,8 +240,8 @@ def ensure_copy(m, git, copy, path, env):
 def write_if_changed(path, text):
     """Atomic write that leaves the file (and its time stamp) alone when the content is already the same. Returns True if written."""
     try:
-        with open(path, encoding="utf-8", newline="") as f:
-            if f.read() == text:
+        with open(path, "rb") as f:
+            if f.read() == text.encode("utf-8"):
                 return False
     except OSError:
         pass
@@ -279,6 +290,16 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
     env = child_env(base=m.environ)
     git_env = dict(env, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
     os.makedirs(work, exist_ok=True)
+    os.makedirs(program_data, exist_ok=True)
+    if not m.secure(m.run, program_data, m.environ):
+        log("refusing to run: the ProgramData folder could not be made admin-only")
+        return EXIT_STEP_FAILED
+    for sub in ("receipts", "sbom", "plugins"):
+        folder = os.path.join(program_data, sub)
+        problem = _trust(m, folder) if os.path.isdir(folder) else None
+        if problem:
+            log(f"refusing to run: {sub} is not admin-only ({problem}); nothing was written")
+            return EXIT_STEP_FAILED
     steps = {}
 
     vipm, labview = detect_all(m, pins, env)

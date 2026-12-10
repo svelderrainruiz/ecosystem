@@ -32,7 +32,11 @@ and Node installs and the clones.
      `sbom\inventory.cdx.json` print nothing and exit 0. Run them from `C:\Program Files\VITechnologies\ecosystem-filing`;
    - `filing.json` lists both copies, and `git -C <copy> rev-parse HEAD` equals the commit in `filing\pins.json`;
    - the receipt and inventory hold no `WDAGUtilityAccount`, no `C:\Users\` and no serial;
-   - no file named `machine.cdx.json` exists anywhere under `C:\Users`, and VS Code's user `settings.json` is unchanged or absent.
+   - no file named `machine.cdx.json` exists anywhere under `C:\Users`, and VS Code's user `settings.json` is unchanged or absent;
+   - `icacls C:\ProgramData\VITechnologies\ecosystem` shows only Administrators and SYSTEM with full control and Users with read
+     and execute, and the folder's owner (`(Get-Item C:\ProgramData\VITechnologies\ecosystem).GetAccessControl().Owner`) is
+     Administrators;
+   - as a standard user, creating a file in `C:\ProgramData\VITechnologies\ecosystem\plugins` fails with access denied.
 5. Run the kit a second time. Check that the exit code is the same and that the three files have the same bytes and the same
    modification times: the rerun is idempotent.
 

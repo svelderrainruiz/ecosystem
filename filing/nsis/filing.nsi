@@ -58,12 +58,15 @@ Function un.onInit
 FunctionEnd
 
 Function ReadPython
+  ; Preserves $0, which the caller may hold (the bootstrap's exit code).
+  Push $0
   StrCpy $Python ""
   ReadRegStr $0 HKLM "${PYTHON_KEY}" "ExecutablePath"
   ${If} $0 != ""
   ${AndIf} ${FileExists} "$0"
     StrCpy $Python "$0"
   ${EndIf}
+  Pop $0
 FunctionEnd
 
 Section "Install"
@@ -73,6 +76,7 @@ Section "Install"
   SetOutPath "$INSTDIR\filing"
   File "${PKG}\__init__.py"
   File "${PKG}\__main__.py"
+  File "${PKG}\acl.py"
   File "${PKG}\detect.py"
   File "${PKG}\provision.py"
   File "${PKG}\run.py"
@@ -96,14 +100,14 @@ Section "Install"
   ${If} $Python == ""
     DetailPrint "Installing the pinned Python 3.14 for all users (size and sha256 checked first)"
     nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\bootstrap-python.ps1" -Pins "$INSTDIR\filing\pins.json" -Work "$PLUGINSDIR\work"'
-    Pop $0
+    Pop $1
     Call ReadPython
-    ${If} $0 == 44
+    ${If} $1 == 44
       DetailPrint "The Python installer did not finish in time and was ended (bootstrap exit 44)."
     ${EndIf}
-    ${If} $0 != 0
+    ${If} $1 != 0
     ${OrIf} $Python == ""
-      DetailPrint "Python 3.14 is not available (bootstrap exit $0): no receipt, filing.json or inventory was written."
+      DetailPrint "Python 3.14 is not available (bootstrap exit $1): no receipt, filing.json or inventory was written."
       SetErrorLevel 4
       Abort "Python 3.14 could not be installed."
     ${EndIf}

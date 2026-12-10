@@ -36,8 +36,7 @@ _LICENCE_SHAPE = re.compile(r"\b[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}\b")
 _SERIAL_SHAPE = re.compile(r"\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{10,}\b")
 _NI_SERIAL_SHAPE = re.compile(r"\b[A-Z]\d{2}[A-Z]\d{5}\b")
 _SERIAL_VALUE_NAMES = {"serialno", "serialnumber", "serial", "productkey", "licensekey"}
-_NOT_PEOPLE = {"public", "default", "default user", "all users", "systemprofile", "localservice", "networkservice", "administrator",
-               "defaultapppool"}
+_NOT_PEOPLE = {"public", "default", "default user", "all users", "systemprofile", "localservice", "networkservice", "defaultapppool"}
 # Receipt values the kit itself writes (schema names, states, reason codes, pinned ids): user names are not looked for in them, so a
 # short account name such as "pro" cannot turn "vipm-not-pro" into nonsense. Shapes and profile paths are still removed everywhere.
 KIT_OWNED_KEYS = frozenset({"schema", "state", "reason", "refusalReasons", "capabilities", "steps", "kit", "source", "id", "name",

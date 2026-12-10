@@ -13,7 +13,7 @@ import time
 import unittest
 from pathlib import Path
 
-from filing import __main__ as cli, detect, provision, sbom
+from filing import __main__ as cli, acl, detect, provision, sbom
 from filing.run import Result, child_env, run_bounded
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -159,8 +159,20 @@ class World:
         self.run = Runner(rules)
         self.reg = reg or registry()
         self.m = provision.Machine(run=self.run, registry=self.reg, which=lambda name: None, exists=self.files.__contains__,
-                                   environ=dict(ENV), fetch=self._fetch)
+                                   environ=dict(ENV), fetch=self._fetch, trust=self._trust, secure=self._secure)
         self.fetched = []
+        self.untrusted = {}
+        self.secured = []
+        self.secure_ok = True
+
+    def _trust(self, run, path, recursive, environ):
+        self.trust_checks = getattr(self, "trust_checks", []) + [(path, recursive)]
+        name = Path(path).name if Path(path).name != ".git" else Path(path).parent.name
+        return self.untrusted.get(name)
+
+    def _secure(self, run, path, environ):
+        self.secured.append(path)
+        return self.secure_ok
 
     def _path(self, argv):
         return argv[argv.index("-C") + 1]
@@ -408,6 +420,8 @@ class Inventory(unittest.TestCase):
         reg = registry({
             (64, f"{PROFILES}\\S-1-5-21-1-1003"): {"ProfileImagePath": "D:\\Profiles\\kw"},
             (64, f"{PROFILES}\\S-1-5-21-1-1004"): {"ProfileImagePath": "%SystemDrive%\\Homes\\Al"},
+            (64, f"{PROFILES}\\S-1-5-21-1-500"): {"ProfileImagePath": "E:\\Admins\\Administrator"},
+            (64, f"{UNINSTALL}\\Adm"): {"DisplayName": "Tool for Administrator (E:\\Admins\\Administrator\\bin)"},
             (64, f"{UNINSTALL}\\Moved"): {"DisplayName": "Moved (D:\\Profiles\\kw\\AppData\\Moved)", "Publisher": "Acme"},
             (64, f"{UNINSTALL}\\Homed"): {"DisplayName": "Homed app", "DisplayVersion": "1 (C:\\Homes\\Al\\bin)"},
             (64, f"{UNINSTALL}\\Short"): {"DisplayName": "Tool for Al", "Publisher": "KW"},
@@ -423,7 +437,7 @@ class Inventory(unittest.TestCase):
         self.assertIn("C:\\Homes\\Al", sbom.profile_paths(reg, env))
         programs = sbom.installed_programs(reg, r)
         text = json.dumps(programs)
-        for leak in ("Profiles\\\\kw\\\\", "Homes", "Al\"", "M12X34567", "m99x99999", "LIC9-7", "KW"):
+        for leak in ("Profiles\\\\kw\\\\", "Homes", "Al\"", "M12X34567", "m99x99999", "LIC9-7", "KW", "Administrator", "Admins"):
             self.assertNotIn(leak, text)
         self.assertIn(("Tool for [redacted]", "", "[redacted]"), programs)
         self.assertIn(("D:\\Profiles\\kwx is someone else", "", ""), programs)
@@ -628,6 +642,43 @@ class Setup(unittest.TestCase):
         self.assertEqual([Path(p).name for p in w.read("filing.json")["pluginsCopies"]], ["actor-framework"])
         self.assertEqual(w.read("receipts/detection.json")["pluginsCopies"][0]["reason"], "local-changes")
 
+    def test_an_existing_copy_that_is_not_admin_only_is_never_run_by_git(self):
+        w = World(self)
+        w.setup()
+        w.untrusted["actor-framework"] = "owner"
+        first = len(w.run.calls)
+        code, _ = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED)
+        self.assertEqual([Path(p).name for p in w.read("filing.json")["pluginsCopies"]], ["labview-icon-editor"])
+        self.assertEqual(w.read("receipts/detection.json")["pluginsCopies"][1]["reason"], "untrusted-owner")
+        git_on_af = [c[0] for c in w.run.calls[first:] if c[0][0] == GIT and any(a.endswith("actor-framework") for a in c[0])]
+        self.assertEqual(git_on_af, [])
+        self.assertIn((str(w.data / "plugins" / "labview-icon-editor" / ".git"), True), w.trust_checks)
+
+    def test_the_programdata_folder_is_made_admin_only_and_an_untrusted_subfolder_stops_the_run(self):
+        w = World(self)
+        self.assertEqual(w.setup()[0], 0)
+        self.assertEqual(w.secured, [str(w.data)])
+        before = w.snapshot()
+        w.untrusted["receipts"] = "writable"
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED)
+        self.assertIn("receipts is not admin-only (writable)", log)
+        self.assertEqual(w.snapshot(), before)
+        fresh = World(self)
+        fresh.secure_ok = False
+        self.assertEqual(fresh.setup()[0], provision.EXIT_STEP_FAILED)
+        self.assertFalse(fresh.data.joinpath("filing.json").exists())
+
+    def test_an_undecodable_output_file_is_regenerated(self):
+        w = World(self)
+        w.setup()
+        (w.data / "filing.json").write_bytes(b"\xff\xfe{\x00}\x00")
+        code, log = w.setup()
+        self.assertEqual(code, 0, log)
+        self.assertIn("wrote: filing.json", log)
+        self.assertEqual(sbom.validate_filing(w.read("filing.json")), [])
+
     def test_without_git_the_copies_are_skipped_and_filing_json_lists_none(self):
         w = World(self, git=False)
         code, log = w.setup()
@@ -693,6 +744,28 @@ class Pins(unittest.TestCase):
                 text = p.read_text(encoding="utf-8")
                 self.assertNotIn("settings.json", text, p.name)
                 self.assertNotRegex(text.replace("never writes that file", ""), r"open\([^)]*machine\.cdx", p.name)
+
+
+class AdminOnly(unittest.TestCase):
+    """INST-REQ-116: the ProgramData folder is made admin-only and an existing folder is trusted only when it is."""
+
+    def test_trust_problem_reads_the_script_s_verdict(self):
+        for result, problem in ((ok("trusted\n"), None), (ok("untrusted: owner\n"), "owner"), (ok("untrusted: writable"), "writable"),
+                                (Result(timed_out=True), "timeout"), (Result(exit_code=1, stdout="boom"), "unreadable"),
+                                (Result(missing=True), "unreadable")):
+            run = Runner([(lambda a: True, result)])
+            self.assertEqual(acl.trust_problem(run, "C:\\D\\x", True, ENV), problem, result)
+        argv, timeout, env = run.calls[0]
+        self.assertEqual((argv[0], timeout), ("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", acl.ACL_TIMEOUT))
+        self.assertEqual((env["FILING_ACL_PATH"], env["FILING_ACL_RECURSE"], env["VIPM_NONINTERACTIVE"]), ("C:\\D\\x", "1", "1"))
+
+    def test_secure_dir_sets_the_owner_then_an_admin_only_acl(self):
+        run = Runner([(lambda a: True, ok())])
+        self.assertTrue(acl.secure_dir(run, "C:\\D", ENV))
+        self.assertEqual([c[0][2:] for c in run.calls],
+                         [["/setowner", "*S-1-5-32-544", "/Q"],
+                          ["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX", "/Q"]])
+        self.assertFalse(acl.secure_dir(Runner([(lambda a: True, Result(exit_code=5))]), "C:\\D", ENV))
 
 
 class NsisScript(unittest.TestCase):

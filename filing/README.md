@@ -32,6 +32,7 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
      script is [nsis/bootstrap-python.ps1](nsis/bootstrap-python.ps1). It does not add Python to PATH. The Python installer gets at most 30 minutes; after that the script ends its process tree and exits 44, and the kit stops.
 3. **Clone the plugins copies.** The kit clones the labview-icon-editor (IE) and actor-framework (AF) copies to
    `%ProgramData%\VITechnologies\ecosystem\plugins\<name>`. Each copy is checked out detached at its pinned commit.
+   - The helper runs elevated, so it first makes `%ProgramData%\VITechnologies\ecosystem` admin-only (owner Administrators; Administrators and SYSTEM full control, Users read and execute). It runs Git on an existing copy only when the copy and its `.git` are owned by Administrators, SYSTEM or TrustedInstaller, grant no other account write access and hold no reparse point; otherwise the copy is left alone and not listed (`untrusted-owner`, `untrusted-writable` and so on). If the `receipts`, `sbom` or `plugins` folder is not admin-only, the run stops before writing anything.
    - If a copy already has local changes (untracked files included) or another origin, the kit leaves it untouched and does not list it.
    - Git is detected, not installed. Without Git no copy is made.
 4. **Write three files** under `%ProgramData%\VITechnologies\ecosystem`. The kit writes a file only when its content changed, so a
