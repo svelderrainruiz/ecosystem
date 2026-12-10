@@ -15,6 +15,7 @@ LABVIEW_CLI_RELATIVE = "National Instruments\\Shared\\LabVIEW CLI\\LabVIEWCLI.ex
 NODE_KEY = "SOFTWARE\\Node.js"
 PYTHON_CORE = "SOFTWARE\\Python\\PythonCore"
 GIT_RELATIVE = ("Git\\cmd\\git.exe",)
+NODE_RELATIVE = ("nodejs\\node.exe",)
 # VS Code's system installer (Inno Setup) always registers under this AppId; the user installer uses another one, in HKCU.
 VSCODE_SYSTEM_KEY = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{EA457B21-F73E-494C-ACAB-524FDE069978}_is1"
 VERSION_TIMEOUT = 30
@@ -81,11 +82,9 @@ def program_roots(environ):
     return roots
 
 
-def find_program(names, relatives, environ, which, exists):
-    for name in names:
-        found = which(name)
-        if found:
-            return found
+def find_program(relatives, environ, exists):
+    """The program in a machine location (Program Files) only. The helper runs elevated, so PATH, which a user can extend with a
+    folder of their own, is never searched."""
     for root in program_roots(environ):
         for rel in relatives:
             path = ntpath.join(root, rel)
@@ -137,8 +136,8 @@ def parse_vipm_about(found, result):
     return out
 
 
-def detect_vipm(run, env, environ, which, exists, timeout):
-    vipm = find_program(("vipm",), VIPM_RELATIVE, environ, which, exists)
+def detect_vipm(run, env, environ, exists, timeout):
+    vipm = find_program(VIPM_RELATIVE, environ, exists)
     result = run([vipm, "--json", "about"], timeout, env=env) if vipm else None
     return parse_vipm_about(vipm, result)
 
@@ -250,12 +249,13 @@ def _tool_version(run, env, exe, args=("--version",)):
     return version, None if version else "unparsable"
 
 
-def find_node(reg, environ, which, exists):
+def find_node(reg, environ, exists):
+    """Node from its machine-wide registration (HKLM, written by the elevated MSI), else from Program Files; never from PATH."""
     v = reg.values(NODE_KEY, 64) or {}
     folder = _str(v.get("InstallPath"))
     if folder and exists(ntpath.join(folder, "node.exe")):
         return ntpath.join(folder, "node.exe")
-    return which("node")
+    return find_program(NODE_RELATIVE, environ, exists)
 
 
 def detect_node(run, env, node, minimum_major):
@@ -281,8 +281,8 @@ def detect_python(run, env, reg, pin, exists):
             "matchesPinnedMinor": bool(version) and version.startswith(pin["registryTag"] + "."), "reason": reason}
 
 
-def find_git(environ, which, exists):
-    return find_program(("git",), GIT_RELATIVE, environ, which, exists)
+def find_git(environ, exists):
+    return find_program(GIT_RELATIVE, environ, exists)
 
 
 def detect_git(run, env, git):

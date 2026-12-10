@@ -14,7 +14,6 @@ import http.client
 import json
 import ntpath
 import os
-import shutil
 import tempfile
 import urllib.request
 from dataclasses import dataclass, field
@@ -99,7 +98,6 @@ class Machine:
     """What the setup touches outside its own files; the tests replace every member."""
     run: object = run_bounded
     registry: object = None
-    which: object = shutil.which
     exists: object = os.path.exists
     isdir: object = os.path.isdir
     environ: dict = field(default_factory=lambda: dict(os.environ))
@@ -153,12 +151,12 @@ def ensure_vscode(m, pins, work, env):
 
 def ensure_node(m, pins, work, env):
     pin = pins["node"]
-    found = detect.detect_node(m.run, env, detect.find_node(m.registry, m.environ, m.which, m.exists), pin["minimumMajor"])
+    found = detect.detect_node(m.run, env, detect.find_node(m.registry, m.environ, m.exists), pin["minimumMajor"])
     if found["meetsMinimum"]:
         return {"state": "present"}, found
     msiexec = ntpath.join(detect.env_get(m.environ, "SystemRoot", "C:\\Windows"), "System32", "msiexec.exe")
     step = _download_and_run(m, pin, work, "node-x64.msi", lambda p: [msiexec, "/i", p, "/qn", "/norestart", "ALLUSERS=1"], env, MSI_OK)
-    found = detect.detect_node(m.run, env, detect.find_node(m.registry, m.environ, m.which, m.exists), pin["minimumMajor"])
+    found = detect.detect_node(m.run, env, detect.find_node(m.registry, m.environ, m.exists), pin["minimumMajor"])
     if step["state"] == "installed" and not found["meetsMinimum"]:
         step = {"state": "failed", "reason": "not-detected-after-install"}
     return step, found
@@ -277,7 +275,7 @@ def capabilities(vipm, labview, probe):
 
 def detect_all(m, pins, env):
     """Detection only (no install): the NI and VIPM part of the receipt."""
-    vipm = detect.detect_vipm(m.run, env, m.environ, m.which, m.exists, pins["vipm"]["timeoutSeconds"])
+    vipm = detect.detect_vipm(m.run, env, m.environ, m.exists, pins["vipm"]["timeoutSeconds"])
     labview, exe, folder = detect.detect_labview(m.registry, pins["labview"], m.exists)
     cli = detect.find_labview_cli(m.environ, m.exists)
     labview["probe"] = detect.probe_labview(m.run, env, exe, folder, cli, pins["labview"]["probe"], m.exists)
@@ -317,7 +315,7 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
     steps["node"], node = ensure_node(m, pins, work, env)
     steps["extension"], extension = ensure_extension(m, pins, code_cli, env)
     python = detect.detect_python(m.run, env, m.registry, pins["python"], m.exists)
-    git_exe = detect.find_git(m.environ, m.which, m.exists)
+    git_exe = detect.find_git(m.environ, m.exists)
     git = detect.detect_git(m.run, env, git_exe)
 
     root = os.path.join(program_data, "plugins")

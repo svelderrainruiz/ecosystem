@@ -10,7 +10,8 @@ labview-benchmark-actor#247 and is not part of this kit. Requirements: INST-REQ-
 The kit runs elevated (HKLM, all users) and does these steps in order:
 
 1. **Detect.** Every external call has a time limit, gets no console input and runs with `VIPM_NONINTERACTIVE=1`, because VIPM can
-   hang after GUI use.
+   hang after GUI use. The helper runs elevated, so VIPM, Git and Node are started only from Program Files or a folder an HKLM key
+   names, never found through PATH.
    - **VIPM.** The kit reads the edition and activation with `vipm --json about`. Community Edition, or no VIPM, is "not Pro".
      Community answers with exit code 6, because `--json` needs Pro. Setting `VIPM_COMMUNITY_EDITION=1` forces Community, which
      is how to test this path.

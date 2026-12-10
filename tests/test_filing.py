@@ -159,7 +159,7 @@ class World:
         ]
         self.run = Runner(rules)
         self.reg = reg or registry()
-        self.m = provision.Machine(run=self.run, registry=self.reg, which=lambda name: None, exists=self.files.__contains__,
+        self.m = provision.Machine(run=self.run, registry=self.reg, exists=self.files.__contains__,
                                    environ=dict(ENV), fetch=self._fetch, trust=self._trust, secure=self._secure)
         self.fetched = []
         self.untrusted = {}
@@ -277,18 +277,23 @@ class VipmDetection(unittest.TestCase):
         for r in (ok("not json"), ok("[]"), ok('{"edition": 3}'), Result(exit_code=1, stderr="crash")):
             self.assertEqual((self.parse(r)["state"], self.parse(r)["pro"]), ("error", False), r)
 
-    def test_vipm_is_found_in_program_files_when_not_on_path(self):
+    def test_vipm_is_found_in_program_files_and_never_on_path(self):
         run = Runner([(exe(VIPM), ok(PRO))])
-        v = detect.detect_vipm(run, child_env(base={}), ENV, lambda n: None, {VIPM}.__contains__, 60)
+        v = detect.detect_vipm(run, child_env(base={}), ENV, {VIPM}.__contains__, 60)
         self.assertEqual(v["state"], "pro")
-        absent = detect.detect_vipm(run, child_env(base={}), ENV, lambda n: None, set().__contains__, 60)
+        planted = "C:\\Users\\jdoe\\bin"
+        on_path = {planted + "\\vipm.exe", planted + "\\git.exe", planted + "\\node.exe"}.__contains__
+        env_ = dict(ENV, PATH=planted)
+        absent = detect.detect_vipm(run, child_env(base={}), env_, on_path, 60)
         self.assertEqual(absent["state"], "absent")
         self.assertEqual(len(run.calls), 1)
+        self.assertIsNone(detect.find_git(env_, on_path))
+        self.assertIsNone(detect.find_node(Registry({}), env_, on_path))
 
     def test_program_files_are_found_from_a_copy_of_os_environ_in_capitals(self):
         upper = {k.upper(): v for k, v in ENV.items()}
         self.assertEqual(detect.find_labview_cli(upper, {CLI}.__contains__), CLI)
-        self.assertEqual(detect.find_program(("vipm",), detect.VIPM_RELATIVE, upper, lambda n: None, {VIPM}.__contains__), VIPM)
+        self.assertEqual(detect.find_program(detect.VIPM_RELATIVE, upper, {VIPM}.__contains__), VIPM)
 
 
 class LabviewDetection(unittest.TestCase):
@@ -359,9 +364,10 @@ class RuntimeDetection(unittest.TestCase):
         self.assertEqual(detect.detect_node(Runner([(exe(NODE), Result(timed_out=True))]), {}, NODE, 24)["reason"], "timeout")
 
     def test_node_is_found_from_its_registry_key(self):
-        self.assertEqual(detect.find_node(registry(), ENV, lambda n: None, {NODE}.__contains__), NODE)
-        self.assertEqual(detect.find_node(Registry({}), ENV, lambda n: "C:\\elsewhere\\node.exe", set().__contains__),
-                         "C:\\elsewhere\\node.exe")
+        self.assertEqual(detect.find_node(registry(), ENV, {NODE}.__contains__), NODE)
+        default = "C:\\Program Files\\nodejs\\node.exe"
+        self.assertEqual(detect.find_node(Registry({}), ENV, {default}.__contains__), default)
+        self.assertIsNone(detect.find_node(Registry({}), ENV, set().__contains__))
 
     def test_python_from_pep_514(self):
         p = detect.detect_python(Runner([(exe(PY), ok("Python 3.14.4\n"))]), {}, registry(), PINS["python"], {PY}.__contains__)
