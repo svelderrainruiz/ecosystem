@@ -237,14 +237,17 @@ def ensure_copy(m, git, copy, path, env):
 
 # --- files ----------------------------------------------------------------------------------------------------------------------------
 
-def write_if_changed(path, text):
-    """Atomic write that leaves the file (and its time stamp) alone when the content is already the same. Returns True if written."""
+def write_if_changed(path, text, trust=None):
+    """Atomic write that leaves the file (and its time stamp) alone when the content is already the same and trust(path) finds no
+    problem; a file that is not admin-only (another owner, a write grant, a reparse point) is replaced by a new one, which takes the
+    admin-only permissions of its folder. Returns True if written."""
     try:
         with open(path, "rb") as f:
-            if f.read() == text.encode("utf-8"):
-                return False
+            same = f.read() == text.encode("utf-8")
     except OSError:
-        pass
+        same = False
+    if same and (trust is None or trust(path) is None):
+        return False
     folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=folder)
@@ -356,7 +359,7 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
     files = (("receipts\\detection.json", receipt), ("filing.json", filing), ("sbom\\inventory.cdx.json", inventory))
     for rel, doc in files:
         path = os.path.join(program_data, *rel.split("\\"))
-        log(f"{'wrote' if write_if_changed(path, sbom.dumps(doc)) else 'unchanged'}: {rel}")
+        log(f"{'wrote' if write_if_changed(path, sbom.dumps(doc), lambda p: _trust(m, p)) else 'unchanged'}: {rel}")
     caps = receipt["capabilities"]
     log("filing prerequisites met" if caps["prerequisitesMet"] else f"filing will be refused: {', '.join(caps['refusalReasons'])}")
     failed = [k for k, v in steps.items() if v["state"] == "failed"]

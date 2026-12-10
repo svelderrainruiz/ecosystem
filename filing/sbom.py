@@ -27,9 +27,10 @@ COMPONENT_TYPES = frozenset({"application", "framework", "library", "container",
 SERIAL = re.compile(r"urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 NAMESPACE = uuid.UUID("6f1d3c52-9d0e-4c1b-8a51-0f0a6a2f1060")
 REDACTED = "[redacted]"
-_PROFILE_PATH = re.compile(r"(?i)(?:\b[a-z]:)?\\(?:users|documents and settings)\\[^\"\r\n;,|<>]*")
+# Either separator, mixed ones included; a forward-slash path needs its drive letter, so a URL such as https://x/users/ is kept.
+_PROFILE_PATH = re.compile(r"(?i)(?:(?:\b[a-z]:)?\\|\b[a-z]:/)(?:users|documents and settings)[\\/][^\"\r\n;,|<>]*")
 _PROFILE_VAR = re.compile(r"(?i)%(?:userprofile|homepath|appdata|localappdata|username)%[^\"\r\n;,|<>]*")
-_PATH_TAIL = r"(?![^\\\"\r\n;,|<>\s)])[^\"\r\n;,|<>]*"
+_PATH_TAIL = r"(?![^\\/\"\r\n;,|<>\s)])[^\"\r\n;,|<>]*"
 # The licence-key shape of installer/log.py, a long token of capitals and digits (a serial number or product key) and the NI serial
 # number shape (a letter, two digits, a letter and five digits, as in M12X34567).
 _LICENCE_SHAPE = re.compile(r"\b[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}\b")
@@ -43,6 +44,12 @@ KIT_OWNED_KEYS = frozenset({"schema", "state", "reason", "refusalReasons", "capa
                             "commit", "key", "bitness", "expected", "inputs", "label"})
 
 
+def _loose(text):
+    """A pattern for text that matches either path separator and any run of whitespace where text has one."""
+    return "".join(r"[\\/]" if part in ("\\", "/") else r"\s+" if part.isspace() else re.escape(part)
+                   for part in re.split(r"(\s+|[\\/])", text) if part)
+
+
 class Redactor:
     """Removes user-profile paths (under Users and every profile folder of the machine, relocated ones included), licence-key and
     serial shapes, the machine's recorded serial values, and the given user names (whole words, any case, any length)."""
@@ -50,10 +57,10 @@ class Redactor:
     def __init__(self, user_names=(), profile_paths=(), secrets=()):
         names = sorted({n.strip() for n in user_names if isinstance(n, str) and n.strip() and n.strip().casefold() not in _NOT_PEOPLE},
                        key=len, reverse=True)
-        self._names = re.compile(r"(?i)(?<!\w)(?:%s)(?!\w)" % "|".join(re.escape(n) for n in names)) if names else None
-        paths = sorted({p.strip().rstrip("\\") for p in profile_paths if isinstance(p, str) and len(p.strip().rstrip("\\")) > 3},
+        self._names = re.compile(r"(?i)(?<!\w)(?:%s)(?!\w)" % "|".join(_loose(n) for n in names)) if names else None
+        paths = sorted({p.strip().rstrip("\\/") for p in profile_paths if isinstance(p, str) and len(p.strip().rstrip("\\/")) > 3},
                        key=len, reverse=True)
-        self._paths = re.compile(r"(?i)(?:%s)%s" % ("|".join(re.escape(p) for p in paths), _PATH_TAIL)) if paths else None
+        self._paths = re.compile(r"(?i)(?:%s)%s" % ("|".join(_loose(p) for p in paths), _PATH_TAIL)) if paths else None
         values = sorted({s.strip() for s in secrets if isinstance(s, str) and len(s.strip()) >= 4}, key=len, reverse=True)
         self._secrets = re.compile(r"(?i)(?:%s)" % "|".join(re.escape(s) for s in values)) if values else None
 
@@ -167,7 +174,8 @@ def installed_programs(reg, redact):
                 continue
             if v.get("SystemComponent") == 1 or v.get("ParentKeyName") or v.get("ReleaseType") in ("Update", "Hotfix", "Security Update"):
                 continue
-            fields = [redact(" ".join(x.split())) if isinstance(x, str) else "" for x in (name, v.get("DisplayVersion"), v.get("Publisher"))]
+            # Redacted before whitespace is collapsed, so a recorded name or path is matched as the machine wrote it.
+            fields = [redact(" ".join(redact(x).split())) if isinstance(x, str) else "" for x in (name, v.get("DisplayVersion"), v.get("Publisher"))]
             seen.add(tuple(fields))
     return sorted(seen, key=lambda e: (tuple(s.casefold() for s in e), e))
 

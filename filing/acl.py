@@ -50,10 +50,11 @@ function Get-Problem($i, $mask, $inheritOnlyToo) {
 
 _TRUST_SCRIPT = _PRELUDE + r"""
 try {
-    $root = New-Object IO.DirectoryInfo $env:FILING_ACL_PATH
+    $p = $env:FILING_ACL_PATH
+    $root = if ([IO.File]::Exists($p)) { New-Object IO.FileInfo $p } else { New-Object IO.DirectoryInfo $p }
     if (-not $root.Exists) { 'untrusted: unreadable'; exit 0 }
     $problem = Get-Problem $root $writeMask $true
-    if (-not $problem -and $env:FILING_ACL_RECURSE -eq '1') {
+    if (-not $problem -and $env:FILING_ACL_RECURSE -eq '1' -and $root -is [IO.DirectoryInfo]) {
         foreach ($i in $root.EnumerateFileSystemInfos('*', [IO.SearchOption]::AllDirectories)) {
             $problem = Get-Problem $i $writeMask $true
             if ($problem) { break }
@@ -125,7 +126,7 @@ def _run_script(run, script, environ, **variables):
 
 
 def trust_problem(run, path, recursive=False, environ=None):
-    """None when path (and, if recursive, everything below it) is admin-only; otherwise a reason code: owner, writable,
+    """None when path (a folder or a file; if recursive, everything below the folder too) is admin-only; otherwise a reason code: owner, writable,
     reparse-point, unreadable or timeout."""
     environ = dict(os.environ) if environ is None else environ
     last, timeout = _run_script(run, _TRUST_SCRIPT, environ, FILING_ACL_PATH=path, FILING_ACL_RECURSE="1" if recursive else "0")

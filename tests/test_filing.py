@@ -445,6 +445,24 @@ class Inventory(unittest.TestCase):
         self.assertEqual(r.inventory_leaks(doc), [])
         self.assertNotEqual(r.inventory_leaks(sbom.build_inventory([], [("Tool for Al", "1", "")], "0.1.0")), [])
 
+    def test_forward_slash_mixed_separator_and_spaced_paths_are_redacted(self):
+        reg = registry({
+            (64, f"{PROFILES}\\S-1-5-21-1-1005"): {"ProfileImagePath": "D:\\Profiles\\Jane  Doe"},
+            (64, f"{UNINSTALL}\\Fwd"): {"DisplayName": "Fwd (C:/Users/jdoe/AppData/Local/Tool)"},
+            (64, f"{UNINSTALL}\\Mixed"): {"DisplayName": "Mixed (c:\\users/jdoe\\bin)"},
+            (64, f"{UNINSTALL}\\Spaced"): {"DisplayName": "Spaced (D:\\Profiles\\Jane  Doe\\bin)", "Publisher": "Jane  Doe"},
+            (64, f"{UNINSTALL}\\Moved"): {"DisplayName": "Moved (D:/Profiles/Jane  Doe/x)"},
+            (64, f"{UNINSTALL}\\Url"): {"DisplayName": "Site", "Publisher": "https://example.com/users/team"},
+        })
+        r = sbom.Redactor.for_machine(reg, ENV)
+        programs = sbom.installed_programs(reg, r)
+        text = json.dumps(programs)
+        for leak in ("jdoe", "AppData", "Jane", "Doe", "Profiles"):
+            self.assertNotIn(leak, text)
+        self.assertIn(("Site", "", "https://example.com/users/team"), programs)
+        self.assertEqual(r("C:/Users/jdoe/AppData/Local/Tool"), "[redacted]")
+        self.assertEqual(r.inventory_leaks(sbom.build_inventory([], [("C:/Users/x/Tool", "", "")], "0.1.0")), ["C:/Users/x/Tool"])
+
     def test_short_account_names_do_not_corrupt_the_kit_s_own_values(self):
         r = sbom.Redactor(["pro", "vcs", "kit"])
         receipt = {"schema": "ecosystem-filing-detection@1", "kit": {"name": sbom.KIT_NAME},
@@ -678,6 +696,15 @@ class Setup(unittest.TestCase):
         self.assertEqual(code, 0, log)
         self.assertIn("wrote: filing.json", log)
         self.assertEqual(sbom.validate_filing(w.read("filing.json")), [])
+
+    def test_an_output_with_the_same_bytes_but_not_admin_only_is_replaced(self):
+        w = World(self)
+        w.setup()
+        w.untrusted["filing.json"] = "owner"
+        code, log = w.setup()
+        self.assertEqual(code, 0, log)
+        self.assertIn("wrote: filing.json", log)
+        self.assertIn("unchanged: sbom\\inventory.cdx.json", log)
 
     def test_without_git_the_copies_are_skipped_and_filing_json_lists_none(self):
         w = World(self, git=False)
