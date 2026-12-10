@@ -35,7 +35,8 @@ and Node installs and the clones.
    - no file named `machine.cdx.json` exists anywhere under `C:\Users`, and VS Code's user `settings.json` is unchanged or absent;
    - `icacls C:\ProgramData\VITechnologies\ecosystem` shows only Administrators and SYSTEM with full control and Users with read
      and execute, and the folder's owner (`(Get-Item C:\ProgramData\VITechnologies\ecosystem).GetAccessControl().Owner`) is
-     Administrators;
+     Administrators, and `(Get-Item C:\ProgramData\VITechnologies\ecosystem).GetAccessControl().AreAccessRulesProtected` is `True`;
+   - when `C:\ProgramData\VITechnologies` was first created by a standard user (or is a junction), the run refuses with `could not be made admin-only (owner)` (or `reparse-point`) and writes nothing;
    - as a standard user, creating a file in `C:\ProgramData\VITechnologies\ecosystem\plugins` fails with access denied.
 5. Run the kit a second time. Check that the exit code is the same and that the three files have the same bytes and the same
    modification times: the rerun is idempotent.

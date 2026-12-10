@@ -290,10 +290,12 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
     env = child_env(base=m.environ)
     git_env = dict(env, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
     os.makedirs(work, exist_ok=True)
-    os.makedirs(program_data, exist_ok=True)
-    if not m.secure(m.run, program_data, m.environ):
-        log("refusing to run: the ProgramData folder could not be made admin-only")
+    # The folder chain is checked and the root made admin-only before anything follows or writes into it.
+    problem = m.secure(m.run, program_data, m.environ)
+    if problem:
+        log(f"refusing to run: the ProgramData folder could not be made admin-only ({problem}); nothing was written")
         return EXIT_STEP_FAILED
+    os.makedirs(program_data, exist_ok=True)
     for sub in ("receipts", "sbom", "plugins"):
         folder = os.path.join(program_data, sub)
         problem = _trust(m, folder) if os.path.isdir(folder) else None

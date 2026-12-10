@@ -172,7 +172,7 @@ class World:
 
     def _secure(self, run, path, environ):
         self.secured.append(path)
-        return self.secure_ok
+        return None if self.secure_ok else "owner"
 
     def _path(self, argv):
         return argv[argv.index("-C") + 1]
@@ -759,13 +759,14 @@ class AdminOnly(unittest.TestCase):
         self.assertEqual((argv[0], timeout), ("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", acl.ACL_TIMEOUT))
         self.assertEqual((env["FILING_ACL_PATH"], env["FILING_ACL_RECURSE"], env["VIPM_NONINTERACTIVE"]), ("C:\\D\\x", "1", "1"))
 
-    def test_secure_dir_sets_the_owner_then_an_admin_only_acl(self):
-        run = Runner([(lambda a: True, ok())])
-        self.assertTrue(acl.secure_dir(run, "C:\\D", ENV))
-        self.assertEqual([c[0][2:] for c in run.calls],
-                         [["/setowner", "*S-1-5-32-544", "/Q"],
-                          ["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX", "/Q"]])
-        self.assertFalse(acl.secure_dir(Runner([(lambda a: True, Result(exit_code=5))]), "C:\\D", ENV))
+    def test_secure_dir_reads_the_script_s_verdict_and_passes_the_programdata_base(self):
+        env_ = dict(ENV, ProgramData="C:\\ProgramData")
+        for result, problem in ((ok("secured\n"), None), (ok("refused: reparse-point\n"), "reparse-point"),
+                                (ok("refused: owner"), "owner"), (Result(timed_out=True), "timeout"), (Result(exit_code=1), "error")):
+            run = Runner([(lambda a: True, result)])
+            self.assertEqual(acl.secure_dir(run, "C:\\ProgramData\\VITechnologies\\ecosystem", env_), problem, result)
+        env = run.calls[0][2]
+        self.assertEqual((env["FILING_ACL_BASE"], env["FILING_ACL_PATH"]), ("C:\\ProgramData", "C:\\ProgramData\\VITechnologies\\ecosystem"))
 
 
 class NsisScript(unittest.TestCase):
