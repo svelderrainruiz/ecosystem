@@ -91,4 +91,15 @@ Links: R1 is the issue body [#36](https://github.com/svelderrainruiz/ecosystem-c
 |----|----------|-----|---------------|------|
 | D17 | D1 stands: every versioned release carries `installer.exe` and its expected fingerprint (SHA-256 in `SHA256SUMS`). Partners still build from source, and a partner counts as calibrated only when their own build reproduces the published fingerprint (ecosystem-control#483 PO4). | Decided, 2026-12-01 14:16:08 (Amsterdam) | "d1_stands" | Amends D-R1-2, D-R2-6 and INST-REQ-068. |
 
-Count: 5 + 7 + 6 + 9 + 9 + 13 + 1 = 50 decisions.
+Count: 5 + 7 + 6 + 9 + 9 + 13 + 1 + 4 = 54 decisions.
+
+## Filing kit decisions (ecosystem#106)
+
+The operator's answers of 2026-12-10 and the agent's design comment of the same day, which reconciles the filing kit with the LBA change that rebuilds the machine SBOM at every capture Start. The LBA side is labview-benchmark-actor#247.
+
+| Id | Decision | Who | Quote or note | Flag |
+|----|----------|-----|---------------|------|
+| D-F1 | Filing targets LabVIEW 2025 Q3 (64-bit), and the filing kit installs per machine (HKLM, administrator). | Decided, 2026-12-10 19:22 (Amsterdam) | "LabVIEW 2025 Q3 (64-bit)"; "per-machine (HKLM, admin)" | |
+| D-F2 | The kit installs or clones VS Code, the LBA extension from the Marketplace, Node 24 or later, Python under the ecosystem's Python and Node contract, and the IE and AF plugins copies at pinned commits. NI products are detected, never installed. | Decided, 2026-12-10 (Amsterdam) | The install list as relayed in the implementation brief for ecosystem#106. | |
+| D-F3 | The kit writes subjects 2 to 4 of the machine SBOM to a separate machine-wide inventory, which LBA merges into its own per-user machine SBOM at every capture Start, and never writes that file or VS Code user settings. It lists the plugins copies in `filing.json` (`ecosystem-filing@1`) and records VIPM, LabVIEW and the runtimes in a detection receipt with no serials and no user names. | Agent design, 2026-12-10 (Amsterdam) | Design comment on ecosystem#106. | |
+| D-F4 | Without VIPM Pro or without NI software, the receipt says so and the kit still completes; LBA then records the SBOM as absent and refuses filing. | Agent design, 2026-12-10 (Amsterdam) | Design comment on ecosystem#106 (refusal path in Windows Sandbox). | |

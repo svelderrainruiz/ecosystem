@@ -1,0 +1,76 @@
+"""Bounded, non-interactive external calls for the filing kit (ecosystem#106).
+
+Every call has a timeout, gets no standard input and writes its output to files, not pipes: a child that leaves a grandchild holding
+the output open (VIPM can hang after GUI use) cannot block the kit past its timeout. On a timeout the whole process tree is ended.
+"""
+import os
+import subprocess
+import tempfile
+from dataclasses import dataclass
+
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+KILL_TIMEOUT = 30
+
+
+@dataclass(frozen=True)
+class Result:
+    """One call's outcome. `exit_code` is None when the program is missing, could not start or timed out."""
+    exit_code: object = None
+    stdout: str = ""
+    stderr: str = ""
+    timed_out: bool = False
+    missing: bool = False
+    error: str = ""
+
+    @property
+    def ok(self):
+        return self.exit_code == 0 and not self.timed_out
+
+
+def child_env(extra=None, base=None):
+    """The caller's environment plus `extra`; VIPM_NONINTERACTIVE=1 is always set, so VIPM never waits for a dialog."""
+    env = dict(os.environ if base is None else base)
+    env.update(extra or {})
+    env["VIPM_NONINTERACTIVE"] = "1"
+    return env
+
+
+def _kill_tree(proc):
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=KILL_TIMEOUT, creationflags=NO_WINDOW, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(KILL_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _read(f):
+    f.seek(0)
+    return f.read().decode("utf-8", errors="replace")
+
+
+def run_bounded(argv, timeout, env=None, cwd=None):
+    """Run argv with no console input and return a Result within about `timeout` seconds (plus the time to end the tree)."""
+    with tempfile.TemporaryDirectory(prefix="filing-run-", ignore_cleanup_errors=True) as tmp:
+        with open(os.path.join(tmp, "out"), "w+b") as out, open(os.path.join(tmp, "err"), "w+b") as err:
+            try:
+                proc = subprocess.Popen(list(argv), stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env, cwd=cwd,
+                                        creationflags=NO_WINDOW)
+            except FileNotFoundError:
+                return Result(missing=True)
+            except OSError as e:
+                return Result(error=type(e).__name__)
+            try:
+                code = proc.wait(timeout)
+            except subprocess.TimeoutExpired:
+                _kill_tree(proc)
+                return Result(timed_out=True, stdout=_read(out), stderr=_read(err))
+            return Result(exit_code=code, stdout=_read(out), stderr=_read(err))

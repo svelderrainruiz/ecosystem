@@ -1,0 +1,58 @@
+{
+  "schema": "ecosystem-filing-pins@1",
+  "note": "Pinned inputs of the filing setup kit (ecosystem#106). Every download is checked against its size and sha256 before it runs; NI products are never installed, only detected. Hashes: python.org's release-file API, nodejs.org's SHASUMS256.txt and the VS Code update API, read on 2026-12-10.",
+  "labview": {
+    "label": "2025 Q3 64-bit",
+    "registryKey": "25.0",
+    "versionPrefix": "25.3.",
+    "probe": {
+      "inputs": [20, 22],
+      "expected": 42,
+      "timeoutSeconds": 300,
+      "portNumber": 3363,
+      "viCandidates": [
+        {"base": "cli", "path": "Examples\\AddTwoNumbers\\AddTwoNumbers.vi"},
+        {"base": "labview", "path": "examples\\AddTwoNumbers\\AddTwoNumbers.vi"}
+      ]
+    }
+  },
+  "vipm": {
+    "timeoutSeconds": 60
+  },
+  "python": {
+    "version": "3.14.4",
+    "registryTag": "3.14",
+    "url": "https://www.python.org/ftp/python/3.14.4/python-3.14.4-amd64.exe",
+    "size": 30310128,
+    "sha256": "b571567bd11ea98fd7a2cf85791d2c8557a63b1e04e9d1dae665a275cac87f1b"
+  },
+  "node": {
+    "version": "24.24.0",
+    "minimumMajor": 24,
+    "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-x64.msi",
+    "size": 33484800,
+    "sha256": "50f26ad6f4edf20c2e85800d344addc9c8173b174c2920cb926d4514282622c6"
+  },
+  "vscode": {
+    "version": "1.150.0",
+    "url": "https://vscode.download.prss.microsoft.com/dbazure/download/stable/c1c08d4bc39acf595a956a93846b9cd257d466af/VSCodeSetup-x64-1.150.0.exe",
+    "size": 260069600,
+    "sha256": "5a1c2d31bb091e879e107c948893d541a474b7ddb068f2248488ce54a3b31b68"
+  },
+  "extension": {
+    "id": "svelderrainruiz.labview-benchmark-actor",
+    "source": "marketplace"
+  },
+  "pluginsCopies": [
+    {
+      "name": "labview-icon-editor",
+      "url": "https://github.com/labview-benchmark-actor-plugins/labview-icon-editor.git",
+      "commit": "3cf87f0498abbd07a9482e293ba5489a7d41c239"
+    },
+    {
+      "name": "actor-framework",
+      "url": "https://github.com/labview-benchmark-actor-plugins/actor-framework.git",
+      "commit": "1fe583c21d1cad96da6049082abb0d39d7efa408"
+    }
+  ]
+}

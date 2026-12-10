@@ -17,7 +17,7 @@ Specification only (issue #48). No installer code, no build script and no extens
 | [syrs.md](./syrs.md) | System requirements `SYS-REQ-NNN` of the ecosystem as a whole (ecosystem-control#480): members, hosts and CI, releases, site, personas, zero-overage goal; `CodeRef` traces to `INST-REQ`. Draft. |
 | [diadem-adoption.md](./diadem-adoption.md) | Program record of the DIAdem adoption (grant G25): the requirements snapshot, the API confidence levels L0 to L4, and the release order; section 12 of the SyRS. Proposed. |
 | [api-surface.csv](../requirements/api-surface.csv) | The API surface of this repository: one row per public command-line element of the concentrator, its installer and the Ecosystem Runner installer, traced only to rows of [syrs.md](./syrs.md); an element with no supported trace stays untraced. Checked by `python -m tools.requirements_snapshot --check-surface docs/requirements/api-surface.csv docs/installer-spec/syrs.md`. |
-| [decisions.md](./decisions.md) | Decision register `D-R<round>-<n>` plus D17 from ecosystem-control#480, with the changes between rounds flagged. |
+| [decisions.md](./decisions.md) | Decision register `D-R<round>-<n>` plus D17 from ecosystem-control#480 and D-F1 to D-F4 of the filing kit (ecosystem#106), with the changes between rounds flagged. |
 | [srs.md](./srs.md) | Requirements `INST-REQ-NNN`: one testable sentence, rationale, priority, method, test case. |
 | [architecture.md](./architecture.md) | Context, building blocks, install flow with the elevation moment, trust chain, data boundary, update, rollback, repair and uninstall flows, the extension's role. |
 | [test-plan.md](./test-plan.md) | Levels, what each environment can and cannot prove, test cases `INST-TC-NNN`. |
@@ -61,6 +61,7 @@ Private until the operator publishes it. The folder holds no secrets, hosts, cus
 
 | Date | Change |
 |------|--------|
+| 2026-12-10 | Filing kit (ecosystem#106, installer side; the LBA side is labview-benchmark-actor#247): section 8 of the SRS, INST-REQ-109 to 123 with INST-TC-065 to 077, decisions D-F1 to D-F4 and block ARCH-16, specified only; 123 requirements, 77 test cases, 54 decisions. The host-free cases run in `tests/test_filing.py`; the Windows Sandbox and own-PC runs are not done. |
 | 2026-12-08 | Software requirements for SYS-REQ-014, 015, 017 and 049 (ecosystem#100): INST-REQ-105 to 108 with INST-TC-061 to 064, specified only; 108 requirements, 64 test cases. The test plan's count was one short before this change (60 rows, stated 59). |
 | 2026-11-21 | Operator answers folded in (third slice): OQ-002, 006, 007, 008, 009, 010, 011, 012 resolved as D-R6-6 to D-R6-13; 101 requirements, 57 test cases, 49 decisions, 13 open questions resolved and 0 open; repository rules row 101 with INST-TC-057; OQ-010 single-reviewer exposure recorded as AR-3. |
 | 2026-11-21 | Operator answers folded in (second slice): OQ-001, 003, 004, 005, 013 resolved as D-R6-1 to D-R6-5; 100 requirements, 56 test cases, 41 decisions, 8 open questions; GitLab mode rows 091 to 096 tied to INST-REQ-036. |

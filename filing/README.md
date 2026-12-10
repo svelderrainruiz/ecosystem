@@ -1,0 +1,93 @@
+# The filing kit
+
+The filing kit (ecosystem#106) is a per-machine installer that sets up a Windows PC to file LabVIEW benchmark captures with the
+LabVIEW Benchmark Actor (LBA). The LBA side, which reads the files below and refuses filing when a prerequisite is missing, is
+labview-benchmark-actor#247 and is not part of this kit. Requirements: INST-REQ-109 to INST-REQ-118 in
+[docs/installer-spec/srs.md](../docs/installer-spec/srs.md).
+
+## What it does
+
+The kit runs elevated (HKLM, all users) and does these steps in order:
+
+1. **Detect.** Every external call has a time limit, gets no console input and runs with `VIPM_NONINTERACTIVE=1`, because VIPM can
+   hang after GUI use.
+   - **VIPM.** The kit reads the edition and activation with `vipm --json about`. Community Edition, or no VIPM, is "not Pro".
+     Community answers with exit code 6, because `--json` needs Pro. Setting `VIPM_COMMUNITY_EDITION=1` forces Community, which
+     is how to test this path.
+   - **LabVIEW 2025 Q3 64-bit.** The kit reads `HKLM\SOFTWARE\National Instruments\LabVIEW\25.0` in the 64-bit view. LabVIEW
+     counts as present only when `Version` starts with `25.3.` and `LabVIEW.exe` exists. The kit never reads `SerialNo`,
+     `RegisteredOwner` and `RegisteredOrganization` into a result. It keeps `Type` (Pro or Eval) as advisory only.
+   - **LabVIEW activation.** Activation is proven only by a known-answer probe: `LabVIEWCLI -OperationName RunVI` on NI's
+     `AddTwoNumbers.vi` with 20 and 22 must exit 0 and print 42. The probe's state is `passed`, `failed` (timeout, exit-code or
+     wrong-answer) or `not-run`. It is `not-run` when LabVIEW is absent, when LabVIEWCLI is missing, or when no candidate VI
+     exists. The VI candidates are in `pins.json`.
+   - **Runtimes and tools.** The kit also detects Node (24 or later), Python (PEP 514 registry), Git and the system-wide VS Code.
+2. **Install what is missing.** NI products are never installed: they are only detected.
+   - **VS Code.** The kit installs VS Code with its system installer, run silently.
+   - **Node.** The kit installs Node 24 from its MSI, for all users.
+   - **LBA.** The kit installs the LBA extension from the Marketplace with `code --install-extension`.
+   - **Downloads.** Every download is pinned in [pins.json](pins.json) by https URL, size and sha256. The kit deletes a download
+     that does not match its pin and does not run it.
+   - **Python.** Before the helper runs, the NSIS kit installs the pinned Python 3.14 for all users when the machine has none. The
+     script is [nsis/bootstrap-python.ps1](nsis/bootstrap-python.ps1). It does not add Python to PATH.
+3. **Clone the plugins copies.** The kit clones the labview-icon-editor (IE) and actor-framework (AF) copies to
+   `%ProgramData%\VITechnologies\ecosystem\plugins\<name>`. Each copy is checked out detached at its pinned commit.
+   - If a copy already has local changes or another origin, the kit leaves it untouched and does not list it.
+   - Git is detected, not installed. Without Git no copy is made.
+4. **Write three files** under `%ProgramData%\VITechnologies\ecosystem`. The kit writes a file only when its content changed, so a
+   rerun on the same machine is byte-identical and touches nothing.
+
+| File | Content |
+|------|---------|
+| `receipts\detection.json` | Schema `ecosystem-filing-detection@1`. Holds the VIPM edition and activation, the LabVIEW installs, the probe, the Node, Python, Git and VS Code versions, the extension, each step's state, and `capabilities`, with `prerequisitesMet` and `refusalReasons` (`vipm-absent`, `vipm-not-pro`, `labview-absent`, `labview-activation-not-proven`). It holds no serial, installation id, user name, path or time stamp. |
+| `filing.json` | `{ "schema": "ecosystem-filing@1", "pluginsCopies": ["<abs path>", ...], "labview": "2025 Q3 64-bit" }`. It lists only the copies that are ready at their pinned commit. |
+| `sbom\inventory.cdx.json` | CycloneDX 1.5. Subject 2: the plugins copies at their commits (purl and VCS reference). Subject 3: the installed programs of the machine's uninstall registry (name, version and publisher only). Subject 4: this kit (name, version and the sha256 of the exe that ran). It has no time stamp and a serial number derived from its content. |
+
+### Redaction
+
+Before anything is written, the kit removes these values from the inventory and the receipt:
+
+- user-profile paths (`C:\Users\...` and `%USERPROFILE%`-style variables);
+- licence-key and serial-number shapes;
+- the PC's account names, read from the profile list and the current user.
+
+If the inventory still fails its CycloneDX structural check, or would still carry such a value, the kit writes nothing.
+
+### What the kit never writes
+
+The kit never writes LBA's `%LOCALAPPDATA%\...\machine.cdx.json`: LBA rebuilds that file at every capture Start and merges the
+inventory into it. The kit never writes VS Code user settings either.
+
+### The refusal path
+
+Without VIPM Pro, or without LabVIEW 2025 Q3 64-bit:
+
+- the receipt says so in `refusalReasons`;
+- the kit still completes, writes `filing.json` and the inventory, and exits 0;
+- LBA then records the SBOM as absent and refuses filing.
+
+## Exit codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | Every step is ready. This includes the refusal path. |
+| 3 | A step failed: a download, an install, the extension or a copy. The files are still written. Run the kit again to repair. |
+| 4 | The NSIS kit could not install Python 3.14. Nothing was written. |
+| 2 | Bad input: the pins or the arguments. |
+
+## Build, check and run by hand
+
+```
+python -m filing.kit build --out kit-filing\<12-hex commit>
+python -m filing.kit verify kit-filing\<12-hex commit>
+python -m filing detect
+python -m filing validate %ProgramData%\VITechnologies\ecosystem\sbom\inventory.cdx.json
+```
+
+- `python -m filing.kit build` compiles [nsis/filing.nsi](nsis/filing.nsi) with the pinned NSIS 3.10 of `installer/pins.json`.
+- `python -m filing detect` prints the VIPM and LabVIEW detection. It installs and writes nothing.
+- `python -m filing validate` checks a `filing.json` or an inventory.
+- Running the kit again is the repair: it checks every step and rewrites the files from the machine as it is now.
+- Uninstalling removes the kit's program folder and its entry. The ProgramData files and the plugins copies stay.
+
+How to test the kit in Windows Sandbox and on a real laptop: [VM-TEST.md](VM-TEST.md).

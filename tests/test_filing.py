@@ -1,0 +1,689 @@
+"""The filing kit (ecosystem#106, INST-REQ-109 to INST-REQ-123): detection through a fake registry and a fake runner, the receipt,
+filing.json, the machine inventory SBOM and its redaction, the idempotent rerun and the refusal path. Host-free: nothing here runs
+VIPM, LabVIEW, an installer or Git, and nothing is downloaded."""
+import contextlib
+import hashlib
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from filing import __main__ as cli, detect, provision, sbom
+from filing.run import Result, child_env, run_bounded
+
+ROOT = Path(__file__).resolve().parent.parent
+PKG = ROOT / "filing"
+PINS = provision.load_pins(PKG / "pins.json")
+
+LV_KEY = "SOFTWARE\\National Instruments\\LabVIEW"
+LV_DIR = "C:\\Program Files\\National Instruments\\LabVIEW 2025\\"
+CLI = "C:\\Program Files (x86)\\National Instruments\\Shared\\LabVIEW CLI\\LabVIEWCLI.exe"
+VI = "C:\\Program Files (x86)\\National Instruments\\Shared\\LabVIEW CLI\\Examples\\AddTwoNumbers\\AddTwoNumbers.vi"
+VIPM = "C:\\Program Files\\JKI\\VI Package Manager\\support\\vipm.exe"
+CODE_DIR = "C:\\Program Files\\Microsoft VS Code\\"
+CODE = CODE_DIR + "bin\\code.cmd"
+NODE = "C:\\Program Files\\nodejs\\node.exe"
+PY = "C:\\Program Files\\Python314\\python.exe"
+GIT = "C:\\Program Files\\Git\\cmd\\git.exe"
+ENV = {"ProgramW6432": "C:\\Program Files", "ProgramFiles": "C:\\Program Files", "ProgramFiles(x86)": "C:\\Program Files (x86)",
+       "SystemRoot": "C:\\Windows", "USERNAME": "jdoe"}
+PRO = json.dumps({"version": "2026.1.0", "cli_version": "1.4.0", "installation_id": "5f2c-INSTALLATION-ID-a91e",
+                  "edition": "Professional", "valid_activation_code": True, "valid_through": "Perpetual"})
+COMMUNITY_TEXT = "error: The '--json' option requires VIPM Professional Edition. Use --help for details."
+UNINSTALL = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+PROFILES = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList"
+
+
+def registry(over=None):
+    """A machine with LabVIEW 2025 Q3 64-bit, VS Code, Node 24, Python 3.14, two user profiles and a few installed programs."""
+    keys = {
+        (64, f"{LV_KEY}\\25.0"): {"Version": "25.3.6", "VersionString": "2025 Q3 Patch 6", "Path": LV_DIR, "Type": "Eval",
+                                  "SerialNo": "M12X34567", "RegisteredOwner": "Jane Doe", "RegisteredOrganization": "Acme"},
+        (32, f"{LV_KEY}\\24.0"): {"Version": "24.3.1", "VersionString": "2024 Q3", "Path": "C:\\x86\\LabVIEW 2024\\",
+                                  "SerialNo": "M99X99999"},
+        (64, detect.VSCODE_SYSTEM_KEY): {"InstallLocation": CODE_DIR, "DisplayVersion": "1.150.0"},
+        (64, detect.NODE_KEY): {"InstallPath": "C:\\Program Files\\nodejs\\"},
+        (64, f"{detect.PYTHON_CORE}\\3.14\\InstallPath"): {"": "C:\\Program Files\\Python314\\", "ExecutablePath": PY},
+        (64, f"{PROFILES}\\S-1-5-18"): {"ProfileImagePath": "%systemroot%\\system32\\config\\systemprofile"},
+        (64, f"{PROFILES}\\S-1-5-21-1-1001"): {"ProfileImagePath": "C:\\Users\\jdoe"},
+        (64, f"{PROFILES}\\S-1-5-21-1-1002"): {"ProfileImagePath": "C:\\Users\\mrossi"},
+        (64, f"{UNINSTALL}\\Git_is1"): {"DisplayName": "Git", "DisplayVersion": "2.53.0", "Publisher": "The Git Development Community",
+                                        "InstallLocation": "C:\\Program Files\\Git\\"},
+        (64, f"{UNINSTALL}\\{{NI}}"): {"DisplayName": "NI LabVIEW 2025 Q3 (64-bit)", "DisplayVersion": "25.3.6",
+                                       "Publisher": "NI", "SerialNumber": "M12X34567"},
+        (64, f"{UNINSTALL}\\Tool"): {"DisplayName": "Tool for jdoe", "DisplayVersion": "1.0", "Publisher": "Mario Rossi (mrossi)",
+                                     "InstallLocation": "C:\\Users\\jdoe\\AppData\\Local\\Tool"},
+        (64, f"{UNINSTALL}\\Keyed"): {"DisplayName": "Keyed App ABCDE-12345-FGHIJ-67890", "DisplayVersion": "2.0 build X7K9Q2M4P8R1"},
+        (64, f"{UNINSTALL}\\Pathy"): {"DisplayName": "Viewer (C:\\Users\\jdoe\\Viewer)", "Publisher": "Acme"},
+        (64, f"{UNINSTALL}\\Hidden"): {"DisplayName": "Runtime part", "SystemComponent": 1},
+        (64, f"{UNINSTALL}\\KB1"): {"DisplayName": "Update for X", "ParentKeyName": "X"},
+        (64, f"{UNINSTALL}\\NoName"): {"Publisher": "Nobody"},
+        (32, f"{UNINSTALL}\\Git_is1"): {"DisplayName": "Git", "DisplayVersion": "2.53.0", "Publisher": "The Git Development Community"},
+        (32, f"{UNINSTALL}\\Old"): {"DisplayName": "Old  32-bit\tTool", "DisplayVersion": "0.9", "Publisher": "Acme"},
+    }
+    keys.update(over or {})
+    return Registry({k: v for k, v in keys.items() if v is not None})
+
+
+class Registry:
+    """Fake HKLM: {(view, path): values}. Subkeys are derived from the paths; a missing key reads as None or []."""
+
+    def __init__(self, keys):
+        self.keys = keys
+        self.read = []
+
+    def values(self, path, view=64):
+        self.read.append(path)
+        for (v, p), vals in self.keys.items():
+            if v == view and p.casefold() == path.casefold():
+                return dict(vals)
+        return None
+
+    def subkeys(self, path, view=64):
+        prefix = path.casefold() + "\\"
+        names = []
+        for (v, p) in self.keys:
+            if v == view and p.casefold().startswith(prefix):
+                name = p[len(prefix):].split("\\")[0]
+                if name not in names:
+                    names.append(name)
+        return names
+
+
+class Runner:
+    """Fake bounded runner: rules map a test on argv to a Result (or a callable giving one). Records every call and its env."""
+
+    def __init__(self, rules):
+        self.rules = rules
+        self.calls = []
+
+    def __call__(self, argv, timeout, env=None, cwd=None):
+        self.calls.append((list(argv), timeout, env))
+        for match, result in self.rules:
+            if match(argv):
+                return result(argv) if callable(result) else result
+        return Result(missing=True)
+
+
+def ok(out=""):
+    return Result(exit_code=0, stdout=out)
+
+
+def has(*words):
+    return lambda argv: all(w in argv for w in words)
+
+
+def exe(path):
+    return lambda argv: argv[0] == path
+
+
+class World:
+    """A fake machine with a real ProgramData folder. Every external program answers like the laptop's (VIPM Pro, LabVIEW active)."""
+
+    def __init__(self, test, reg=None, vipm=ok(PRO), probe=ok("Result: 42\n"), files=None, extension="1.2.3", git=True):
+        self.tmp = tempfile.TemporaryDirectory()
+        test.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.data = self.root / "ProgramData" / "VITechnologies" / "ecosystem"
+        self.work = self.root / "work"
+        self.files = set(files if files is not None else (VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, CODE, NODE, PY, GIT))
+        if not git:
+            self.files.discard(GIT)
+        self.heads = {}
+        self.dirty = set()
+        self.ext = extension
+        rules = [
+            (exe(VIPM), vipm),
+            (exe(CLI), probe),
+            (exe(NODE), ok("v24.24.0\n")),
+            (exe(PY), ok("Python 3.14.4\n")),
+            (has("clone"), self._clone),
+            (has("remote", "get-url"), lambda a: ok(self._copy(a)["url"] + "\n")),
+            (has("status", "--porcelain"), lambda a: ok(" M x.vi\n" if Path(self._path(a)).name in self.dirty else "")),
+            (has("rev-parse", "HEAD"), lambda a: ok(self.heads.get(self._path(a), "0" * 40) + "\n")),
+            (has("fetch"), ok()),
+            (has("checkout"), self._checkout),
+            (has("--version"), ok("git version 2.53.0.windows.1\n")),
+            (has("--list-extensions"), lambda a: ok(f"ms-python.python@2026.1.0\nsvelderrainruiz.labview-benchmark-actor@{self.ext}\n"
+                                                    if self.ext else "ms-python.python@2026.1.0\n")),
+            (has("--install-extension"), self._install_ext),
+        ]
+        self.run = Runner(rules)
+        self.reg = reg or registry()
+        self.m = provision.Machine(run=self.run, registry=self.reg, which=lambda name: None, exists=self.files.__contains__,
+                                   environ=dict(ENV), fetch=self._fetch)
+        self.fetched = []
+
+    def _path(self, argv):
+        return argv[argv.index("-C") + 1]
+
+    def _copy(self, argv):
+        name = Path(self._path(argv)).name
+        return next(c for c in PINS["pluginsCopies"] if c["name"] == name)
+
+    def _clone(self, argv):
+        os.makedirs(argv[-1])
+        return ok()
+
+    def _checkout(self, argv):
+        self.heads[self._path(argv)] = argv[-1]
+        return ok()
+
+    def _install_ext(self, argv):
+        self.ext = "9.9.9"
+        return ok()
+
+    def _fetch(self, pin, dest):
+        self.fetched.append(pin["url"])
+        return dest
+
+    def setup(self, **kw):
+        out = io.StringIO()
+        code = provision.setup(self.m, PINS, str(self.data), str(self.work), "0.1.0", log=lambda s: out.write(s + "\n"), **kw)
+        return code, out.getvalue()
+
+    def read(self, rel):
+        return json.loads((self.data / rel).read_text(encoding="utf-8"))
+
+    def snapshot(self):
+        return {str(p.relative_to(self.data)): (p.read_bytes(), p.stat().st_mtime_ns) for p in sorted(self.data.rglob("*.json"))}
+
+
+class BoundedRunner(unittest.TestCase):
+    """INST-REQ-109: every external call is bounded, gets no input and runs with VIPM_NONINTERACTIVE=1."""
+
+    def test_a_hanging_child_is_ended_at_its_timeout(self):
+        start = time.monotonic()
+        r = run_bounded([sys.executable, "-c", "import sys, time; print('started', flush=True); time.sleep(60)"], 2)
+        self.assertTrue(r.timed_out)
+        self.assertIsNone(r.exit_code)
+        self.assertFalse(r.ok)
+        self.assertLess(time.monotonic() - start, 40)
+
+    def test_the_child_gets_no_input_and_the_non_interactive_flag(self):
+        code = "import os, sys; print(os.environ.get('VIPM_NONINTERACTIVE')); print(repr(sys.stdin.read()))"
+        r = run_bounded([sys.executable, "-c", code], 60, env=child_env({"VIPM_NONINTERACTIVE": "0"}, base=dict(os.environ)))
+        self.assertEqual((r.exit_code, r.stdout.split()), (0, ["1", "''"]))
+
+    def test_a_missing_program_is_reported_not_raised(self):
+        r = run_bounded([str(ROOT / "no-such-program-here.exe")], 5)
+        self.assertTrue(r.missing)
+        self.assertFalse(r.ok)
+
+    def test_every_detection_call_carries_the_flag_and_a_timeout(self):
+        w = World(self)
+        w.setup()
+        self.assertTrue(w.run.calls)
+        for argv, timeout, env in w.run.calls:
+            self.assertEqual(env["VIPM_NONINTERACTIVE"], "1", argv)
+            self.assertTrue(isinstance(timeout, (int, float)) and 0 < timeout <= 1800, argv)
+        vipm = [c for c in w.run.calls if c[0][0] == VIPM]
+        self.assertEqual([(c[0][1:], c[1]) for c in vipm], [(["--json", "about"], PINS["vipm"]["timeoutSeconds"])])
+
+
+class VipmDetection(unittest.TestCase):
+    """INST-REQ-110: `vipm --json about` gives the edition and activation; Community, absent or a hang is not Pro."""
+
+    def parse(self, result, found=VIPM):
+        return detect.parse_vipm_about(found, result)
+
+    def test_pro_activated(self):
+        v = self.parse(ok(PRO))
+        self.assertEqual((v["state"], v["pro"], v["edition"], v["activated"], v["version"]), ("pro", True, "Professional", True, "2026.1.0"))
+        self.assertNotIn("INSTALLATION", json.dumps(v))
+
+    def test_pro_without_a_valid_activation_is_not_pro(self):
+        v = self.parse(ok(json.dumps({"edition": "Professional", "valid_activation_code": False})))
+        self.assertEqual((v["state"], v["pro"]), ("pro-not-activated", False))
+
+    def test_community_forced_by_the_environment_variable_exits_6(self):
+        v = self.parse(Result(exit_code=6, stderr=COMMUNITY_TEXT))
+        self.assertEqual((v["state"], v["pro"], v["edition"], v["present"]), ("community", False, "Community", True))
+
+    def test_community_in_json(self):
+        self.assertEqual(self.parse(ok(json.dumps({"edition": "Community"})))["state"], "community")
+
+    def test_absent(self):
+        self.assertEqual(self.parse(None, found=None)["state"], "absent")
+        self.assertEqual(self.parse(Result(missing=True))["state"], "absent")
+        self.assertFalse(self.parse(Result(missing=True))["present"])
+
+    def test_a_hang_is_a_timeout_not_pro(self):
+        v = self.parse(Result(timed_out=True, stdout='{"edition": "Profess'))
+        self.assertEqual((v["state"], v["pro"], v["present"]), ("timeout", False, True))
+
+    def test_garbage_or_an_unknown_failure_is_an_error(self):
+        for r in (ok("not json"), ok("[]"), ok('{"edition": 3}'), Result(exit_code=1, stderr="crash")):
+            self.assertEqual((self.parse(r)["state"], self.parse(r)["pro"]), ("error", False), r)
+
+    def test_vipm_is_found_in_program_files_when_not_on_path(self):
+        run = Runner([(exe(VIPM), ok(PRO))])
+        v = detect.detect_vipm(run, child_env(base={}), ENV, lambda n: None, {VIPM}.__contains__, 60)
+        self.assertEqual(v["state"], "pro")
+        absent = detect.detect_vipm(run, child_env(base={}), ENV, lambda n: None, set().__contains__, 60)
+        self.assertEqual(absent["state"], "absent")
+        self.assertEqual(len(run.calls), 1)
+
+    def test_program_files_are_found_from_a_copy_of_os_environ_in_capitals(self):
+        upper = {k.upper(): v for k, v in ENV.items()}
+        self.assertEqual(detect.find_labview_cli(upper, {CLI}.__contains__), CLI)
+        self.assertEqual(detect.find_program(("vipm",), detect.VIPM_RELATIVE, upper, lambda n: None, {VIPM}.__contains__), VIPM)
+
+
+class LabviewDetection(unittest.TestCase):
+    """INST-REQ-111, 112: LabVIEW 2025 Q3 64-bit from the registry; activation only from the 20+22=42 probe."""
+
+    def detect(self, reg, files=(LV_DIR + "LabVIEW.exe",)):
+        return detect.detect_labview(reg, PINS["labview"], set(files).__contains__)
+
+    def test_present_and_no_serial_or_owner_is_read_into_the_result(self):
+        lv, path, folder = self.detect(registry())
+        self.assertEqual((lv["present"], lv["version"], lv["versionString"], lv["typeAdvisory"]), (True, "25.3.6", "2025 Q3 Patch 6", "Eval"))
+        self.assertEqual(path, LV_DIR + "LabVIEW.exe")
+        self.assertEqual([(i["key"], i["bitness"]) for i in lv["installed"]], [("25.0", "64-bit"), ("24.0", "32-bit")])
+        text = json.dumps(lv)
+        for secret in ("M12X34567", "M99X99999", "Jane Doe", "Acme", "Program Files"):
+            self.assertNotIn(secret, text)
+
+    def test_absent_other_release_32_bit_only_and_missing_exe(self):
+        self.assertEqual(self.detect(Registry({}))[0]["reason"], "not-installed")
+        q1 = registry({(64, f"{LV_KEY}\\25.0"): {"Version": "25.1.2", "Path": LV_DIR}})
+        self.assertEqual(self.detect(q1)[0]["reason"], "other-release")
+        only32 = Registry({(32, f"{LV_KEY}\\25.0"): {"Version": "25.3.6", "Path": LV_DIR}})
+        self.assertEqual(self.detect(only32)[0]["reason"], "not-installed")
+        self.assertEqual(self.detect(registry(), files=())[0]["reason"], "labview-exe-missing")
+        for reg in (Registry({}), q1, only32):
+            self.assertFalse(self.detect(reg)[0]["present"])
+
+    def probe(self, result, exe_=LV_DIR + "LabVIEW.exe", cli_=CLI, files=(VI,)):
+        run = Runner([(exe(CLI), result)])
+        return detect.probe_labview(run, {}, exe_, LV_DIR, cli_, PINS["labview"]["probe"], set(files).__contains__), run
+
+    def test_probe_passes_only_on_exit_0_and_42(self):
+        p, run = self.probe(ok("Operation output:\n42\n"))
+        self.assertEqual(p["state"], "passed")
+        argv = run.calls[0][0]
+        self.assertEqual(argv[:5], [CLI, "-OperationName", "RunVI", "-VIPath", VI])
+        self.assertEqual(argv[-2:], ["20", "22"])
+        self.assertEqual(run.calls[0][1], PINS["labview"]["probe"]["timeoutSeconds"])
+
+    def test_probe_failures(self):
+        cases = {"exit-code": Result(exit_code=1, stdout="42"), "timeout": Result(timed_out=True),
+                 "wrong-answer": ok("420 4.2 142"), }
+        for reason, result in cases.items():
+            p, _ = self.probe(result)
+            self.assertEqual((p["state"], p["reason"]), ("failed", reason))
+
+    def test_probe_not_run(self):
+        self.assertEqual(self.probe(ok("42"), exe_=None)[0]["reason"], "labview-absent")
+        self.assertEqual(self.probe(ok("42"), cli_=None)[0]["reason"], "labviewcli-missing")
+        p, run = self.probe(ok("42"), files=())
+        self.assertEqual((p["state"], p["reason"], run.calls), ("not-run", "probe-vi-missing", []))
+
+
+class RuntimeDetection(unittest.TestCase):
+    """INST-REQ-113: Node 24+ and Python versions."""
+
+    def test_node(self):
+        for out, meets in (("v24.24.0\n", True), ("v25.1.0", True), ("v22.12.0", False)):
+            n = detect.detect_node(Runner([(exe(NODE), ok(out))]), {}, NODE, 24)
+            self.assertEqual(n["meetsMinimum"], meets, out)
+        self.assertEqual(detect.detect_node(Runner([]), {}, None, 24)["reason"], "absent")
+        self.assertEqual(detect.detect_node(Runner([(exe(NODE), Result(timed_out=True))]), {}, NODE, 24)["reason"], "timeout")
+
+    def test_node_is_found_from_its_registry_key(self):
+        self.assertEqual(detect.find_node(registry(), ENV, lambda n: None, {NODE}.__contains__), NODE)
+        self.assertEqual(detect.find_node(Registry({}), ENV, lambda n: "C:\\elsewhere\\node.exe", set().__contains__),
+                         "C:\\elsewhere\\node.exe")
+
+    def test_python_from_pep_514(self):
+        p = detect.detect_python(Runner([(exe(PY), ok("Python 3.14.4\n"))]), {}, registry(), PINS["python"], {PY}.__contains__)
+        self.assertEqual((p["present"], p["version"], p["matchesPinnedMinor"], p["registeredTags"]), (True, "3.14.4", True, ["3.14"]))
+        none = detect.detect_python(Runner([]), {}, Registry({}), PINS["python"], set().__contains__)
+        self.assertEqual((none["present"], none["reason"]), (False, "absent"))
+
+
+class FilingJson(unittest.TestCase):
+    """INST-REQ-118: filing.json is exactly schema, pluginsCopies (absolute, distinct) and labview."""
+
+    def test_valid(self):
+        root = "C:\\ProgramData\\VITechnologies\\ecosystem\\plugins\\" if os.name == "nt" else "/var/plugins/"
+        doc = sbom.filing_doc([root + "labview-icon-editor", root + "actor-framework"], "2025 Q3 64-bit")
+        self.assertEqual(sbom.validate_filing(doc, "2025 Q3 64-bit"), [])
+        self.assertEqual(sbom.validate_filing(sbom.filing_doc([], "2025 Q3 64-bit")), [])
+        self.assertEqual(list(doc), ["schema", "pluginsCopies", "labview"])
+
+    def test_invalid(self):
+        good = sbom.filing_doc(["C:\\a" if os.name == "nt" else "/a"], "2025 Q3 64-bit")
+        bad = [dict(good, schema="ecosystem-filing@2"), dict(good, extra=1), dict(good, pluginsCopies="C:\\a"),
+               dict(good, pluginsCopies=["relative\\path"]), dict(good, pluginsCopies=[good["pluginsCopies"][0]] * 2),
+               dict(good, labview=""), [], {k: v for k, v in good.items() if k != "labview"}]
+        for doc in bad:
+            self.assertNotEqual(sbom.validate_filing(doc), [], doc)
+        self.assertNotEqual(sbom.validate_filing(dict(good, labview="2024 Q3 64-bit"), "2025 Q3 64-bit"), [])
+
+
+class Inventory(unittest.TestCase):
+    """INST-REQ-119, 120: CycloneDX 1.5 with subjects 2 to 4, structurally valid, with no serial, user name or profile path."""
+
+    def programs(self):
+        reg = registry()
+        redact = sbom.Redactor(sbom.user_names(reg, ENV))
+        return sbom.installed_programs(reg, redact), redact
+
+    def test_installed_programs_hold_name_version_publisher_only_and_are_redacted(self):
+        programs, _ = self.programs()
+        text = json.dumps(programs)
+        for leak in ("jdoe", "mrossi", "Users", "ABCDE-12345", "X7K9Q2M4P8R1", "M12X34567", "AppData"):
+            self.assertNotIn(leak, text)
+        names = [p[0] for p in programs]
+        self.assertIn("Git", names)
+        self.assertEqual(names.count("Git"), 1)
+        self.assertIn(("NI LabVIEW 2025 Q3 (64-bit)", "25.3.6", "NI"), programs)
+        self.assertIn(("Old 32-bit Tool", "0.9", "Acme"), programs)
+        self.assertIn(("Tool for [redacted]", "1.0", "Mario Rossi ([redacted])"), programs)
+        for hidden in ("Runtime part", "Update for X"):
+            self.assertNotIn(hidden, names)
+
+    def test_user_names_come_from_the_profiles_and_skip_system_ones(self):
+        self.assertEqual(sbom.user_names(registry(), ENV), ["jdoe", "mrossi", "systemprofile"])
+        r = sbom.Redactor(sbom.user_names(registry(), ENV))
+        self.assertEqual(r("systemprofile JDOE C:\\Users\\Public\\x %USERPROFILE%\\y"), "systemprofile [redacted] [redacted]")
+
+    def test_build_and_validate(self):
+        programs, redact = self.programs()
+        doc = sbom.build_inventory(PINS["pluginsCopies"], programs, "0.1.0", "ab" * 32)
+        self.assertEqual(sbom.validate_inventory(doc), [])
+        self.assertEqual(redact.leaks(doc), [])
+        self.assertEqual((doc["bomFormat"], doc["specVersion"], doc["version"]), ("CycloneDX", "1.5", 1))
+        subjects = [next(p["value"] for p in c["properties"] if p["name"] == "ecosystem:subject") for c in doc["components"]]
+        self.assertEqual(subjects, ["2", "2"] + ["3"] * len(programs) + ["4"])
+        ie = doc["components"][0]
+        self.assertEqual(ie["purl"], f"pkg:github/labview-benchmark-actor-plugins/labview-icon-editor@{PINS['pluginsCopies'][0]['commit']}")
+        self.assertEqual(ie["version"], PINS["pluginsCopies"][0]["commit"])
+        kit = doc["components"][-1]
+        self.assertEqual((kit["name"], kit["version"], kit["hashes"]), (sbom.KIT_NAME, "0.1.0", [{"alg": "SHA-256", "content": "ab" * 32}]))
+        self.assertNotIn("timestamp", json.dumps(doc))
+        self.assertEqual(sbom.build_inventory(PINS["pluginsCopies"], programs, "0.1.0", "ab" * 32), doc)
+        self.assertNotEqual(sbom.build_inventory([], programs, "0.1.0")["serialNumber"], doc["serialNumber"])
+
+    def test_the_structural_check_finds_each_fault(self):
+        good = sbom.build_inventory(PINS["pluginsCopies"], [("A", "1", "P")], "0.1.0")
+        faults = {
+            "bomFormat": dict(good, bomFormat="SPDX"),
+            "specVersion": dict(good, specVersion="1.4"),
+            "metadata": dict(good, metadata=[]),
+            "components is not a list": dict(good, components={}),
+            "type": dict(good, components=[{"type": "program", "name": "x"}]),
+            "no name": dict(good, components=[{"type": "application", "name": " "}]),
+            "repeats the bom-ref": dict(good, components=[{"type": "file", "name": "a", "bom-ref": "r"}, {"type": "file", "name": "b", "bom-ref": "r"}]),
+            "serialNumber": dict(good, serialNumber="12"),
+            "version is not": dict(good, version=0),
+        }
+        for words, doc in faults.items():
+            errors = sbom.validate_inventory(doc)
+            self.assertTrue(any(words in e for e in errors), (words, errors))
+        self.assertEqual(sbom.validate_inventory([]), ["the document is not a JSON object"])
+
+
+class Setup(unittest.TestCase):
+    """INST-REQ-114 to 123: the whole setup on a fake machine."""
+
+    def test_full_machine_writes_the_three_files_and_nothing_else(self):
+        w = World(self)
+        code, log = w.setup()
+        self.assertEqual(code, 0, log)
+        files = sorted(str(p.relative_to(w.data)).replace("\\", "/") for p in w.data.rglob("*") if p.is_file())
+        self.assertEqual(files, ["filing.json", "receipts/detection.json", "sbom/inventory.cdx.json"])
+        filing = w.read("filing.json")
+        self.assertEqual(filing["pluginsCopies"], [str(w.data / "plugins" / c["name"]) for c in PINS["pluginsCopies"]])
+        self.assertEqual(sbom.validate_filing(filing, "2025 Q3 64-bit"), [])
+        inv = w.read("sbom/inventory.cdx.json")
+        self.assertEqual(sbom.validate_inventory(inv), [])
+        receipt = w.read("receipts/detection.json")
+        self.assertEqual(receipt["capabilities"], {"vipmPro": True, "labview": True, "labviewActivation": True,
+                                                   "prerequisitesMet": True, "refusalReasons": []})
+        self.assertEqual(receipt["extension"]["version"], "1.2.3")
+        self.assertEqual(w.fetched, [])
+        self.assertNotIn("machine.cdx.json", log)
+
+    def test_no_serial_user_name_or_user_path_reaches_any_file(self):
+        w = World(self)
+        w.setup()
+        for p in w.data.rglob("*.json"):
+            text = p.read_text(encoding="utf-8")
+            for leak in ("jdoe", "mrossi", "M12X34567", "INSTALLATION", "installation_id", "Jane Doe", "ABCDE-12345"):
+                self.assertNotIn(leak, text, p.name)
+            # filing.json holds the copies' paths, which here sit under the test's temporary folder; the other two hold no path.
+            if p.name != "filing.json":
+                self.assertNotIn(":\\\\", text, p.name)
+                self.assertNotIn("Users", text, p.name)
+
+    def test_the_rerun_is_idempotent(self):
+        w = World(self)
+        self.assertEqual(w.setup()[0], 0)
+        before = w.snapshot()
+        first = len(w.run.calls)
+        time.sleep(0.05)
+        code, log = w.setup()
+        self.assertEqual(code, 0)
+        self.assertEqual(w.snapshot(), before)
+        self.assertEqual(log.count("unchanged:"), 3, log)
+        rerun = [c[0] for c in w.run.calls[first:]]
+        self.assertFalse([a for a in rerun if {"clone", "fetch", "checkout", "--install-extension"} & set(a)], rerun)
+
+    def test_a_repair_rewrites_from_the_machine_as_it_is(self):
+        w = World(self)
+        w.setup()
+        (w.data / "filing.json").write_text("{}", encoding="utf-8")
+        w.reg.keys[(64, f"{UNINSTALL}\\New")] = {"DisplayName": "New App", "DisplayVersion": "1"}
+        code, log = w.setup()
+        self.assertEqual(code, 0)
+        self.assertEqual(sbom.validate_filing(w.read("filing.json")), [])
+        self.assertIn("New App", [c["name"] for c in w.read("sbom/inventory.cdx.json")["components"]])
+        self.assertIn("unchanged: receipts\\detection.json", log)
+
+    def test_refusal_path_community_and_no_ni_still_writes_everything_and_exits_0(self):
+        reg = registry({(64, f"{LV_KEY}\\25.0"): None, (32, f"{LV_KEY}\\24.0"): None})
+        w = World(self, reg=reg, vipm=Result(exit_code=6, stderr=COMMUNITY_TEXT))
+        code, log = w.setup()
+        self.assertEqual(code, 0, log)
+        caps = w.read("receipts/detection.json")["capabilities"]
+        self.assertEqual(caps, {"vipmPro": False, "labview": False, "labviewActivation": False, "prerequisitesMet": False,
+                                "refusalReasons": ["vipm-not-pro", "labview-absent"]})
+        self.assertEqual(sbom.validate_filing(w.read("filing.json"), "2025 Q3 64-bit"), [])
+        self.assertEqual(sbom.validate_inventory(w.read("sbom/inventory.cdx.json")), [])
+        self.assertIn("filing will be refused: vipm-not-pro, labview-absent", log)
+        self.assertFalse([c for c in w.run.calls if c[0][0] == CLI])
+
+    def test_refusal_reasons_for_an_absent_vipm_and_an_unproven_activation(self):
+        w = World(self, files={LV_DIR + "LabVIEW.exe", CLI, CODE, NODE, PY, GIT})
+        code, _ = w.setup()
+        self.assertEqual(code, 0)
+        receipt = w.read("receipts/detection.json")
+        self.assertEqual(receipt["capabilities"]["refusalReasons"], ["vipm-absent", "labview-activation-not-proven"])
+        self.assertEqual((receipt["labview"]["probe"]["state"], receipt["labview"]["probe"]["reason"]), ("not-run", "probe-vi-missing"))
+
+    def test_missing_vscode_and_node_are_installed_from_their_pins(self):
+        reg = registry({(64, detect.VSCODE_SYSTEM_KEY): None, (64, detect.NODE_KEY): None})
+        w = World(self, reg=reg, files={VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, PY, GIT}, extension=None)
+
+        def install_code(argv):
+            w.reg.keys[(64, detect.VSCODE_SYSTEM_KEY)] = {"InstallLocation": CODE_DIR, "DisplayVersion": "1.150.0"}
+            w.files.add(CODE)
+            return ok()
+
+        def install_node(argv):
+            w.reg.keys[(64, detect.NODE_KEY)] = {"InstallPath": "C:\\Program Files\\nodejs\\"}
+            w.files.add(NODE)
+            return Result(exit_code=3010)
+
+        w.run.rules[:0] = [(lambda a: a[0].endswith("VSCodeSetup-x64.exe"), install_code), (has("/i"), install_node)]
+        code, log = w.setup()
+        self.assertEqual(code, 0, log)
+        self.assertEqual(w.fetched, [PINS["vscode"]["url"], PINS["node"]["url"]])
+        steps = w.read("receipts/detection.json")["steps"]
+        self.assertEqual({k: v["state"] for k, v in steps.items()},
+                         {"vscode": "installed", "node": "installed", "extension": "installed", "pluginsCopies": "ready"})
+        vscode = next(c[0] for c in w.run.calls if c[0][0].endswith("VSCodeSetup-x64.exe"))
+        self.assertEqual(vscode[1:], list(provision.VSCODE_ARGS))
+        msi = next(c[0] for c in w.run.calls if "/i" in c[0])
+        self.assertEqual((msi[0], msi[3:]), ("C:\\Windows\\System32\\msiexec.exe", ["/qn", "/norestart", "ALLUSERS=1"]))
+
+    def test_a_failed_download_is_a_failed_step_and_the_files_are_still_written(self):
+        reg = registry({(64, detect.NODE_KEY): None})
+        w = World(self, reg=reg, files={VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, PY, GIT, CODE})
+
+        def refuse(pin, dest):
+            raise provision.FetchError("sha256-mismatch")
+        w.m.fetch = refuse
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED)
+        self.assertEqual(w.read("receipts/detection.json")["steps"]["node"], {"state": "failed", "reason": "sha256-mismatch"})
+        self.assertIn("failed steps: node", log)
+        self.assertTrue((w.data / "sbom" / "inventory.cdx.json").is_file())
+
+    def test_a_copy_with_local_changes_is_left_alone_and_not_listed(self):
+        w = World(self)
+        w.setup()
+        w.dirty.add("actor-framework")
+        first = len(w.run.calls)
+        code, _ = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED)
+        filing = w.read("filing.json")
+        self.assertEqual([Path(p).name for p in filing["pluginsCopies"]], ["labview-icon-editor"])
+        self.assertEqual([c["name"] for c in w.read("sbom/inventory.cdx.json")["components"] if c["bom-ref"].startswith("plugins-copy:")],
+                         ["labview-icon-editor"])
+        copies = w.read("receipts/detection.json")["pluginsCopies"]
+        self.assertEqual(copies[1]["reason"], "local-changes")
+        touched = [c[0] for c in w.run.calls[first:] if {"fetch", "checkout"} & set(c[0])]
+        self.assertFalse([a for a in touched if a[a.index("-C") + 1].endswith("actor-framework")], touched)
+
+    def test_without_git_the_copies_are_skipped_and_filing_json_lists_none(self):
+        w = World(self, git=False)
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED)
+        self.assertEqual(w.read("filing.json")["pluginsCopies"], [])
+        self.assertEqual(w.read("receipts/detection.json")["steps"]["pluginsCopies"], {"state": "failed", "reason": "git-missing"})
+
+    def test_git_never_prompts(self):
+        w = World(self)
+        w.setup()
+        for argv, _, env in w.run.calls:
+            if argv[0] == GIT and "--version" not in argv:
+                self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
+                self.assertTrue(argv[2].startswith("safe.directory="))
+
+
+class FetchPinned(unittest.TestCase):
+    """INST-REQ-117: a download is kept only when its size and sha256 equal the pin."""
+
+    class Opener:
+        def __init__(self, body):
+            self.body = body
+
+        def open(self, url, timeout):
+            return io.BytesIO(self.body)
+
+    def test_size_and_hash(self):
+        body = b"x" * 1000
+        pin = {"url": "https://example.invalid/f", "size": 1000, "sha256": hashlib.sha256(body).hexdigest()}
+        with tempfile.TemporaryDirectory() as d:
+            dest = os.path.join(d, "f")
+            self.assertEqual(provision.fetch_pinned(pin, dest, self.Opener(body)), dest)
+            for bad, reason in (({**pin, "size": 999}, "size-mismatch"), ({**pin, "sha256": "0" * 64}, "sha256-mismatch")):
+                with self.assertRaises(provision.FetchError) as e:
+                    provision.fetch_pinned(bad, dest, self.Opener(body))
+                self.assertEqual(str(e.exception), reason)
+                self.assertFalse(os.path.exists(dest))
+            with self.assertRaises(provision.FetchError):
+                provision.fetch_pinned({**pin, "url": "http://example.invalid/f"}, dest, self.Opener(body))
+
+
+class Pins(unittest.TestCase):
+    """INST-REQ-117: every download and copy is pinned."""
+
+    def test_every_download_is_pinned_by_https_url_size_and_sha256(self):
+        for key in ("python", "node", "vscode"):
+            pin = PINS[key]
+            self.assertTrue(pin["url"].startswith("https://"), key)
+            self.assertIsInstance(pin["size"], int)
+            self.assertRegex(pin["sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(PINS["python"]["version"], (ROOT / ".python-version").read_text().strip())
+        self.assertEqual(int(PINS["node"]["version"].split(".")[0]) >= PINS["node"]["minimumMajor"], True)
+
+    def test_the_plugins_copies_are_ie_and_af_at_full_commits(self):
+        self.assertEqual([c["name"] for c in PINS["pluginsCopies"]], ["labview-icon-editor", "actor-framework"])
+        for c in PINS["pluginsCopies"]:
+            self.assertRegex(c["commit"], r"^[0-9a-f]{40}$")
+            self.assertTrue(c["url"].startswith("https://"))
+
+    def test_the_kit_never_names_lba_s_machine_sbom_or_vscode_settings_as_an_output(self):
+        for p in PKG.rglob("*"):
+            if p.suffix in (".py", ".ps1", ".nsi"):
+                text = p.read_text(encoding="utf-8")
+                self.assertNotIn("settings.json", text, p.name)
+                self.assertNotRegex(text.replace("never writes that file", ""), r"open\([^)]*machine\.cdx", p.name)
+
+
+class NsisScript(unittest.TestCase):
+    """INST-REQ-114, 115: the kit is per-machine and ships every module of the helper."""
+
+    def setUp(self):
+        self.nsi = (PKG / "nsis" / "filing.nsi").read_text(encoding="utf-8")
+
+    def test_per_machine_and_every_module_is_shipped(self):
+        self.assertIn("RequestExecutionLevel admin", self.nsi)
+        self.assertIn("SetShellVarContext all", self.nsi)
+        shipped = set(re.findall(r'File "\$\{PKG\}\\([\w.]+)"', self.nsi))
+        modules = {p.name for p in PKG.glob("*.py")} - {"kit.py"}
+        self.assertEqual(modules - shipped, set())
+        self.assertIn("pins.json", shipped)
+
+    def test_the_helper_writes_under_programdata_and_never_installs_ni(self):
+        self.assertIn('--program-data "$APPDATA\\VITechnologies\\ecosystem"', self.nsi)
+        self.assertNotRegex(self.nsi, r"(?i)ni package manager|nipkg")
+
+
+class Cli(unittest.TestCase):
+    def test_the_kit_is_built_from_a_clean_commit_and_verified(self):
+        from concentrator.kit import KitError
+        from filing import kit
+        head = "a1b2c3d4e5f6" + "0" * 28
+
+        def git(argv, cwd):
+            return "" if "status" in argv else head + "\n"
+
+        with tempfile.TemporaryDirectory() as d:
+            out = kit.make_kit(Path(d) / head[:12], builder=lambda repo, exe_: exe_.write_bytes(b"MZ kit"), git=git)
+            self.assertEqual(sorted(p.name for p in out.iterdir()), ["SHA256SUMS", kit.EXE])
+            (out / kit.EXE).write_bytes(b"MZ changed")
+            with self.assertRaises(KitError):
+                kit.verify(out)
+
+    def test_validate(self):
+        with tempfile.TemporaryDirectory() as d:
+            good = Path(d) / "inventory.cdx.json"
+            good.write_text(sbom.dumps(sbom.build_inventory([], [], "0.1.0")), encoding="utf-8")
+            bad = Path(d) / "filing.json"
+            bad.write_text('{"schema": "x"}', encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(cli.main(["validate", str(good)]), 0)
+                self.assertEqual(cli.main(["validate", str(bad)]), 1)
+            self.assertIn("schema", err.getvalue())
+
+    def test_setup_through_the_command_line(self):
+        w = World(self)
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = cli.main(["setup", "--program-data", str(w.data), "--work", str(w.work)], machine=w.m)
+        self.assertEqual(code, 0)
+        self.assertTrue((w.data / "filing.json").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

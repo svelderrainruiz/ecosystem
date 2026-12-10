@@ -1,0 +1,334 @@
+"""The filing setup itself (ecosystem#106): detect, install what is missing, clone the plugins copies, then write the detection receipt,
+filing.json and the machine inventory SBOM under %ProgramData%\\VITechnologies\\ecosystem.
+
+The kit installs VS Code (system installer), Node 24+ (MSI, all users), the LBA extension from the Marketplace and the IE and AF
+plugins copies at their pinned commits; Python is bootstrapped by the NSIS kit before this helper runs. NI products are only detected.
+Without VIPM Pro or without LabVIEW the receipt says so and the kit still writes all three files: LBA then records the SBOM as absent
+and refuses filing. The kit never writes LBA's machine.cdx.json nor VS Code user settings.
+
+Exit codes: 0 when every step is ready (the refusal path included), 3 when a step failed (the files are still written), 2 for bad
+input (pins or arguments).
+"""
+import hashlib
+import json
+import ntpath
+import os
+import shutil
+import tempfile
+import urllib.request
+from dataclasses import dataclass, field
+
+from . import __version__, detect, sbom
+from .run import child_env, run_bounded
+
+RECEIPT_SCHEMA = "ecosystem-filing-detection@1"
+INSTALL_TIMEOUT = 1800
+GIT_TIMEOUT = 600
+CODE_TIMEOUT = 300
+MSI_OK = (0, 3010)
+FETCH_ATTEMPTS = 3
+VSCODE_ARGS = ("/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES", "/MERGETASKS=!runcode")
+EXIT_OK, EXIT_USAGE, EXIT_STEP_FAILED = 0, 2, 3
+
+
+class FetchError(Exception):
+    pass
+
+
+class _HttpsOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.lower().startswith("https://"):
+            raise FetchError("redirect-not-https")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch_pinned(pin, dest, opener=None):
+    """Download pin['url'] to dest and keep it only if its size and sha256 match the pin."""
+    if not pin["url"].lower().startswith("https://"):
+        raise FetchError("url-not-https")
+    opener = opener or urllib.request.build_opener(_HttpsOnly)
+    last = "download-failed"
+    for _ in range(FETCH_ATTEMPTS):
+        digest, size = hashlib.sha256(), 0
+        try:
+            with opener.open(pin["url"], timeout=120) as response, open(dest, "wb") as out:
+                while True:
+                    chunk = response.read(1 << 20)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > pin["size"]:
+                        break
+                    digest.update(chunk)
+                    out.write(chunk)
+        except FetchError:
+            _remove(dest)
+            raise
+        except OSError:
+            _remove(dest)
+            continue
+        if size != pin["size"]:
+            last = "size-mismatch"
+        elif digest.hexdigest() != pin["sha256"].lower():
+            last = "sha256-mismatch"
+        else:
+            return dest
+        _remove(dest)
+    raise FetchError(last)
+
+
+def _remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+@dataclass
+class Machine:
+    """What the setup touches outside its own files; the tests replace every member."""
+    run: object = run_bounded
+    registry: object = None
+    which: object = shutil.which
+    exists: object = os.path.exists
+    isdir: object = os.path.isdir
+    environ: dict = field(default_factory=lambda: dict(os.environ))
+    fetch: object = fetch_pinned
+
+
+def load_pins(path):
+    with open(path, encoding="utf-8") as f:
+        pins = json.load(f)
+    if pins.get("schema") != "ecosystem-filing-pins@1":
+        raise ValueError(f"{path}: schema is not ecosystem-filing-pins@1")
+    for key in ("labview", "vipm", "python", "node", "vscode", "extension", "pluginsCopies"):
+        if key not in pins:
+            raise ValueError(f"{path}: no {key!r}")
+    return pins
+
+
+# --- steps ----------------------------------------------------------------------------------------------------------------------------
+
+def _download_and_run(m, pin, work, name, argv_for, env, ok_codes=(0,)):
+    """Fetch a pinned installer, run it silently; returns a step dict."""
+    dest = ntpath.join(work, name) if os.name == "nt" else os.path.join(work, name)
+    try:
+        m.fetch(pin, dest)
+    except FetchError as e:
+        return {"state": "failed", "reason": str(e)}
+    r = m.run(argv_for(dest), INSTALL_TIMEOUT, env=env)
+    if r.timed_out:
+        return {"state": "failed", "reason": "timeout"}
+    if r.exit_code not in ok_codes:
+        return {"state": "failed", "reason": "exit-code", "exitCode": r.exit_code}
+    return {"state": "installed", "exitCode": r.exit_code}
+
+
+def ensure_vscode(m, pins, work, env):
+    found, cli = detect.detect_vscode(m.registry, m.exists)
+    if cli:
+        return {"state": "present"}, found, cli
+    step = _download_and_run(m, pins["vscode"], work, "VSCodeSetup-x64.exe", lambda p: [p, *VSCODE_ARGS], env)
+    found, cli = detect.detect_vscode(m.registry, m.exists)
+    if step["state"] == "installed" and not cli:
+        step = {"state": "failed", "reason": "not-registered"}
+    return step, found, cli
+
+
+def ensure_node(m, pins, work, env):
+    pin = pins["node"]
+    found = detect.detect_node(m.run, env, detect.find_node(m.registry, m.environ, m.which, m.exists), pin["minimumMajor"])
+    if found["meetsMinimum"]:
+        return {"state": "present"}, found
+    msiexec = ntpath.join(detect.env_get(m.environ, "SystemRoot", "C:\\Windows"), "System32", "msiexec.exe")
+    step = _download_and_run(m, pin, work, "node-x64.msi", lambda p: [msiexec, "/i", p, "/qn", "/norestart", "ALLUSERS=1"], env, MSI_OK)
+    found = detect.detect_node(m.run, env, detect.find_node(m.registry, m.environ, m.which, m.exists), pin["minimumMajor"])
+    if step["state"] == "installed" and not found["meetsMinimum"]:
+        step = {"state": "failed", "reason": "not-detected-after-install"}
+    return step, found
+
+
+def _extension_version(m, cli, ext_id, env):
+    r = m.run([cli, "--list-extensions", "--show-versions"], CODE_TIMEOUT, env=env)
+    if not r.ok:
+        return None
+    for line in r.stdout.splitlines():
+        name, _, version = line.strip().partition("@")
+        if name.casefold() == ext_id.casefold():
+            return version or None
+    return None
+
+
+def ensure_extension(m, pins, cli, env):
+    ext = pins["extension"]
+    out = {"id": ext["id"], "source": ext["source"], "version": None}
+    if not cli:
+        return {"state": "skipped", "reason": "vscode-missing"}, out
+    out["version"] = _extension_version(m, cli, ext["id"], env)
+    if out["version"]:
+        return {"state": "present"}, out
+    r = m.run([cli, "--install-extension", ext["id"], "--force"], CODE_TIMEOUT, env=env)
+    out["version"] = _extension_version(m, cli, ext["id"], env)
+    if r.timed_out:
+        return {"state": "failed", "reason": "timeout"}, out
+    if r.exit_code != 0 or not out["version"]:
+        return {"state": "failed", "reason": "exit-code" if r.exit_code != 0 else "not-listed"}, out
+    return {"state": "installed"}, out
+
+
+def _git(m, git, path, args, env):
+    return m.run([git, "-c", f"safe.directory={path}", "-C", path, *args], GIT_TIMEOUT, env=env)
+
+
+def ensure_copy(m, git, copy, path, env):
+    """Clone or move one plugins copy to its pinned commit (detached). A copy with local changes or another origin is left alone."""
+    if not git:
+        return {"state": "skipped", "reason": "git-missing"}
+    if not m.isdir(path):
+        parent = ntpath.dirname(path) if os.name == "nt" else os.path.dirname(path)
+        r = m.run([git, "-c", f"safe.directory={path}", "-C", parent, "clone", "--no-checkout", copy["url"], path], GIT_TIMEOUT, env=env)
+        if not r.ok:
+            return {"state": "failed", "reason": "timeout" if r.timed_out else "clone-failed"}
+    else:
+        r = _git(m, git, path, ["remote", "get-url", "origin"], env)
+        if not r.ok:
+            return {"state": "failed", "reason": "not-a-copy"}
+        if r.stdout.strip().removesuffix(".git").casefold() != copy["url"].removesuffix(".git").casefold():
+            return {"state": "failed", "reason": "other-origin"}
+        r = _git(m, git, path, ["status", "--porcelain", "--untracked-files=no"], env)
+        if not r.ok:
+            return {"state": "failed", "reason": "status-failed"}
+        if r.stdout.strip():
+            return {"state": "failed", "reason": "local-changes"}
+        r = _git(m, git, path, ["rev-parse", "HEAD"], env)
+        if r.ok and r.stdout.strip() == copy["commit"]:
+            return {"state": "ready", "commit": copy["commit"]}
+        r = _git(m, git, path, ["fetch", "--quiet", "origin", copy["commit"]], env)
+        if not r.ok:
+            return {"state": "failed", "reason": "timeout" if r.timed_out else "fetch-failed"}
+    r = _git(m, git, path, ["checkout", "--quiet", "--detach", copy["commit"]], env)
+    if not r.ok:
+        return {"state": "failed", "reason": "checkout-failed"}
+    r = _git(m, git, path, ["rev-parse", "HEAD"], env)
+    if not r.ok or r.stdout.strip() != copy["commit"]:
+        return {"state": "failed", "reason": "commit-mismatch"}
+    return {"state": "ready", "commit": copy["commit"]}
+
+
+# --- files ----------------------------------------------------------------------------------------------------------------------------
+
+def write_if_changed(path, text):
+    """Atomic write that leaves the file (and its time stamp) alone when the content is already the same. Returns True if written."""
+    try:
+        with open(path, encoding="utf-8", newline="") as f:
+            if f.read() == text:
+                return False
+    except OSError:
+        pass
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        _remove(tmp)
+        raise
+    return True
+
+
+def capabilities(vipm, labview, probe):
+    reasons = []
+    if not vipm["pro"]:
+        reasons.append("vipm-absent" if not vipm["present"] else "vipm-not-pro")
+    if not labview["present"]:
+        reasons.append("labview-absent")
+    elif probe["state"] != "passed":
+        reasons.append("labview-activation-not-proven")
+    return {"vipmPro": vipm["pro"], "labview": labview["present"], "labviewActivation": probe["state"] == "passed",
+            "prerequisitesMet": not reasons, "refusalReasons": reasons}
+
+
+def detect_all(m, pins, env):
+    """Detection only (no install): the NI and VIPM part of the receipt."""
+    vipm = detect.detect_vipm(m.run, env, m.environ, m.which, m.exists, pins["vipm"]["timeoutSeconds"])
+    labview, exe, folder = detect.detect_labview(m.registry, pins["labview"], m.exists)
+    cli = detect.find_labview_cli(m.environ, m.exists)
+    labview["probe"] = detect.probe_labview(m.run, env, exe, folder, cli, pins["labview"]["probe"], m.exists)
+    return vipm, labview
+
+
+def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, log=print):
+    """Run the whole setup; returns the exit code. program_data is %ProgramData%\\VITechnologies\\ecosystem."""
+    env = child_env(base=m.environ)
+    git_env = dict(env, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+    os.makedirs(work, exist_ok=True)
+    steps = {}
+
+    vipm, labview = detect_all(m, pins, env)
+    log(f"VIPM: {vipm['state']}; LabVIEW {pins['labview']['label']}: {'present' if labview['present'] else labview['reason']}; "
+        f"probe: {labview['probe']['state']}")
+
+    steps["vscode"], vscode, code_cli = ensure_vscode(m, pins, work, env)
+    steps["node"], node = ensure_node(m, pins, work, env)
+    steps["extension"], extension = ensure_extension(m, pins, code_cli, env)
+    python = detect.detect_python(m.run, env, m.registry, pins["python"], m.exists)
+    git_exe = detect.find_git(m.environ, m.which, m.exists)
+    git = detect.detect_git(m.run, env, git_exe)
+
+    root = os.path.join(program_data, "plugins")
+    if git["present"]:
+        os.makedirs(root, exist_ok=True)
+    copies, ready = [], []
+    for copy in pins["pluginsCopies"]:
+        path = os.path.join(root, copy["name"])
+        state = ensure_copy(m, git_exe if git["present"] else None, copy, path, git_env)
+        copies.append({"name": copy["name"], "commit": copy["commit"], **{k: v for k, v in state.items() if k != "commit"}})
+        if state["state"] == "ready":
+            ready.append((copy, path))
+        log(f"plugins copy {copy['name']}: {state['state']}{' (' + state['reason'] + ')' if state.get('reason') else ''}")
+    steps["pluginsCopies"] = {"state": "ready"} if len(ready) == len(copies) else \
+        {"state": "failed", "reason": "copies-not-ready" if git["present"] else "git-missing"}
+
+    redact = sbom.Redactor(sbom.user_names(m.registry, m.environ))
+    programs = sbom.installed_programs(m.registry, redact)
+    kit_sha = sha256_file(kit_exe) if kit_exe and os.path.isfile(kit_exe) else None
+    inventory = sbom.build_inventory([c for c, _ in ready], programs, kit_version, kit_sha)
+    filing = sbom.filing_doc([p for _, p in ready], pins["labview"]["label"])
+    receipt = redact.deep({
+        "schema": RECEIPT_SCHEMA,
+        "kit": {"name": sbom.KIT_NAME, "version": kit_version, "sha256": kit_sha},
+        "capabilities": capabilities(vipm, labview, labview["probe"]),
+        "vipm": vipm, "labview": labview, "node": node, "python": python, "git": git, "vscode": vscode, "extension": extension,
+        "pluginsCopies": copies, "steps": steps,
+    })
+
+    errors = sbom.validate_inventory(inventory) + sbom.validate_filing(filing, pins["labview"]["label"])
+    leaks = redact.leaks(inventory)
+    if errors or leaks:
+        # Never write an inventory that fails its own check or would carry a user name, serial or profile path.
+        log(f"refusing to write: {len(errors)} structural problem(s), {len(leaks)} value(s) to redact")
+        for e in errors:
+            log(f"  {e}")
+        return EXIT_STEP_FAILED
+
+    files = (("receipts\\detection.json", receipt), ("filing.json", filing), ("sbom\\inventory.cdx.json", inventory))
+    for rel, doc in files:
+        path = os.path.join(program_data, *rel.split("\\"))
+        log(f"{'wrote' if write_if_changed(path, sbom.dumps(doc)) else 'unchanged'}: {rel}")
+    caps = receipt["capabilities"]
+    log("filing prerequisites met" if caps["prerequisitesMet"] else f"filing will be refused: {', '.join(caps['refusalReasons'])}")
+    failed = [k for k, v in steps.items() if v["state"] == "failed"]
+    if failed:
+        log(f"failed steps: {', '.join(failed)}")
+        return EXIT_STEP_FAILED
+    return EXIT_OK
