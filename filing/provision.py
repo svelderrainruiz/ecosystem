@@ -10,6 +10,7 @@ Exit codes: 0 when every step is ready (the refusal path included), 3 when a ste
 input (pins or arguments).
 """
 import hashlib
+import http.client
 import json
 import ntpath
 import os
@@ -64,7 +65,8 @@ def fetch_pinned(pin, dest, opener=None):
         except FetchError:
             _remove(dest)
             raise
-        except OSError:
+        except (OSError, http.client.HTTPException):
+            # HTTPException covers protocol failures such as a truncated chunked response (IncompleteRead).
             _remove(dest)
             continue
         if size != pin["size"]:

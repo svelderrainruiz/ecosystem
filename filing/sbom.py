@@ -104,7 +104,10 @@ class Redactor:
 
     def inventory_leaks(self, doc):
         """leaks() for the inventory: shapes, serials and profile paths anywhere; user names in the machine-sourced values (the
-        installed programs' name, version and publisher), not in the kit's own identifiers such as 'application' or 'vcs'."""
+        installed programs' name, version and publisher), not in the kit's own identifiers such as 'application' or 'vcs'. A valid
+        serialNumber is the kit's content-derived urn:uuid and is not scanned: its digit groups can look like a licence key."""
+        if isinstance(doc, dict) and isinstance(doc.get("serialNumber"), str) and SERIAL.fullmatch(doc["serialNumber"]):
+            doc = {k: v for k, v in doc.items() if k != "serialNumber"}
         found = self.leaks(doc, names=False)
         for c in doc.get("components", []) if isinstance(doc, dict) else []:
             if isinstance(c, dict) and _subject_of(c) == "3":

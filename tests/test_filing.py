@@ -3,6 +3,7 @@ filing.json, the machine inventory SBOM and its redaction, the idempotent rerun 
 VIPM, LabVIEW, an installer or Git, and nothing is downloaded."""
 import contextlib
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -445,6 +446,13 @@ class Inventory(unittest.TestCase):
         self.assertEqual(r.inventory_leaks(doc), [])
         self.assertNotEqual(r.inventory_leaks(sbom.build_inventory([], [("Tool for Al", "1", "")], "0.1.0")), [])
 
+    def test_the_content_derived_serial_number_is_not_taken_for_a_licence_key(self):
+        doc = sbom.build_inventory([], [("Tool 171", "1.0", "Acme")], "0.1.0")
+        self.assertRegex(doc["serialNumber"], r"\d{4}-\d{4}-\d{4}")
+        r = sbom.Redactor()
+        self.assertEqual(r.inventory_leaks(doc), [])
+        self.assertEqual(r.inventory_leaks(dict(doc, serialNumber="ABCDE-12345-FGHIJ")), ["ABCDE-12345-FGHIJ"])
+
     def test_forward_slash_mixed_separator_and_spaced_paths_are_redacted(self):
         reg = registry({
             (64, f"{PROFILES}\\S-1-5-21-1-1005"): {"ProfileImagePath": "D:\\Profiles\\Jane  Doe"},
@@ -745,6 +753,30 @@ class FetchPinned(unittest.TestCase):
                 self.assertFalse(os.path.exists(dest))
             with self.assertRaises(provision.FetchError):
                 provision.fetch_pinned({**pin, "url": "http://example.invalid/f"}, dest, self.Opener(body))
+
+    def test_a_truncated_response_is_retried_and_cleaned_up(self):
+        body = b"x" * 1000
+        pin = {"url": "https://example.invalid/f", "size": 1000, "sha256": hashlib.sha256(body).hexdigest()}
+
+        class Truncated(io.BytesIO):
+            def read(self, n=-1):
+                raise http.client.IncompleteRead(b"x" * 10, 990)
+
+        class Flaky:
+            calls = 0
+
+            def open(self, url, timeout):
+                Flaky.calls += 1
+                return Truncated() if Flaky.calls == 1 else io.BytesIO(body)
+
+        with tempfile.TemporaryDirectory() as d:
+            dest = os.path.join(d, "f")
+            self.assertEqual(provision.fetch_pinned(pin, dest, Flaky()), dest)
+            self.assertEqual(Flaky.calls, 2)
+            with self.assertRaises(provision.FetchError) as e:
+                provision.fetch_pinned(pin, dest, type("Always", (), {"open": lambda self, url, timeout: Truncated()})())
+            self.assertEqual(str(e.exception), "download-failed")
+            self.assertFalse(os.path.exists(dest))
 
 
 class Pins(unittest.TestCase):
