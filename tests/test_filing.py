@@ -1425,7 +1425,8 @@ class Cli(unittest.TestCase):
             ("labview.versionPrefix", None), ("labview.probe", "AddTwoNumbers"), ("labview.probe.timeoutSeconds", None),
             ("labview.probe.inputs", "20 22"), ("labview.probe.inputs.0", "20"), ("labview.probe.expected", float("nan")),
             ("vipm.timeoutSeconds", 10 ** 400), ("labview.probe.timeoutSeconds", 10 ** 400), ("labview.probe.expected", 10 ** 400),
-            ("labview.probe.inputs.1", -10 ** 400),
+            ("labview.probe.inputs.1", -10 ** 400), ("vipm.timeoutSeconds", 1e308), ("labview.probe.timeoutSeconds", 1e308),
+            ("vipm.timeoutSeconds", provision.MAX_TIME_LIMIT + 0.001), ("labview.probe.timeoutSeconds", 2 ** 32 / 1000 + 0.5),
             ("labview.probe.portNumber", 70000), ("labview.probe.viCandidates", gone),
             ("labview.probe.viCandidates.0.base", "desktop"), ("labview.probe.viCandidates.1.path", gone),
             ("python.registryTag", gone), ("python.registryTag", 3.14),
@@ -1455,6 +1456,15 @@ class Cli(unittest.TestCase):
                     self.assertEqual(err.getvalue().count("\n"), 1, err.getvalue())
                     self.assertIn(f"pins: {pins}: {named} is ", err.getvalue())
                     self.assertEqual((out.getvalue(), w.run.calls, w.data.exists()), ("", [], False))
+
+    def test_a_time_limit_of_exactly_one_day_is_accepted(self):
+        doc = json.loads((PKG / "pins.json").read_text(encoding="utf-8"))
+        doc["vipm"]["timeoutSeconds"] = doc["labview"]["probe"]["timeoutSeconds"] = provision.MAX_TIME_LIMIT
+        with tempfile.TemporaryDirectory() as d:
+            pins = Path(d) / "pins.json"
+            pins.write_text(json.dumps(doc), encoding="utf-8")
+            loaded = provision.load_pins(pins)
+        self.assertEqual((loaded["vipm"]["timeoutSeconds"], loaded["labview"]["probe"]["timeoutSeconds"]), (86400, 86400))
 
     def test_a_document_nested_too_deeply_is_bad_input_not_a_traceback(self):
         w = World(self)

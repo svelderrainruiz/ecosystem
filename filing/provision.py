@@ -190,11 +190,16 @@ def _finite(v):
         return False
 
 
-# Each leaf names what the value must be. A time limit must be positive so that every child process stays bounded (INST-REQ-109).
+# Each leaf names what the value must be. A time limit is a positive number of seconds so that every child process stays bounded
+# (INST-REQ-109), and at most a day: on Windows, Popen.wait passes int(seconds * 1000) to WaitForSingleObject as a 32-bit count of
+# milliseconds, so 2**32 - 1 ms means no limit at all, larger limits wrap (2**32 / 1000 + 0.5 seconds waits half a second) and 1e308
+# raises OverflowError after the child has started.
+MAX_TIME_LIMIT = 86400
+TIME_LIMIT = f"a positive number of seconds up to {MAX_TIME_LIMIT}"
 _KINDS = {
     "a string": lambda v: isinstance(v, str),
     "a number": _finite,
-    "a positive number": lambda v: _finite(v) and v > 0,
+    TIME_LIMIT: lambda v: _finite(v) and 0 < v <= MAX_TIME_LIMIT,
     "a positive integer": lambda v: type(v) is int and v > 0,
     "a port number": lambda v: type(v) is int and 0 < v < 65536,
 }
@@ -204,9 +209,9 @@ _DOWNLOAD = {"url": "a string", "size": "a positive integer", "sha256": "a strin
 # every item matches that item, and a tuple lists the allowed strings.
 PINS_SCHEMA = {
     "labview": {"label": "a string", "registryKey": "a string", "versionPrefix": "a string",
-                "probe": {"inputs": ["a number"], "expected": "a number", "timeoutSeconds": "a positive number",
+                "probe": {"inputs": ["a number"], "expected": "a number", "timeoutSeconds": TIME_LIMIT,
                           "portNumber": "a port number", "viCandidates": [{"base": ("cli", "labview"), "path": "a string"}]}},
-    "vipm": {"timeoutSeconds": "a positive number"},
+    "vipm": {"timeoutSeconds": TIME_LIMIT},
     "python": {"version": "a string", "registryTag": "a string", **_DOWNLOAD},
     "node": {"minimumMajor": "a positive integer", **_DOWNLOAD},
     "vscode": _DOWNLOAD,
