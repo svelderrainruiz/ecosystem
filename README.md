@@ -211,7 +211,7 @@ any drift (SYS-REQ-007).
 ## How a kit is built
 
 On Linux, from a clean checkout of this repository, with Git, a container engine (`docker` or `podman`), `makensis`
-and internet access (the build downloads the pinned NSIS 3.13 ZIP and uses it only when its sha256 equals
+3.11 or later and internet access (the build downloads the pinned NSIS 3.13 ZIP and uses it only when its sha256 equals
 `installer/pins.json`):
 
 ```
@@ -229,8 +229,11 @@ file list is a build input. `installer/README.md` has the details.
 A kit built on Linux compiles with the distribution's makensis (Ubuntu 24.04's is 3.09), because the pinned ZIP's
 `makensis.exe` runs only on Windows; one built on Windows uses the pinned NSIS 3.13 ZIP. So the same commit gives
 different hashes on the two systems; each release states where it was built. NSIS before 3.11 has CVE-2025-43715
-(an installer running as SYSTEM can load a file planted in a pre-created `$PLUGINSDIR`), so build `installer.exe`
-and the filing kit, which run elevated, on Windows; nothing refuses an older host makensis yet (ecosystem#152).
+(an installer running as SYSTEM can load a file planted in a pre-created `$PLUGINSDIR`), so for `installer.exe` and
+the filing kit, which run elevated, the build reads the host's `makensis -VERSION` and refuses a version older than
+3.11, or one it cannot read, with `OutdatedTool` naming what it found (ecosystem#152). Ubuntu 24.04's 3.09 is refused:
+install NSIS 3.11 or later, or build those two on Windows. The concentrator's installer runs per user without
+elevation, outside the CVE's SYSTEM context, so its kit still builds with an older host makensis.
 The Windows build (`installer/BUILD-WINDOWS.md`, `tools/build-windows.ps1`) builds from this repository's own tree: it
 clones this public repository without credentials and builds the branch, tag or commit given by `-Ref` (ecosystem#36).
 

@@ -22,7 +22,7 @@ Priority: M = must, S = should. Method: T = test, I = inspection, D = demonstrat
 
 | Id | Requirement | Decision | Prio | Method | Test |
 |----|-------------|----------|------|--------|------|
-| INST-REQ-007 | The build script shall use the downloaded NSIS 3.13 portable zip only after its sha256 equals the recorded fingerprint. | D-R4-5 | M | T | INST-TC-007 |
+| INST-REQ-007 | The build script shall use the downloaded NSIS 3.13 portable zip only after its sha256 equals the recorded fingerprint. Where the zip's `makensis.exe` cannot run, it shall refuse a host `makensis` older than NSIS 3.11, or one whose version it cannot read, for an installer that runs elevated (`installer.exe`, the filing kit; ecosystem#152). | D-R4-5 | M | T | INST-TC-007 |
 | INST-REQ-008 | The build script shall refuse to use an NSIS zip whose sha256 differs from the recorded one. | D-R4-5 | M | T | INST-TC-007 |
 | INST-REQ-009 | The build script shall check that Git and the container engine are present and report their versions. | D-R4-5 | M | T | INST-TC-008 |
 | INST-REQ-010 | The build script shall, when a required tool is missing, stop and name the tool the user must install himself. | D-R4-5 | M | T | INST-TC-008 |

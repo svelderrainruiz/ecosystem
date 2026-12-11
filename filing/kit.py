@@ -23,7 +23,8 @@ or by an untracked .gitignore that also ignores itself (installer/build/.gitigno
 runs before any check. So build only from a fresh clone that no one else can write to. It uses the same pinned zip, defines, script
 commands and flags as the Runner and concentrator installers, plus -NOCONFIG, so no nsisconf.nsh outside the checkout is read. The
 build installs nothing. The host's Python and git are build inputs too; on a host that is not Windows, the pinned zip is checked but
-the host's makensis compiles (installer/build.py), so that makensis is a build input as well.
+the host's makensis compiles (installer/build.py), so that makensis is a build input as well, and the build refuses one older than
+NSIS 3.11 (CVE-2025-43715; the kit's setup runs elevated, ecosystem#152).
 """
 import argparse
 import hashlib

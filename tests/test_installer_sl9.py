@@ -41,9 +41,68 @@ class Bug1HostMakensis(unittest.TestCase):
     def dl(self, url, dest):
         shutil.copy(self.zip, dest)
 
+    @staticmethod
+    def version(out, rc=0):
+        calls = []
+
+        def run(cmd):
+            calls.append(cmd)
+            return rc, out
+        run.calls = calls
+        return run
+
     def test_linux_uses_host_makensis_when_pinned_exe_cannot_run(self):
-        got = build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux")
+        run = self.version("v3.13\n")
+        got = build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux", run=run)
         self.assertEqual(got, "/usr/bin/makensis")
+        self.assertEqual(run.calls, [["/usr/bin/makensis", "-VERSION"]])
+
+    def test_a_host_makensis_older_than_3_11_is_refused_and_named(self):
+        """ecosystem#152: NSIS before 3.11 has CVE-2025-43715; Ubuntu 24.04 ships 3.09."""
+        for out in ("v3.09-4\n", "v3.10\n", "v2.51\n"):
+            with self.subTest(out=out), self.assertRaises(build.OutdatedTool) as cm:
+                build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux",
+                                 run=self.version(out))
+            self.assertIn(out.strip(), str(cm.exception))
+            self.assertIn("CVE-2025-43715", str(cm.exception))
+
+    def test_a_host_makensis_of_3_11_or_later_is_used(self):
+        for out in ("v3.11\n", "v3.13-1\n", "v4.0\n"):
+            with self.subTest(out=out):
+                got = build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux",
+                                       run=self.version(out))
+                self.assertEqual(got, "/usr/bin/makensis")
+
+    def test_a_host_makensis_whose_version_cannot_be_read_is_refused(self):
+        def broken(cmd):
+            raise OSError("exec format error")
+        for run in (self.version("", rc=0), self.version("v3.13\n", rc=1), self.version("makensis\n"), broken):
+            with self.subTest(run=run), self.assertRaises(build.OutdatedTool) as cm:
+                build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux", run=run)
+            self.assertIn("could not be read", str(cm.exception))
+
+    def test_an_installer_that_runs_per_user_accepts_an_older_host_makensis(self):
+        run = self.version("v3.09-4\n")
+        got = build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux", run=run,
+                               per_machine=False)
+        self.assertEqual(got, "/usr/bin/makensis")
+        self.assertEqual(run.calls, [])
+
+    def test_only_the_concentrator_kit_builds_without_the_floor(self):
+        from concentrator import kit as concentrator_kit
+        from filing import kit as filing_kit
+        seen = {}
+
+        class Stop(Exception):
+            pass
+
+        def fetch(pins, cache, **kwargs):
+            seen[builder] = kwargs.get("per_machine", True)
+            raise Stop
+        for builder in (concentrator_kit, filing_kit):
+            with unittest.mock.patch.object(build, "fetch_nsis", fetch), self.assertRaises(Stop):
+                builder.build_installer(ROOT, self.tmp / "out.exe")
+        self.assertEqual(seen, {concentrator_kit: False, filing_kit: True})
 
     def test_pin_check_still_runs_before_the_host_binary_is_used(self):
         bad = dict(self.pins, nsis=dict(self.pins["nsis"], sha256="0" * 64))
