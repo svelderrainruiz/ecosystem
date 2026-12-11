@@ -1,7 +1,8 @@
 """OPBUILD-2 (#243): the VS Code build task and tools/build-windows.ps1. The real script runs under pwsh with stub git and python
 on a PATH that holds only the stubs, so no real clone, build or network call happens, and no gh is there to sign in with: the build
-uses only this public repository (ecosystem#36). Script tests are skipped when pwsh is absent; the tasks.json and guide checks
-always run."""
+uses only this public repository (ecosystem#36). The stubs are extensionless /bin/sh scripts, so the script tests run only with
+pwsh on a POSIX host: on Windows, pwsh would hand each stub to the "Pick an app" dialog (ecosystem#111). The tasks.json and guide
+checks always run."""
 import json
 import os
 import re
@@ -63,7 +64,7 @@ exit 9
 }
 
 
-@unittest.skipUnless(PWSH, "pwsh absent")
+@unittest.skipUnless(PWSH and os.name == "posix", "needs pwsh on a POSIX host: the stubs are /bin/sh scripts")
 class BuildScriptTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(os.path.realpath(tempfile.mkdtemp()))
