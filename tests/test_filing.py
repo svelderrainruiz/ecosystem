@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -180,7 +181,7 @@ class World:
         return next(c for c in PINS["pluginsCopies"] if c["name"] == name)
 
     def _clone(self, argv):
-        os.makedirs(argv[-1])
+        os.makedirs(os.path.join(argv[-1], ".git"))
         return ok()
 
     def _checkout(self, argv):
@@ -688,7 +689,20 @@ class Setup(unittest.TestCase):
         self.assertEqual(w.read("receipts/detection.json")["pluginsCopies"][1]["reason"], "untrusted-owner")
         git_on_af = [c[0] for c in w.run.calls[first:] if c[0][0] == GIT and any(a.endswith("actor-framework") for a in c[0])]
         self.assertEqual(git_on_af, [])
-        self.assertIn((str(w.data / "plugins" / "labview-icon-editor" / ".git"), True), w.trust_checks)
+        self.assertIn((str(w.data / "plugins" / "labview-icon-editor"), True), w.trust_checks)
+
+    def test_a_copy_whose_git_metadata_points_elsewhere_is_never_run_by_git(self):
+        w = World(self)
+        w.setup()
+        ie, af = (w.data / "plugins" / c["name"] for c in PINS["pluginsCopies"])
+        shutil.rmtree(ie / ".git")
+        (ie / ".git").write_text("gitdir: C:\\Users\\Public\\evil\n", encoding="utf-8")
+        (af / ".git" / "commondir").write_text("C:\\Users\\Public\\evil\n", encoding="utf-8")
+        first = len(w.run.calls)
+        code, _ = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED)
+        self.assertEqual({c["reason"] for c in w.read("receipts/detection.json")["pluginsCopies"]}, {"untrusted-indirect-git"})
+        self.assertFalse([c[0] for c in w.run.calls[first:] if c[0][0] == GIT and "--version" not in c[0]])
 
     def test_the_programdata_folder_is_made_admin_only_and_an_untrusted_subfolder_stops_the_run(self):
         w = World(self)
@@ -760,6 +774,11 @@ class Setup(unittest.TestCase):
         self.assertEqual(code, provision.EXIT_STEP_FAILED)
         self.assertEqual({c["reason"] for c in w.read("receipts/detection.json")["pluginsCopies"]}, {"clone-failed"})
         w.checkout_fails = False
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED)
+        # The repair checked out the pin, but the untracked file survived it: still not the pinned build.
+        self.assertEqual({c["reason"] for c in w.read("receipts/detection.json")["pluginsCopies"]}, {"local-changes"})
+        w.untracked.clear()
         code, log = w.setup()
         self.assertEqual(code, 0, log)
         self.assertEqual(w.read("filing.json")["pluginsCopies"], [str(w.data / "plugins" / c["name"]) for c in PINS["pluginsCopies"]])

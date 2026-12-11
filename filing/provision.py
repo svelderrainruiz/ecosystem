@@ -185,8 +185,15 @@ def ensure_copy(m, git, copy, path, env):
             return {"state": "failed", "reason": "timeout" if r.timed_out else "clone-failed"}
     else:
         # The helper runs elevated: Git config and hooks in a copy a standard user could have planted or changed would run as
-        # administrator, so an existing copy is used only when it and its .git are admin-only (safe.directory below relies on this).
-        problem = _trust(m, path) or _trust(m, os.path.join(path, ".git"), recursive=True)
+        # administrator, so an existing copy is used only when its metadata is its own .git folder (not a .git file or a commondir
+        # pointing elsewhere) and the whole copy, worktree and .git, is admin-only (safe.directory below relies on this). A tracked
+        # file a user can still write would let the accepted pinned build change afterwards.
+        dot_git = os.path.join(path, ".git")
+        if not m.isdir(dot_git):
+            return {"state": "failed", "reason": "untrusted-indirect-git" if m.isfile(dot_git) else "not-a-copy"}
+        if m.isfile(os.path.join(dot_git, "commondir")):
+            return {"state": "failed", "reason": "untrusted-indirect-git"}
+        problem = _trust(m, path, recursive=True)
         if problem:
             return {"state": "failed", "reason": f"untrusted-{problem}"}
         r = _git(m, git, path, ["remote", "get-url", "origin"], env)
@@ -206,6 +213,12 @@ def ensure_copy(m, git, copy, path, env):
             r = _git(m, git, path, ["rev-parse", "HEAD"], env)
             if not r.ok or r.stdout.strip() != copy["commit"]:
                 return {"state": "failed", "reason": "commit-mismatch"}
+            # Files the failed checkout did not own (an extra VI) survive the repair: the copy is ready only when it is clean now.
+            r = _git(m, git, path, ["status", "--porcelain", "--untracked-files=all"], env)
+            if not r.ok:
+                return {"state": "failed", "reason": "status-failed"}
+            if r.stdout.strip():
+                return {"state": "failed", "reason": "local-changes"}
             return {"state": "ready", "commit": copy["commit"]}
         # Untracked files count as local changes too: an extra VI in the copy would otherwise be filed as the pinned commit.
         r = _git(m, git, path, ["status", "--porcelain", "--untracked-files=all"], env)
