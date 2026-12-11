@@ -168,6 +168,8 @@ class Machine:
     trust: object = acl.trust_problem
     secure: object = acl.secure_dir
     remove_tree: object = remove_tree_nofollow
+    # The account name Windows records for a profile's SID, or None (detect.account_name).
+    account_name: object = detect.account_name
 
 
 def _trust(m, path, recursive=False):
@@ -429,7 +431,7 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
     for name in ("vscode", "node", "extension"):
         log(f"{name}: {steps[name]['state']}{' (' + steps[name]['reason'] + ')' if steps[name].get('reason') else ''}")
 
-    redact = sbom.Redactor.for_machine(m.registry, m.environ)
+    redact = sbom.Redactor.for_machine(m.registry, m.environ, m.account_name)
     programs = sbom.installed_programs(m.registry, redact)
     kit_sha = sha256_file(kit_exe) if kit_exe and os.path.isfile(kit_exe) else None
     inventory = sbom.build_inventory([c for c, _ in ready], programs, kit_version, kit_sha)

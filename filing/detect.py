@@ -54,6 +54,42 @@ def known_folders():
     return found
 
 
+def account_name(sid):
+    """The account name Windows records for a SID (LookupAccountSidW), without its domain, or None: off Windows, for a malformed SID,
+    or when Windows cannot map it (a deleted account, or a domain account Windows has no cached name for and cannot ask the domain
+    controller about). For a domain account Windows may ask the domain controller; nothing else leaves the PC."""
+    if os.name != "nt" or not isinstance(sid, str):
+        return None
+    import ctypes
+    from ctypes import wintypes
+    advapi32, kernel32 = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32")
+    convert = advapi32.ConvertStringSidToSidW
+    convert.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p))
+    convert.restype = wintypes.BOOL
+    lookup = advapi32.LookupAccountSidW
+    lookup.argtypes = (wintypes.LPCWSTR, ctypes.c_void_p, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD), wintypes.LPWSTR,
+                       ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(ctypes.c_int))
+    lookup.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    psid = ctypes.c_void_p()
+    if not convert(sid, ctypes.byref(psid)):
+        return None
+    try:
+        size = 257
+        for _ in range(2):
+            name, domain = ctypes.create_unicode_buffer(size), ctypes.create_unicode_buffer(size)
+            name_len, domain_len, use = wintypes.DWORD(size), wintypes.DWORD(size), ctypes.c_int()
+            if lookup(None, psid, name, ctypes.byref(name_len), domain, ctypes.byref(domain_len), ctypes.byref(use)):
+                return name.value or None
+            if ctypes.get_last_error() != 122:  # ERROR_INSUFFICIENT_BUFFER; the lengths now hold the sizes needed
+                return None
+            size = max(size, name_len.value, domain_len.value) + 1
+        return None
+    finally:
+        kernel32.LocalFree(psid)
+
+
 class WinRegistry:
     """Read-only HKLM reader. view 64 is the native view, view 32 is WOW6432Node. A missing key reads as None (values) or [] (subkeys)."""
 
