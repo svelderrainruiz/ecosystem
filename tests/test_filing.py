@@ -1239,6 +1239,8 @@ class Cli(unittest.TestCase):
             out = Path(d) / head[:12]
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["SHA256SUMS", kit.EXE])
             self.assertEqual(seen, [own] * 4, "the index flags, the clean check, the commit and the build must all use the code's own checkout")
+            self.assertEqual(argvs[0], ["git", "-c", "core.fsmonitor=false", "ls-files", "-v", "-z"],
+                             "no fsmonitor hook runs for, or decides the tags of, the index-flag check")
             self.assertEqual(argvs[1], ["git", "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=all"],
                              "no fsmonitor hook decides what the clean check compares")
             (out / kit.EXE).write_bytes(b"MZ changed")
@@ -1302,10 +1304,16 @@ class Cli(unittest.TestCase):
 
     def test_a_32_bit_python_is_refused_with_a_message_not_a_traceback(self):
         w = World(self)
+
+        def unreached():
+            raise AssertionError("the machine was built before the 32-bit check refused")
+
         for argv in (["detect"], ["setup", "--program-data", str(w.data), "--work", str(w.work)]):
+            # No machine is passed, so the refusal must come before main() builds the real one (64-bit registry view).
             with mock.patch.object(cli, "struct", mock.Mock(calcsize={"P": 4}.__getitem__)), \
+                    mock.patch.object(cli, "_machine", unreached), \
                     contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
-                self.assertEqual(cli.main(argv, machine=w.m), provision.EXIT_USAGE, argv)
+                self.assertEqual(cli.main(argv), provision.EXIT_USAGE, argv)
             self.assertIn("needs a 64-bit Python", err.getvalue(), argv)
             self.assertEqual(out.getvalue(), "", argv)
         self.assertEqual(w.run.calls, [])

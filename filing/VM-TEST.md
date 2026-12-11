@@ -6,8 +6,8 @@ SHA256SUMS line. Do not attach the receipt from a real laptop to a public issue:
 
 ## Before you start
 
-Build the kit from a fresh clone that no one else can write to, and verify it (the build checks the tracked files, not the
-bytecode caches git ignores):
+Build the kit from a fresh clone that no one else can write to, and verify it. The build catches your own edits to tracked files,
+not changes by anyone else who can write to the clone, its `.git` folder or the files git ignores:
 
 ```
 python -m filing.kit build --out kit-filing\<12-hex commit>
