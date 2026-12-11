@@ -89,7 +89,7 @@ class StepLogTests(unittest.TestCase):
         self.assertEqual(log.redact("key%20abcd1%2Defgh2%2Dijkl3"), "key [redacted]")
         self.assertEqual(log.redact("password-abcd1-efgh2-ijkl3 hunter2"), "password-[redacted] [redacted]")
         for kept in ("3f1c2e9a7b5d4c6e8f0a1b2c3d4e5f6a7b8c9d0e", "6f1d3c52-9d0e-4c1b-8a51-0f0a6a2f1060", "build-tools-setup",
-                     "abcd-1234-ef56"):
+                     "abcd-1234-ef56", "Build-Tools-Setup", "Abcd-1234-Ef56"):
             self.assertEqual(log.redact(f"step {kept} ok"), f"step {kept} ok", kept)
 
     def test_non_utc_input_is_stored_as_utc(self):
