@@ -157,8 +157,10 @@ def _profiles(reg):
 
 def _unsuffixed(folder, environ):
     """The account name in a profile folder Windows had to rename because a folder of that name existed: kwong.CONTOSO,
-    kwong.CONTOSO.000 and kwong.000 give kwong. Only .000-style counters and this PC's own domain or computer name are taken off,
-    never any text after a dot, so j.doe stays j.doe. None when the folder has no such suffix."""
+    kwong.CONTOSO.000 and kwong.000 give kwong. Only .000-style counters and the USERDOMAIN or COMPUTERNAME this process runs under
+    are taken off, never any text after a dot, so j.doe stays j.doe. The kit runs elevated, so USERDOMAIN is the elevating account's
+    domain: the computer name when a local administrator elevates it on a domain-joined PC, and kwong.CONTOSO then keeps its suffix
+    (the SID lookup in user_names still finds kwong). None when the folder has no such suffix."""
     stem = re.sub(r"(?:\.\d{3})+$", "", folder)
     own = {v.casefold() for v in (env_get(environ, "USERDOMAIN"), env_get(environ, "COMPUTERNAME")) if v}
     head, dot, tail = stem.rpartition(".")

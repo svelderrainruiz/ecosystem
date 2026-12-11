@@ -54,15 +54,17 @@ def known_folders():
     return found
 
 
-def account_name(sid):
+def account_name(sid, winapi=None):
     """The account name Windows records for a SID (LookupAccountSidW), without its domain, or None: off Windows, for a malformed SID,
     or when Windows cannot map it (a deleted account, or a domain account Windows has no cached name for and cannot ask the domain
-    controller about). For a domain account Windows may ask the domain controller; nothing else leaves the PC."""
-    if os.name != "nt" or not isinstance(sid, str):
+    controller about). For a domain account Windows may ask the domain controller; nothing else leaves the PC. winapi is
+    (advapi32, kernel32, get_last_error), Windows' own by default; the tests pass fakes, so this runs on any OS."""
+    if not isinstance(sid, str) or (winapi is None and os.name != "nt"):
         return None
     import ctypes
     from ctypes import wintypes
-    advapi32, kernel32 = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32")
+    advapi32, kernel32, last_error = winapi or (ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32"),
+                                                ctypes.get_last_error)
     convert = advapi32.ConvertStringSidToSidW
     convert.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p))
     convert.restype = wintypes.BOOL
@@ -82,7 +84,7 @@ def account_name(sid):
             name_len, domain_len, use = wintypes.DWORD(size), wintypes.DWORD(size), ctypes.c_int()
             if lookup(None, psid, name, ctypes.byref(name_len), domain, ctypes.byref(domain_len), ctypes.byref(use)):
                 return name.value or None
-            if ctypes.get_last_error() != 122:  # ERROR_INSUFFICIENT_BUFFER; the lengths now hold the sizes needed
+            if last_error() != 122:  # ERROR_INSUFFICIENT_BUFFER; the lengths now hold the sizes needed
                 return None
             size = max(size, name_len.value, domain_len.value) + 1
         return None
