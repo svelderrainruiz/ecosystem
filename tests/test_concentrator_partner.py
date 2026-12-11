@@ -1,6 +1,7 @@
 """labview-benchmark-actor discussion #151, K1: the concentrator installer's partner choice. Its NSIS functions run in the test
 interpreter; its Windows PowerShell script runs under pwsh with a stub code.cmd and a release served from 127.0.0.1, so nothing is
-installed and nothing leaves the machine. The script tests are skipped when pwsh is absent."""
+installed and nothing leaves the machine. The stub is a /bin/sh script, so the script tests run only with pwsh on a POSIX host
+(ecosystem#111): under Windows, cmd.exe would run its sh text as batch commands. The syntax check starts no stub and needs only pwsh."""
 import hashlib
 import http.server
 import json
@@ -241,7 +242,7 @@ class Asset(http.server.BaseHTTPRequestHandler):
         pass
 
 
-@requires_pwsh
+@unittest.skipUnless(PWSH and os.name == "posix", "needs pwsh on a POSIX host: the code.cmd stub is a /bin/sh script")
 class TestPartnerScript(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(os.path.realpath(tempfile.mkdtemp()))
@@ -414,6 +415,11 @@ class TestPartnerScript(unittest.TestCase):
                 self.assertEqual(rc, 20, out)
                 self.assertIn("ERROR: TestDownloadBase must be http://127.0.0.1:<port>", out)
         self.assertEqual((release.paths, self.calls()), ([], []))
+
+
+@requires_pwsh
+class TestPartnerScriptSyntax(unittest.TestCase):
+    """Parses the script with pwsh and starts no stub, so it runs on Windows too."""
 
     def test_uses_no_syntax_newer_than_windows_powershell_5_1(self):
         check = ("$t = $null; $e = $null; "

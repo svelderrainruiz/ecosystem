@@ -178,7 +178,11 @@ python3 -m unittest discover -s tests -t . -v
 ```
 
 The tests under `tests/test_installer_guest_*.py` and `tests/test_build_windows_task.py`, and the script tests of
-`tests/test_concentrator_partner.py`, run PowerShell scripts and are skipped when `pwsh` is not on `PATH`. The 19 tests
+`tests/test_concentrator_partner.py`, run PowerShell scripts and are skipped when `pwsh` is not on `PATH`. The script
+tests of `tests/test_build_windows_task.py` and `tests/test_concentrator_partner.py`, and one of
+`tests/test_installer_vmtest.py`, also start `/bin/sh` stand-ins, so they run only on a POSIX host: on Windows, `pwsh`
+would hand an extensionless stand-in to the "Pick an app" dialog, and `cmd.exe` cannot run one named `.cmd`.
+`tests/test_stub_guard.py` checks that every test that starts `pwsh` with such a stand-in has that guard. The 19 tests
 that run `makensis` are skipped when it is not on `PATH`.
 
 CI (`.github/workflows/ci.yml`, check `unit tests`) runs the same command on a runner without `makensis`, so those 19
