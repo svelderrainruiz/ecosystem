@@ -1051,9 +1051,15 @@ class Setup(unittest.TestCase):
         code, log = w.setup()
         self.assertEqual(code, 0, log)
         self.assertEqual(w.fetched, [PINS["vscode"]["url"], PINS["node"]["url"]])
-        # ecosystem#112: into the admin-only downloads folder under ProgramData, each checked again just before it runs.
+        # ecosystem#112: into a new folder of its own in the admin-only downloads folder under ProgramData, each checked again just
+        # before it runs, then deleted with its folder.
         downloads = w.data / "downloads"
-        self.assertEqual(w.fetched_to, [str(downloads / "VSCodeSetup-x64.exe"), str(downloads / "node-x64.msi")])
+        self.assertEqual([Path(p).name for p in w.fetched_to], ["VSCodeSetup-x64.exe", "node-x64.msi"])
+        folders = [Path(p).parent for p in w.fetched_to]
+        self.assertEqual([f.parent for f in folders], [downloads, downloads])
+        self.assertNotEqual(folders[0], folders[1])
+        self.assertTrue(all(re.fullmatch(r"[0-9a-f]{16}", f.name) for f in folders), folders)
+        self.assertEqual(os.listdir(downloads), [])
         self.assertEqual(w.verified, w.fetched_to)
         steps = w.read("receipts/detection.json")["steps"]
         self.assertEqual({k: v["state"] for k, v in steps.items()},
@@ -1169,13 +1175,23 @@ class Setup(unittest.TestCase):
         self.assertEqual(w.fetched, [])
         self.assertFalse((w.data / "receipts").exists())
 
+    def test_a_file_in_place_of_the_downloads_folder_stops_the_run_before_anything_is_downloaded(self):
+        w = World(self, reg=registry({(64, detect.NODE_KEY): None}), files={VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, PY, GIT, CODE})
+        w.data.mkdir(parents=True, exist_ok=True)
+        (w.data / "downloads").write_bytes(b"not a folder")
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED)
+        self.assertIn("refusing to run: downloads could not be made a folder (FileExistsError); nothing was written", log)
+        self.assertEqual(w.fetched, [])
+        self.assertFalse((w.data / "receipts").exists())
+
     def test_an_installer_that_changed_after_its_download_is_not_run(self):
         w = World(self, reg=registry({(64, detect.NODE_KEY): None}), files={VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, PY, GIT, CODE})
         w.changed = "sha256-mismatch"
         code, log = w.setup()
         self.assertEqual(code, provision.EXIT_STEP_FAILED, log)
         self.assertEqual(w.read("receipts/detection.json")["steps"]["node"], {"state": "failed", "reason": "changed-before-run"})
-        self.assertEqual(w.verified, [str(w.data / "downloads" / "node-x64.msi")])
+        self.assertEqual([(Path(p).name, Path(p).parent.parent) for p in w.verified], [("node-x64.msi", w.data / "downloads")])
         self.assertEqual([c for c in w.run.calls if "/i" in c[0]], [])
 
     def test_an_undecodable_output_file_is_regenerated(self):
@@ -1475,6 +1491,29 @@ class FetchPinned(unittest.TestCase):
             self.assertEqual(Opener.timeouts, [min(provision.READ_TIMEOUT, 30)])
             self.assertEqual(now[0], 30.0)
 
+    def test_a_last_attempt_cut_short_by_the_deadline_is_a_timeout(self):
+        # Two attempts fail at once; the deadline then expires inside the last one, whose receive ends with a socket timeout.
+        pin = {"url": "https://example.invalid/f", "size": 10, "sha256": "0" * 64}
+        now = [0.0]
+
+        class Opener:
+            calls = 0
+
+            def open(self, url, timeout):
+                Opener.calls += 1
+                if Opener.calls < provision.FETCH_ATTEMPTS:
+                    raise ConnectionResetError("reset")
+                now[0] = 30.0
+                raise TimeoutError("timed out")
+
+        with tempfile.TemporaryDirectory() as d:
+            dest = os.path.join(d, "f")
+            with self.assertRaises(provision.FetchError) as e:
+                provision.fetch_pinned(pin, dest, Opener(), deadline=30, clock=lambda: now[0])
+            self.assertEqual(str(e.exception), "download-timeout")
+            self.assertEqual(Opener.calls, provision.FETCH_ATTEMPTS)
+            self.assertFalse(os.path.exists(dest))
+
     def test_what_is_already_at_the_destination_is_removed_never_written_through(self):
         # ecosystem#112: a file left where the installer goes keeps its own ACL if written into, and a hard link would carry the
         # download into a file elsewhere.
@@ -1521,6 +1560,32 @@ class DownloadedInstaller(unittest.TestCase):
         self.assertEqual(self.step(self.BODY, Result(timed_out=True)), ({"state": "failed", "reason": "timeout"}, [["/S"]]))
         for name, found in (("swapped, same size", b"evil" * 225), ("longer", self.BODY + b"x"), ("gone", None)):
             self.assertEqual(self.step(found), ({"state": "failed", "reason": "changed-before-run"}, []), name)
+
+    def test_a_second_run_at_the_same_time_leaves_the_first_ones_installer_alone(self):
+        # Two setup runs at once download the same installer into the same downloads folder; the second one, done between the
+        # first one's download and its run, would otherwise delete the first one's file.
+        def machine(fetch):
+            return provision.Machine(run=Runner([(lambda a: True, ok())]), registry=registry(), environ=dict(ENV),
+                                     folders=dict(FOLDERS), fetch=fetch)
+
+        def fetch_second(pin, dest):
+            Path(dest).write_bytes(self.BODY)
+            return dest
+        second, inner = machine(fetch_second), []
+
+        def fetch_first(pin, dest):
+            Path(dest).write_bytes(self.BODY)
+            inner.append(provision._download_and_run(second, self.PIN, d, "setup.exe", lambda p: [p, "/S"], {}))
+            return dest
+        first = machine(fetch_first)
+        with tempfile.TemporaryDirectory() as d:
+            step = provision._download_and_run(first, self.PIN, d, "setup.exe", lambda p: [p, "/S"], {})
+            self.assertEqual((step, inner), ({"state": "installed", "exitCode": 0}, [{"state": "installed", "exitCode": 0}]))
+            ran = [c[0][0] for c in first.run.calls + second.run.calls]
+            self.assertEqual(len(set(ran)), 2, ran)
+            self.assertEqual(os.listdir(d), [])
+            self.assertEqual(provision._download_and_run(first, self.PIN, os.path.join(d, "gone"), "setup.exe", lambda p: [p], {}),
+                             {"state": "failed", "reason": "download-folder-failed"})
 
     def test_download_problem_names_what_changed(self):
         with tempfile.TemporaryDirectory() as d:

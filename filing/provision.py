@@ -2,8 +2,9 @@
 filing.json and the machine inventory SBOM under %ProgramData%\\VITechnologies\\ecosystem.
 
 The kit installs VS Code (system installer), Node 24+ (MSI, all users) and the IE and AF plugins copies at their pinned commits;
-Python is bootstrapped by the NSIS kit before this helper runs. Each installer is downloaded into the admin-only downloads folder
-under ProgramData, checked against its pin again just before it runs and deleted afterwards (ecosystem#112). NI products are only
+Python is bootstrapped by the NSIS kit before this helper runs. Each installer is downloaded into a new folder of its own in the
+admin-only downloads folder under ProgramData, checked against its pin again just before it runs and deleted with its folder
+afterwards (ecosystem#112). NI products are only
 detected. The LBA extension is neither installed
 nor checked: VS Code extensions are per user, and this helper runs elevated (it would land in the administrator's profile).
 Without VIPM Pro, without LabVIEW or without a passing probe, the receipt says so and the kit still writes all three files. LBA after
@@ -177,6 +178,10 @@ def fetch_pinned(pin, dest, opener=None, deadline=FETCH_DEADLINE, clock=time.mon
         except (OSError, http.client.HTTPException):
             # HTTPException covers protocol failures such as a truncated chunked response (IncompleteRead).
             _remove(dest)
+            # A receive cut short by the deadline is a timeout, also on the last attempt, which would otherwise end the loop with
+            # download-failed or an earlier attempt's mismatch.
+            if clock() >= end:
+                raise FetchError("download-timeout") from None
             continue
         if size != pin["size"]:
             last = "size-mismatch"
@@ -193,6 +198,19 @@ def _remove(path):
         os.remove(path)
     except OSError:
         pass
+
+
+def _new_folder(parent):
+    """A new, empty folder with a random name in parent, which takes parent's ACL; OSError when none can be made."""
+    join = ntpath.join if os.name == "nt" else os.path.join
+    for _ in range(8):
+        path = join(parent, os.urandom(8).hex())
+        try:
+            os.mkdir(path)
+        except FileExistsError:
+            continue
+        return path
+    raise FileExistsError(parent)
 
 
 def _clear(path):
@@ -368,19 +386,28 @@ def load_pins(path):
 # --- steps ----------------------------------------------------------------------------------------------------------------------------
 
 def _download_and_run(m, pin, downloads, name, argv_for, env, ok_codes=(0,)):
-    """Fetch a pinned installer into the admin-only downloads folder, check it against its pin again just before it runs, run it
-    silently and delete it; returns a step dict."""
-    dest = ntpath.join(downloads, name) if os.name == "nt" else os.path.join(downloads, name)
+    """Fetch a pinned installer into a new folder of its own in the admin-only downloads folder, check it against its pin again just
+    before it runs, run it silently and delete it and its folder; returns a step dict. With a folder of its own, two setup runs at
+    once never remove or replace each other's installer."""
     try:
-        m.fetch(pin, dest)
-    except FetchError as e:
-        return {"state": "failed", "reason": str(e)}
+        folder = _new_folder(downloads)
+    except OSError:
+        return {"state": "failed", "reason": "download-folder-failed"}
+    dest = ntpath.join(folder, name) if os.name == "nt" else os.path.join(folder, name)
     try:
+        try:
+            m.fetch(pin, dest)
+        except FetchError as e:
+            return {"state": "failed", "reason": str(e)}
         if m.verify(dest, pin):
             return {"state": "failed", "reason": "changed-before-run"}
         r = m.run(argv_for(dest), INSTALL_TIMEOUT, env=env)
     finally:
         _remove(dest)
+        try:
+            os.rmdir(folder)
+        except OSError:
+            pass
     if r.timed_out:
         return {"state": "failed", "reason": "timeout"}
     if r.exit_code not in ok_codes:
@@ -577,7 +604,12 @@ def setup(m, pins, program_data, kit_version=__version__, kit_exe=None, log=prin
     # Installers are downloaded and run here, not in the user's temporary folder, where a process the user runs without elevation
     # could replace one between its check and its run; a new folder inherits the root's allowlist.
     downloads = os.path.join(program_data, "downloads")
-    os.makedirs(downloads, exist_ok=True)
+    try:
+        os.makedirs(downloads, exist_ok=True)
+    except OSError as e:
+        # A file or a dangling link in its place, for one.
+        log(f"refusing to run: downloads could not be made a folder ({type(e).__name__}); nothing was written")
+        return EXIT_STEP_FAILED
     steps = {}
 
     vipm, labview = detect_all(m, pins, env)

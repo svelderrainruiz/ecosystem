@@ -46,13 +46,15 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
    - **Downloads.** Every download is pinned in [pins.json](pins.json) by https URL, size and sha256. The kit deletes a download
      that does not match its pin and does not run it. Each download, all its attempts together, gets at most 30 minutes, however
      slowly the data arrives (a 2-minute limit per read alone would let a server that sends a byte now and then hold the kit). Past
-     that the step fails with `download-timeout`. Connecting, a proxy's reply to CONNECT, the TLS handshake and every read of the status line, the headers and
+     that the step fails with `download-timeout`, also when the time runs out inside the last attempt. Connecting, a proxy's reply to CONNECT, the TLS handshake and every read of the status line, the headers and
      the body wait at most for the time left; only resolving the server's name is outside the 30 minutes, and Windows bounds that
-     itself. The helper downloads into `%ProgramData%\VITechnologies\ecosystem\downloads`, which only administrators can change (an
-     existing `downloads` folder that is not admin-only stops the run, like `receipts`), not into the user's temporary folder, where
+     itself. The helper downloads each installer into a new folder with a random name in `%ProgramData%\VITechnologies\ecosystem\downloads`,
+     which only administrators can change (an existing `downloads` folder that is not admin-only, or a file or dangling link in its
+     place, stops the run, like `receipts`), not into the user's temporary folder, where
      a process the user runs without elevation could swap the file between its check and its run. Just before an installer runs, the
      helper checks its size and sha256 again (the step fails with `changed-before-run` if they differ), and it deletes the installer
-     afterwards, whether it ran or not. Each download is written to a new file: whatever is at its path is removed first, so a hard link or a
+     and its folder afterwards, whether it ran or not. With a folder of its own, two setup runs at once never remove or replace each
+     other's installer; a folder left by a run that was stopped stays until it is removed by hand. Each download is written to a new file: whatever is at its path is removed first, so a hard link or a
      file left there with its own permissions is never written through, and the step fails with `destination-not-removable` if it
      cannot be removed.
    - **Python.** Before the helper runs, the NSIS kit installs the pinned Python 3.14 for all users when the machine has none. The
