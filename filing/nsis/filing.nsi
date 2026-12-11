@@ -100,7 +100,7 @@ Section "Install"
   ; Before the first nsExec: the bootstrap and the helper run as administrator with what is left of this environment.
   Call CleanEnvironment
   ${If} ${Errors}
-    DetailPrint "The environment the bootstrap would inherit could not be cleaned: nothing was started or written."
+    DetailPrint "The environment the bootstrap would inherit could not be cleaned: nothing was started, and no receipt, filing.json or inventory was written (the kit files and its uninstall entry are in place)."
     SetErrorLevel 5
     Abort "The environment could not be cleaned."
   ${EndIf}
