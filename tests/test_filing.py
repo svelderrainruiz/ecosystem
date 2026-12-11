@@ -16,7 +16,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-
+from unittest import mock
 from filing import __main__ as cli, acl, detect, provision, sbom
 from filing.run import Result, child_env, run_bounded
 
@@ -758,6 +758,24 @@ class Setup(unittest.TestCase):
         self.assertEqual(code, 0, log)
         self.assertIn("wrote: filing.json", log)
         self.assertIn("unchanged: sbom\\inventory.cdx.json", log)
+
+    def test_an_untrusted_output_is_replaced_without_being_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "filing.json")
+            Path(path).write_text("{}\n", encoding="utf-8")
+            checked, opened, real_open = [], [], open
+
+            def spy(p, *args, **kwargs):
+                if p == path:
+                    opened.append(p)
+                return real_open(p, *args, **kwargs)
+
+            with mock.patch("builtins.open", spy):
+                self.assertTrue(provision.write_if_changed(path, "{}\n", lambda p: checked.append(p) or "reparse-point"))
+            self.assertEqual((checked, opened), ([path], []))
+            self.assertEqual(Path(path).read_text(encoding="utf-8"), "{}\n")
+            self.assertFalse(provision.write_if_changed(path, "{}\n", lambda p: None))
+            self.assertTrue(provision.write_if_changed(os.path.join(d, "new.json"), "{}\n", lambda p: self.fail("a missing file was checked")))
 
     def test_without_git_no_copy_is_ready_and_filing_json_is_not_written(self):
         w = World(self, git=False)

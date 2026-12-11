@@ -326,14 +326,17 @@ def ensure_copy(m, git, copy, path, env):
 
 def write_if_changed(path, text, trust=None):
     """Atomic write that leaves the file (and its time stamp) alone when the content is already the same and trust(path) finds no
-    problem; a file that is not admin-only (another owner, a write grant, a reparse point) is replaced by a new one, which takes the
-    admin-only permissions of its folder. Returns True if written."""
-    try:
-        with open(path, "rb") as f:
-            same = f.read() == text.encode("utf-8")
-    except OSError:
-        same = False
-    if same and (trust is None or trust(path) is None):
+    problem. trust(path) runs before an existing file is opened, so a file that is not admin-only (another owner, a write grant, a
+    reparse point such as a link out of the folder) is replaced without being read by a new one, which takes the admin-only
+    permissions of its folder. Returns True if written."""
+    same = False
+    if os.path.lexists(path) and (trust is None or trust(path) is None):
+        try:
+            with open(path, "rb") as f:
+                same = f.read() == text.encode("utf-8")
+        except OSError:
+            pass
+    if same:
         return False
     folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
