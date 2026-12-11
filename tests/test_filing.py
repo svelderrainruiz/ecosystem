@@ -904,6 +904,20 @@ class Inventory(unittest.TestCase):
         doc = sbom.build_inventory(PINS["pluginsCopies"], [("Tool", "1.0 KEY_ABCD1-EFGH2-IJKL3", "Acme")], "0.1.0", "ab" * 32)
         self.assertEqual(r.inventory_leaks(doc), ["1.0 KEY_ABCD1-EFGH2-IJKL3"])
 
+    def test_a_user_name_joined_to_an_underscore_is_redacted_and_the_underscore_kept(self):
+        """#142: a user name ends where the key and serial shapes do (#130), so "_" separates it too; a letter or digit still joins."""
+        reg = registry({(64, f"{UNINSTALL}\\U"): {"DisplayName": "Sync_jdoe_backup", "DisplayVersion": "1.0", "Publisher": "JDOE_admin"}})
+        r = sbom.Redactor.for_machine(reg, ENV)
+        for text, want in (("jdoe_admin", "[redacted]_admin"), ("x_jdoe_y", "x_[redacted]_y"), ("MROSSI_", "[redacted]_"),
+                           ("jdoe-admin", "[redacted]-admin"), ("jdoe2 xjdoe jdoe\u00df", "jdoe2 xjdoe jdoe\u00df")):
+            self.assertEqual(r(text), want, text)
+            self.assertEqual(r(" ".join(r(text).split())), r(text), text)
+        self.assertEqual(r.deep({"vipm": {"edition": "jdoe_pro"}, "reason": "jdoe_x"}),
+                         {"vipm": {"edition": "[redacted]_pro"}, "reason": "jdoe_x"})
+        self.assertIn(("Sync_[redacted]_backup", "1.0", "[redacted]_admin"), sbom.installed_programs(reg, r))
+        doc = sbom.build_inventory(PINS["pluginsCopies"], [("Tool for x_jdoe_y", "1", "")], "0.1.0", "ab" * 32)
+        self.assertEqual(r.inventory_leaks(doc), ["Tool for x_jdoe_y"])
+
     def test_an_account_or_recorded_value_named_redacted_leaves_redacted_text_as_it_is(self):
         r = sbom.Redactor(["redacted"], secrets=["Redacted"])
         self.assertEqual(r("[redacted] by redacted"), "[redacted] by [redacted]")

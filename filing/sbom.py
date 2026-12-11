@@ -86,11 +86,12 @@ def _outside_markers(pattern, text):
 
 class Redactor:
     """Removes user-profile paths (under Users and every profile folder of the machine, relocated ones included), licence-key and
-    serial shapes in any case, the machine's recorded serial values, and the given user names (whole words, any case, any length)."""
+    serial shapes in any case, the machine's recorded serial values, and the given user names (any case, any length, where no letter or
+    digit joins them: "_" separates a name as it does a shape, so jdoe_admin gives [redacted]_admin)."""
 
     def __init__(self, user_names=(), profile_paths=(), secrets=()):
         names = sorted({n.strip() for n in user_names if isinstance(n, str) and n.strip()}, key=len, reverse=True)
-        self._names = re.compile(r"(?i)(?<!\w)(?:%s)(?!\w)" % "|".join(_loose(n) for n in names)) if names else None
+        self._names = re.compile(r"(?i)%s(?:%s)%s" % (_START, "|".join(_loose(n) for n in names), _END)) if names else None
         paths = sorted({p.strip().rstrip("\\/") for p in profile_paths if isinstance(p, str) and len(p.strip().rstrip("\\/")) > 3},
                        key=len, reverse=True)
         self._paths = re.compile(r"(?i)(?:%s)%s" % ("|".join(_loose(p) for p in paths), _PATH_TAIL)) if paths else None
