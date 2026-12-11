@@ -1079,6 +1079,11 @@ class Pins(unittest.TestCase):
                 self.assertNotRegex(text.replace("never writes that file", ""), r"open\([^)]*machine\.cdx", p.name)
 
 
+def _elevated():
+    import ctypes
+    return bool(ctypes.windll.shell32.IsUserAnAdmin())
+
+
 class AdminOnly(unittest.TestCase):
     """INST-REQ-116: the ProgramData folder is made admin-only and an existing folder is trusted only when it is."""
 
@@ -1107,6 +1112,16 @@ class AdminOnly(unittest.TestCase):
             target = os.path.join(base, "VITechnologies", "ecosystem")
             self.assertEqual(acl.secure_dir(run_bounded, target, dict(os.environ, ProgramData=base)), "base")
             self.assertEqual(os.listdir(base), [])
+
+    @unittest.skipUnless(os.name == "nt" and not _elevated(), "a standard user's run under the real %ProgramData%")
+    def test_a_folder_that_cannot_get_the_allowlist_as_it_is_created_is_not_created(self):
+        base = os.environ.get("ProgramData", "C:\\ProgramData")
+        top = os.path.join(base, f"filing-test-{os.getpid()}-{time.monotonic_ns()}")
+        try:
+            self.assertEqual(acl.secure_dir(run_bounded, os.path.join(top, "ecosystem"), dict(os.environ, ProgramData=base)), "error")
+            self.assertFalse(os.path.lexists(top))
+        finally:
+            shutil.rmtree(top, ignore_errors=True)
 
 
 class NsisScript(unittest.TestCase):

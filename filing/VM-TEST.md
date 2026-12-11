@@ -36,7 +36,11 @@ and Node installs and the clones.
    - `icacls C:\ProgramData\VITechnologies\ecosystem` shows only Administrators and SYSTEM with full control and Users with read
      and execute, and the folder's owner (`(Get-Item C:\ProgramData\VITechnologies\ecosystem).GetAccessControl().Owner`) is
      Administrators, and `(Get-Item C:\ProgramData\VITechnologies\ecosystem).GetAccessControl().AreAccessRulesProtected` is `True`;
+     `C:\ProgramData\VITechnologies` shows the same, because the kit gives each folder it creates the allowlist as it creates it;
    - when `C:\ProgramData\VITechnologies` was first created by a standard user (or is a junction), the run refuses with `could not be made admin-only (owner)` (or `reparse-point`) and writes nothing;
+   - when `C:\ProgramData\VITechnologies\ecosystem` was first created in an elevated PowerShell with `New-Item -ItemType Directory`
+     (so it inherits the permissions that let Users write), the run refuses with `could not be made admin-only (writable)`, writes
+     nothing, and `icacls` shows that folder's permissions unchanged;
    - as a standard user, creating a file in `C:\ProgramData\VITechnologies\ecosystem\plugins` fails with access denied.
 5. As the Sandbox user, in a non-elevated VS Code, install LBA: `code --install-extension svelderrainruiz.labview-benchmark-actor`,
    then check `code --list-extensions` lists it. The kit does not do this step: extensions are per user (`extension.state` is

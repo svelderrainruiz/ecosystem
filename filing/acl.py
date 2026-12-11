@@ -3,11 +3,13 @@
 The helper runs elevated. ProgramData lets standard users create folders, so a user could pre-create a plugins copy whose Git config
 or hooks run commands, or plant a junction where the kit writes. So the kit:
 
-- walks the path from %ProgramData% (itself included) down to its root folder, creating what is missing, and refuses to go on when
-  a folder on the way is a reparse point, is not owned by Administrators, SYSTEM or TrustedInstaller, or lets another account delete,
-  rename or re-permission what it holds; %ProgramData% is checked before anything is created below it;
-- replaces the root folder's permissions with an allowlist (owner Administrators, inheritance off, Administrators and SYSTEM full
-  control, Users read and execute) and checks the result, inheritable entries included;
+- walks the path from %ProgramData% (itself included) down to its root folder and refuses to go on when %ProgramData% is a reparse
+  point, is not owned by Administrators, SYSTEM or TrustedInstaller, or lets another account delete, rename or re-permission what it
+  holds (checked before anything is created below it), or when a folder below it is not admin-only: another account that can write
+  to an empty folder can make it a mount point at any moment, which no check by path rules out;
+- creates each missing folder with an allowlist in the same call (owner Administrators, inheritance off, Administrators and SYSTEM
+  full control, Users read and execute), so it is never writable by others, and uses an existing root only when it already has
+  inheritance off and is admin-only, inheritable entries included; nothing is ever re-permissioned;
 - trusts an existing folder below the root only when it passes the same owner, write-access and reparse-point checks.
 
 All of it is .NET called from Windows PowerShell (no Get-Acl or other module cmdlet, whose autoload can fail when a PowerShell 7
@@ -31,6 +33,8 @@ $trusted = @('S-1-5-32-544', 'S-1-5-18', 'S-1-5-80-956008885-3418522649-18310380
 $writeMask = 0x500D0156
 $replaceMask = 0x100D0040
 function Get-Problem($i, $mask, $inheritOnlyToo) {
+    # Read again: the attributes a FileSystemInfo holds are from when it was created or enumerated.
+    $i.Refresh()
     if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { return 'reparse-point' }
     $acl = $i.GetAccessControl()
     if ($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { return 'owner' }
@@ -75,37 +79,35 @@ try {
     # The base gets the intermediate folders' check before anything is created below it: an owner or a replace right outside
     # Administrators, SYSTEM and TrustedInstaller would let that account swap the child the kit is about to secure.
     if (-not $baseInfo.Exists -or (Get-Problem $baseInfo $replaceMask $false)) { 'refused: base'; exit 0 }
+    # A folder the kit creates gets the allowlist in the call that creates it, so no other account can write to it, or turn it into
+    # a mount point while it is empty, between its creation and its check.
+    $all = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+    $none = [Security.AccessControl.PropagationFlags]::None
+    $s = New-Object Security.AccessControl.DirectorySecurity
+    $s.SetOwner((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
+    $s.SetAccessRuleProtection($true, $false)
+    foreach ($rule in @(@('S-1-5-32-544', 'FullControl'), @('S-1-5-18', 'FullControl'), @('S-1-5-32-545', 'ReadAndExecute'))) {
+        $sid = New-Object Security.Principal.SecurityIdentifier $rule[0]
+        $s.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule $sid, $rule[1], $all, $none, 'Allow'))
+    }
     $parts = $target.Substring($base.Length + 1).Split('\')
     $cur = $base
     for ($k = 0; $k -lt $parts.Length; $k++) {
         $cur = $cur + '\' + $parts[$k]
         $d = New-Object IO.DirectoryInfo $cur
-        if (-not $d.Exists) { $d.Create(); $d.Refresh() }
+        if (-not $d.Exists) { $d.Create($s) }
+        # Below the base every folder must be admin-only: one that another account can write to could be made a mount point
+        # whenever it is empty, and checks by path cannot rule that out. One the kit has just created always is.
         if ($k -lt $parts.Length - 1) {
-            $problem = Get-Problem $d $replaceMask $false
+            $problem = Get-Problem $d $writeMask $false
             if ($problem) { "refused: $problem"; exit 0 }
-            continue
         }
-        # The root: checked before it is touched (a junction or another owner is refused, never fixed), then given the allowlist.
-        if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { 'refused: reparse-point'; exit 0 }
-        $owner = $d.GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]).Value
-        if ($trusted -notcontains $owner) { 'refused: owner'; exit 0 }
-        $all = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
-        $none = [Security.AccessControl.PropagationFlags]::None
-        $s = New-Object Security.AccessControl.DirectorySecurity
-        $s.SetOwner((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
-        $s.SetAccessRuleProtection($true, $false)
-        foreach ($rule in @(@('S-1-5-32-544', 'FullControl'), @('S-1-5-18', 'FullControl'), @('S-1-5-32-545', 'ReadAndExecute'))) {
-            $sid = New-Object Security.Principal.SecurityIdentifier $rule[0]
-            $s.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule $sid, $rule[1], $all, $none, 'Allow'))
-        }
-        $d.SetAccessControl($s)
-        $d.Refresh()
-        $after = $d.GetAccessControl()
-        if (-not $after.AreAccessRulesProtected) { 'refused: inherited'; exit 0 }
-        $problem = Get-Problem $d $writeMask $true
-        if ($problem) { "refused: $problem"; exit 0 }
     }
+    # The root is used only when it is admin-only with inheritance off, as one the kit has just created is. An existing folder that
+    # is not is refused, never re-permissioned: permissions are only ever set in the call that creates a folder.
+    $problem = Get-Problem $d $writeMask $true
+    if ($problem) { "refused: $problem"; exit 0 }
+    if (-not $d.GetAccessControl().AreAccessRulesProtected) { 'refused: inherited'; exit 0 }
     'secured'
 } catch {
     'refused: error'
@@ -140,8 +142,9 @@ def trust_problem(run, path, recursive=False, environ=None):
 
 
 def secure_dir(run, path, environ=None):
-    """Create path under %ProgramData% if needed and make it admin-only (see the module docstring). None on success; otherwise a
-    reason code: outside-base, base, reparse-point, owner, writable, inherited, error or timeout."""
+    """Create path under %ProgramData% if needed, each new folder with the allowlist as it is created, and check that every folder
+    below %ProgramData% is admin-only (see the module docstring). None on success; otherwise a reason code: outside-base, base,
+    reparse-point, owner, writable, inherited, error or timeout."""
     environ = dict(os.environ) if environ is None else environ
     base = env_get(environ, "ProgramData", "C:\\ProgramData")
     last, timeout = _run_script(run, _SECURE_SCRIPT, environ, FILING_ACL_BASE=base, FILING_ACL_PATH=path)
