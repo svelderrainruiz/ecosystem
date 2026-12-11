@@ -372,8 +372,7 @@ class VipmDetection(unittest.TestCase):
                 if isinstance(step, str):
                     name.value = step
                     return True
-                error[0], needed = step
-                name_len._obj.value = domain_len._obj.value = needed
+                error[0], name_len._obj.value, domain_len._obj.value = step
                 return False
 
             def free(p):
@@ -383,10 +382,11 @@ class VipmDetection(unittest.TestCase):
         sid = "S-1-5-21-1-2-3-1001"
         for steps, want, lookups in (
             (["kwong"], "kwong", [(257, 257)]),
-            ([(1332, 0)], None, [(257, 257)]),
-            ([(122, 300), "kwong"], "kwong", [(257, 257), (301, 301)]),
-            ([(122, 300), (122, 400)], None, [(257, 257), (301, 301)]),
-            ([(122, 300), (1332, 0)], None, [(257, 257), (301, 301)]),
+            ([(1332, 0, 0)], None, [(257, 257)]),
+            ([(122, 300, 20), "kwong"], "kwong", [(257, 257), (301, 301)]),
+            ([(122, 20, 300), "kwong"], "kwong", [(257, 257), (301, 301)]),
+            ([(122, 20, 300), (122, 400, 400)], None, [(257, 257), (301, 301)]),
+            ([(122, 300, 20), (1332, 0, 0)], None, [(257, 257), (301, 301)]),
             ([""], None, [(257, 257)]),
         ):
             winapi, seen = fake(list(steps))

@@ -13,7 +13,7 @@ Requirements: INST-REQ-109 to INST-REQ-118 in
 
 The kit runs elevated (HKLM, all users) and does these steps in order:
 
-1. **Detect.** Every external call has a time limit, gets no console input and runs with `VIPM_NONINTERACTIVE=1`, because VIPM can
+1. **Detect.** Every external program has a time limit, gets no console input and runs with `VIPM_NONINTERACTIVE=1`, because VIPM can
    hang after GUI use. The helper runs elevated, so VIPM, Git and Node are started only from Program Files or a folder an HKLM key
    names, never found through PATH. Program Files, the System folder (PowerShell, msiexec, taskkill) and ProgramData are the folders
    Windows reports (known folders), never `ProgramW6432`, `ProgramFiles`, `SystemRoot` or `ProgramData` from the environment, which
