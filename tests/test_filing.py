@@ -600,7 +600,8 @@ class Inventory(unittest.TestCase):
         # An upper-case key beside groups in another case is redacted whole, with no group left.
         self.assertEqual(r("abcg1-ABCD-EFGH-1234, ABCD-EFGH-1234-abcg1 and abcd-1234-ABCD-5678"),
                          "[redacted], [redacted] and [redacted]")
-        kept = "3cf87f0498abbd07a9482e293ba5489a7d41c239 a1b2c3d4-e5f6-a7b8-c9d0-e1f2a3b4c5d6 tool-kits-help-v2 Redistributable"
+        kept = ("3cf87f0498abbd07a9482e293ba5489a7d41c239 a1b2c3d4-e5f6-a7b8-c9d0-e1f2a3b4c5d6 tool-kits-help-v2 Redistributable"
+                " Build-Tools-Setup Abcd-1234-Ef56")
         self.assertEqual(r(kept), kept)
         doc = sbom.build_inventory(PINS["pluginsCopies"], [("Tool", "1.0 abcd1-efgh2-ijkl3", "Acme")], "0.1.0", "ab" * 32)
         self.assertEqual(r.inventory_leaks(doc), ["1.0 abcd1-efgh2-ijkl3"])
