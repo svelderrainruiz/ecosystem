@@ -1,0 +1,342 @@
+"""The machine inventory SBOM and filing.json of the filing kit (ecosystem#106).
+
+`inventory.cdx.json` is CycloneDX 1.5 and holds subjects 2 to 4 of the machine SBOM: the plugins copies at their pinned commits (2),
+the installed-programs registry metadata (3: name, version and publisher only) and the filing kit itself (4). LBA merges it into
+`machine.cdx.json` at every capture Start (labview-benchmark-actor#247); the kit never writes that file. The document has no
+timestamp and a serial number derived from its content, so the same machine gives the same bytes on every rerun.
+
+Redaction: no serial or licence-key shape, no user name and no path under a user profile reaches the inventory or the receipt.
+`validate_inventory` is the structural check (the role of ProjectBuddy's Test-SbomArtifact.ps1, which this repository does not vendor).
+"""
+import json
+import ntpath
+import os
+import re
+import uuid
+
+from .detect import env_get
+
+FILING_SCHEMA = "ecosystem-filing@1"
+INVENTORY_SCHEMA = "ecosystem-inventory@1"
+UNINSTALL = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+PROFILE_LIST = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList"
+KIT_NAME = "ecosystem-filing-kit"
+# CycloneDX 1.5 component.type (bom-1.5.schema.json).
+COMPONENT_TYPES = frozenset({"application", "framework", "library", "container", "platform", "operating-system", "device",
+                             "device-driver", "firmware", "file", "machine-learning-model", "data"})
+SERIAL = re.compile(r"urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+NAMESPACE = uuid.UUID("6f1d3c52-9d0e-4c1b-8a51-0f0a6a2f1060")
+REDACTED = "[redacted]"
+# Either separator, mixed ones included; a forward-slash path needs its drive letter, so a URL such as https://x/users/ is kept.
+_PROFILE_PATH = re.compile(r"(?i)(?:(?:\b[a-z]:)?\\|\b[a-z]:/)(?:users|documents and settings)[\\/][^\"\r\n;,|<>]*")
+_PROFILE_VAR = re.compile(r"(?i)%(?:userprofile|homepath|appdata|localappdata|username)%[^\"\r\n;,|<>]*")
+_PATH_TAIL = r"(?![^\\/\"\r\n;,|<>\s)])[^\"\r\n;,|<>]*"
+# The licence-key shape of installer/log.py, a long token of capitals and digits (a serial number or product key) and the NI serial
+# number shape (a letter, two digits, a letter and five digits, as in M12X34567, in any case).
+_LICENCE_SHAPE = re.compile(r"\b[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}\b")
+_SERIAL_SHAPE = re.compile(r"\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{10,}\b")
+_NI_SERIAL_SHAPE = re.compile(r"(?i)\b[A-Z]\d{2}[A-Z]\d{5}\b")
+# The same two shapes in lower or mixed case. Such a token counts only with a digit and a letter beyond f, so the kit's own lower-case
+# hex values (commits, sha256 digests, uuids) and plain hyphenated words are kept.
+_ANY_CASE_SHAPES = (re.compile(r"(?i)\b[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}\b"), re.compile(r"(?i)\b[A-Z0-9]{10,}\b"))
+
+
+def _key_like(match):
+    token = match.group()
+    return REDACTED if re.search(r"\d", token) and re.search(r"(?i)[G-Z]", token) else token
+_SERIAL_VALUE_NAMES = {"serialno", "serialnumber", "serial", "productkey", "licensekey"}
+# ProfileList SIDs that are not people: LocalSystem, LocalService, NetworkService, and service, IIS app pool, virtual machine, window
+# manager and font driver accounts. Every other profile is a person's, whatever its folder is called (a relocated D:\Profiles\Public
+# included), so the decision is by SID, never by folder name.
+_SERVICE_SID = re.compile(r"(?i)S-1-5-(?:18|19|20|(?:80|82|83|90|96)-[\d-]+)")
+# Receipt values the kit itself writes (schema names, states, reason codes, pinned ids): user names are not looked for in them, so a
+# short account name such as "pro" cannot turn "vipm-not-pro" into nonsense. Shapes and profile paths are still removed everywhere.
+KIT_OWNED_KEYS = frozenset({"schema", "state", "reason", "refusalReasons", "capabilities", "steps", "kit", "source", "id", "name",
+                            "commit", "key", "bitness", "expected", "inputs", "label", "target", "pinned", "scope"})
+
+
+def _loose(text):
+    """A pattern for text that matches either path separator and any run of whitespace where text has one."""
+    return "".join(r"[\\/]" if part in ("\\", "/") else r"\s+" if part.isspace() else re.escape(part)
+                   for part in re.split(r"(\s+|[\\/])", text) if part)
+
+
+def _outside_markers(pattern, text):
+    """text with pattern's matches replaced by the marker, but not inside a marker already there: an account or a recorded value
+    named "redacted" leaves redacted text as it is, so redacting it again changes nothing and is not taken for a leak."""
+    return REDACTED.join(pattern.sub(REDACTED, part) for part in text.split(REDACTED))
+
+
+class Redactor:
+    """Removes user-profile paths (under Users and every profile folder of the machine, relocated ones included), licence-key and
+    serial shapes in any case, the machine's recorded serial values, and the given user names (whole words, any case, any length)."""
+
+    def __init__(self, user_names=(), profile_paths=(), secrets=()):
+        names = sorted({n.strip() for n in user_names if isinstance(n, str) and n.strip()}, key=len, reverse=True)
+        self._names = re.compile(r"(?i)(?<!\w)(?:%s)(?!\w)" % "|".join(_loose(n) for n in names)) if names else None
+        paths = sorted({p.strip().rstrip("\\/") for p in profile_paths if isinstance(p, str) and len(p.strip().rstrip("\\/")) > 3},
+                       key=len, reverse=True)
+        self._paths = re.compile(r"(?i)(?:%s)%s" % ("|".join(_loose(p) for p in paths), _PATH_TAIL)) if paths else None
+        values = sorted({s.strip() for s in secrets if isinstance(s, str) and len(s.strip()) >= 4}, key=len, reverse=True)
+        self._secrets = re.compile(r"(?i)(?:%s)" % "|".join(re.escape(s) for s in values)) if values else None
+
+    @classmethod
+    def for_machine(cls, reg, environ):
+        return cls(user_names(reg, environ), profile_paths(reg, environ), machine_serials(reg))
+
+    def __call__(self, text, names=True):
+        if self._paths:
+            text = self._paths.sub(REDACTED, text)
+        text = _PROFILE_PATH.sub(REDACTED, text)
+        text = _PROFILE_VAR.sub(REDACTED, text)
+        if self._secrets:
+            text = _outside_markers(self._secrets, text)
+        for shape in (_LICENCE_SHAPE, _SERIAL_SHAPE, _NI_SERIAL_SHAPE):
+            text = shape.sub(REDACTED, text)
+        for shape in _ANY_CASE_SHAPES:
+            text = shape.sub(_key_like, text)
+        return _outside_markers(self._names, text) if names and self._names else text
+
+    def deep(self, obj, names=True):
+        """A copy of obj with every string value redacted. Keys are the kit's own and stay as they are; under KIT_OWNED_KEYS only
+        shapes, serials and profile paths are removed."""
+        if isinstance(obj, dict):
+            return {k: self.deep(v, names and k not in KIT_OWNED_KEYS) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [self.deep(v, names) for v in obj]
+        return self(obj, names) if isinstance(obj, str) else obj
+
+    def leaks(self, obj, names=True):
+        """Every string in obj (keys included) that redaction would change: what would leak if written as is."""
+        found = []
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                found += self.leaks(k, names) + self.leaks(v, names)
+        elif isinstance(obj, list):
+            for v in obj:
+                found += self.leaks(v, names)
+        elif isinstance(obj, str) and self(obj, names) != obj:
+            found.append(obj)
+        return found
+
+    def inventory_leaks(self, doc):
+        """leaks() for the inventory: shapes, serials and profile paths anywhere; user names in the machine-sourced values (the
+        installed programs' name, version and publisher), not in the kit's own identifiers such as 'application' or 'vcs'. A valid
+        serialNumber is the kit's content-derived urn:uuid and is not scanned: its digit groups can look like a licence key."""
+        if isinstance(doc, dict) and isinstance(doc.get("serialNumber"), str) and SERIAL.fullmatch(doc["serialNumber"]):
+            doc = {k: v for k, v in doc.items() if k != "serialNumber"}
+        found = self.leaks(doc, names=False)
+        for c in doc.get("components", []) if isinstance(doc, dict) else []:
+            if isinstance(c, dict) and _subject_of(c) == "3":
+                found += [v for v in self.leaks([c.get(f) for f in ("name", "version", "publisher")]) if v not in found]
+        return found
+
+
+def _profiles(reg):
+    """The folder of every person's profile: every ProfileList entry except the system and service SIDs."""
+    for sid in reg.subkeys(PROFILE_LIST, 64):
+        if _SERVICE_SID.fullmatch(sid):
+            continue
+        path = (reg.values(f"{PROFILE_LIST}\\{sid}", 64) or {}).get("ProfileImagePath")
+        if isinstance(path, str) and path.strip():
+            yield path.strip().rstrip("\\")
+
+
+def user_names(reg, environ):
+    """The account names of this PC: the folder names of its people's profiles (by SID) and the name this process runs under."""
+    names = {ntpath.basename(p) for p in _profiles(reg)}
+    for var in ("USERNAME", "USER"):
+        value = env_get(environ, var)
+        if value:
+            names.add(value)
+    return sorted(names)
+
+
+def profile_paths(reg, environ):
+    """The full folder of every user profile (ProfileList), wherever it lives (D:\\Profiles\\x as well as C:\\Users\\x), with
+    %SystemDrive%-style variables expanded. System and service profiles are left out by SID."""
+    paths = set()
+    for p in _profiles(reg):
+        paths.add(p)
+        expanded = re.sub(r"%([^%]+)%", lambda m: env_get(environ, m.group(1)) or m.group(0), p)
+        if "%" not in expanded:
+            paths.add(expanded)
+    return sorted(paths)
+
+
+def machine_serials(reg, depth=3):
+    """The serial and licence values the machine records (NI's registry tree and the uninstall entries), redacted wherever they
+    appear verbatim, whatever their shape."""
+    found = set()
+
+    def walk(path, view, level):
+        for name, value in (reg.values(path, view) or {}).items():
+            if isinstance(name, str) and name.casefold() in _SERIAL_VALUE_NAMES and isinstance(value, str) and value.strip():
+                found.add(value.strip())
+        if level < depth:
+            for sub in reg.subkeys(path, view):
+                walk(f"{path}\\{sub}", view, level + 1)
+
+    for view in (64, 32):
+        walk("SOFTWARE\\National Instruments", view, 0)
+        walk(UNINSTALL, view, depth - 1)
+    return sorted(found)
+
+
+def installed_programs(reg, redact):
+    """Name, version and publisher of each program in the machine's uninstall registry (both views): no install path, product
+    code, owner or serial is read. System components, updates and patches are left out; equal entries are listed once."""
+    seen = set()
+    for view in (64, 32):
+        for key in reg.subkeys(UNINSTALL, view):
+            v = reg.values(f"{UNINSTALL}\\{key}", view) or {}
+            name = v.get("DisplayName")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            if v.get("SystemComponent") == 1 or v.get("ParentKeyName") or v.get("ReleaseType") in ("Update", "Hotfix", "Security Update"):
+                continue
+            # Redacted before whitespace is collapsed, so a recorded name or path is matched as the machine wrote it.
+            fields = [redact(" ".join(redact(x).split())) if isinstance(x, str) else "" for x in (name, v.get("DisplayVersion"), v.get("Publisher"))]
+            seen.add(tuple(fields))
+    return sorted(seen, key=lambda e: (tuple(s.casefold() for s in e), e))
+
+
+def _github_purl(url, commit):
+    m = re.fullmatch(r"https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?", url)
+    return f"pkg:github/{m.group(1)}/{m.group(2)}@{commit}" if m else None
+
+
+def _subject(n):
+    return [{"name": "ecosystem:subject", "value": str(n)}]
+
+
+def _subject_of(component):
+    props = component.get("properties")
+    return next((p.get("value") for p in props if isinstance(p, dict) and p.get("name") == "ecosystem:subject"), None) \
+        if isinstance(props, list) else None
+
+
+def build_inventory(copies, programs, kit_version, kit_sha256=None):
+    """copies: the ready plugins copies ({name, url, commit}); programs: (name, version, publisher) tuples."""
+    components = []
+    for c in copies:
+        comp = {"type": "application", "bom-ref": f"plugins-copy:{c['name']}", "name": c["name"], "version": c["commit"]}
+        purl = _github_purl(c["url"], c["commit"])
+        if purl:
+            comp["purl"] = purl
+        comp["externalReferences"] = [{"type": "vcs", "url": c["url"]}]
+        comp["properties"] = _subject(2)
+        components.append(comp)
+    for i, (name, version, publisher) in enumerate(programs, 1):
+        comp = {"type": "application", "bom-ref": f"installed-program:{i}", "name": name}
+        if version:
+            comp["version"] = version
+        if publisher:
+            comp["publisher"] = publisher
+        comp["properties"] = _subject(3)
+        components.append(comp)
+    kit = {"type": "application", "bom-ref": "filing-kit", "name": KIT_NAME, "version": kit_version}
+    if kit_sha256:
+        kit["hashes"] = [{"alg": "SHA-256", "content": kit_sha256}]
+    kit["properties"] = _subject(4)
+    components.append(kit)
+    body = {
+        "metadata": {
+            "component": {"type": "platform", "bom-ref": "machine", "name": "ecosystem-machine-inventory"},
+            "tools": {"components": [{"type": "application", "name": KIT_NAME, "version": kit_version}]},
+            "properties": [{"name": "ecosystem:schema", "value": INVENTORY_SCHEMA}, {"name": "ecosystem:subjects", "value": "2,3,4"}],
+        },
+        "components": components,
+    }
+    serial = uuid.uuid5(NAMESPACE, json.dumps(body, sort_keys=True, ensure_ascii=False))
+    return {"bomFormat": "CycloneDX", "specVersion": "1.5", "serialNumber": f"urn:uuid:{serial}", "version": 1, **body}
+
+
+def _component_errors(where, comp, refs):
+    errors = []
+    if not isinstance(comp, dict):
+        return [f"{where} is not an object"]
+    kind = comp.get("type")
+    if not isinstance(kind, str) or kind not in COMPONENT_TYPES:
+        errors.append(f"{where} has no valid CycloneDX 1.5 type: {kind!r}")
+    name = comp.get("name")
+    if not isinstance(name, str) or not name.strip():
+        errors.append(f"{where} has no name")
+    ref = comp.get("bom-ref")
+    if ref is not None:
+        if not isinstance(ref, str) or not ref:
+            errors.append(f"{where} has a bom-ref that is not a non-empty string")
+        elif ref in refs:
+            errors.append(f"{where} repeats the bom-ref {ref!r}")
+        else:
+            refs.add(ref)
+    return errors
+
+
+def validate_inventory(doc):
+    """Structural check of a CycloneDX 1.5 document; returns the list of problems (empty when valid)."""
+    if not isinstance(doc, dict):
+        return ["the document is not a JSON object"]
+    errors = []
+    if doc.get("bomFormat") != "CycloneDX":
+        errors.append(f"bomFormat is {doc.get('bomFormat')!r}, expected 'CycloneDX'")
+    if doc.get("specVersion") != "1.5":
+        errors.append(f"specVersion is {doc.get('specVersion')!r}, expected '1.5'")
+    if "serialNumber" in doc and not (isinstance(doc["serialNumber"], str) and SERIAL.fullmatch(doc["serialNumber"])):
+        errors.append("serialNumber is not a urn:uuid")
+    if "version" in doc and not (type(doc["version"]) is int and doc["version"] >= 1):
+        errors.append("version is not an integer of 1 or more")
+    refs = set()
+    metadata = doc.get("metadata")
+    if not isinstance(metadata, dict):
+        errors.append("metadata is not an object")
+    elif "component" in metadata:
+        errors += _component_errors("metadata.component", metadata["component"], refs)
+    components = doc.get("components")
+    if not isinstance(components, list):
+        errors.append("components is not a list")
+    else:
+        for i, comp in enumerate(components):
+            errors += _component_errors(f"components[{i}]", comp, refs)
+    return errors
+
+
+def filing_doc(paths, label):
+    return {"schema": FILING_SCHEMA, "pluginsCopies": list(paths), "labview": label}
+
+
+def _absolute(path):
+    if re.match(r"[A-Za-z]:\\", path) and ntpath.isabs(path):
+        return True
+    return os.name != "nt" and path.startswith("/")
+
+
+def validate_filing(doc, label=None):
+    """filing.json: exactly schema, pluginsCopies (a non-empty list of distinct absolute paths; LBA rejects an empty one) and labview."""
+    if not isinstance(doc, dict):
+        return ["the document is not a JSON object"]
+    errors = []
+    if set(doc) != {"schema", "pluginsCopies", "labview"}:
+        errors.append(f"keys are {sorted(doc)}, expected ['labview', 'pluginsCopies', 'schema']")
+    if doc.get("schema") != FILING_SCHEMA:
+        errors.append(f"schema is {doc.get('schema')!r}, expected {FILING_SCHEMA!r}")
+    copies = doc.get("pluginsCopies")
+    if not isinstance(copies, list):
+        errors.append("pluginsCopies is not a list")
+    elif not copies:
+        errors.append("pluginsCopies is empty")
+    else:
+        for i, p in enumerate(copies):
+            if not isinstance(p, str) or not _absolute(p):
+                errors.append(f"pluginsCopies[{i}] is not an absolute path")
+        paths = [p for p in copies if isinstance(p, str)]
+        if len({p.casefold() for p in paths}) != len(paths):
+            errors.append("pluginsCopies repeats a path")
+    lv = doc.get("labview")
+    if not isinstance(lv, str) or not lv.strip() or (label is not None and lv != label):
+        errors.append(f"labview is {lv!r}, expected {label!r}" if label else "labview is not a non-empty string")
+    return errors
+
+
+def dumps(doc):
+    return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"

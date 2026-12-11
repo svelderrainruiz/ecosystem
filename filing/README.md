@@ -1,0 +1,112 @@
+# The filing kit
+
+The filing kit (ecosystem#106) is a per-machine installer that sets up a Windows PC to file LabVIEW benchmark captures with the
+LabVIEW Benchmark Actor (LBA). The LBA side, which reads `filing.json` and the inventory (labview-benchmark-actor#247), is not part
+of this kit. LBA checks only the VIPM edition it reads itself (a Pro edition, activated or not); it does not read this kit's
+receipt yet, so it does not refuse on `vipm-not-pro` for an unactivated Pro edition nor on the LabVIEW reasons. That is
+labview-benchmark-actor#259 and is not done yet; until then, check the receipt before every filing (see "The refusal path").
+Requirements: INST-REQ-109 to INST-REQ-118 in
+[docs/installer-spec/srs.md](../docs/installer-spec/srs.md).
+
+## What it does
+
+The kit runs elevated (HKLM, all users) and does these steps in order:
+
+1. **Detect.** Every external call has a time limit, gets no console input and runs with `VIPM_NONINTERACTIVE=1`, because VIPM can
+   hang after GUI use. The helper runs elevated, so VIPM, Git and Node are started only from Program Files or a folder an HKLM key
+   names, never found through PATH. Program Files, the System folder (PowerShell, msiexec, taskkill) and ProgramData are the folders
+   Windows reports (known folders), never `ProgramW6432`, `ProgramFiles`, `SystemRoot` or `ProgramData` from the environment, which
+   the user who starts the kit can set.
+   - **VIPM.** The kit reads the edition and activation with `vipm --json about`. Community Edition, or no VIPM, is "not Pro".
+     Community answers with exit code 6, because `--json` needs Pro. Setting `VIPM_COMMUNITY_EDITION=1` forces Community, which
+     is how to test this path.
+   - **LabVIEW 2025 Q3 64-bit.** The kit reads `HKLM\SOFTWARE\National Instruments\LabVIEW\25.0` in the 64-bit view. LabVIEW
+     counts as present only when `Version` starts with `25.3.` and `LabVIEW.exe` exists. The kit never reads `SerialNo`,
+     `RegisteredOwner` and `RegisteredOrganization` into a result. It keeps `Type` (Pro or Eval) as advisory only.
+   - **LabVIEW activation.** Activation is proven only by a known-answer probe: `LabVIEWCLI -OperationName RunVI` on NI's
+     `AddTwoNumbers.vi` with 20 and 22 must exit 0 and print 42 as a complete number on a line of its own: -42, 42e3, or a 42 inside other text, do not count. The probe's state is `passed`, `failed` (timeout, exit-code or
+     wrong-answer) or `not-run`. It is `not-run` when LabVIEW is absent, when LabVIEWCLI is missing, or when no candidate VI
+     exists. The VI candidates are in `pins.json`.
+   - **Runtimes and tools.** The kit also detects Node (24 or later), Python (PEP 514 registry), Git and the system-wide VS Code.
+2. **Install what is missing.** NI products are never installed: they are only detected.
+   - **VS Code.** The kit installs VS Code with its system installer, run silently.
+   - **Node.** The kit installs Node 24 from its MSI, for all users.
+   - **LBA.** The kit does not install or check the LBA extension. VS Code extensions are per user, and the kit runs elevated, so an
+     install would land in the administrator's profile. The receipt records `extension` as `skipped`. Each user installs LBA from
+     their own VS Code session: `code --install-extension svelderrainruiz.labview-benchmark-actor`, or the Extensions view.
+   - **Downloads.** Every download is pinned in [pins.json](pins.json) by https URL, size and sha256. The kit deletes a download
+     that does not match its pin and does not run it. Each download, all its attempts together, gets at most 30 minutes, however
+     slowly the data arrives (a 2-minute limit per read alone would let a server that sends a byte now and then hold the kit). Past
+     that the step fails with `download-timeout`. Connecting and the response headers are bounded per read only.
+   - **Python.** Before the helper runs, the NSIS kit installs the pinned Python 3.14 for all users when the machine has none. The
+     script is [nsis/bootstrap-python.ps1](nsis/bootstrap-python.ps1). It does not add Python to PATH. The download gets at most 30 minutes in all (exit 41 past that), headers and every read included. The Python installer gets at most 30 minutes; after that the script ends its process tree and exits 44, and the kit stops.
+3. **Clone the plugins copies.** The kit clones the labview-icon-editor (IE) and actor-framework (AF) copies to
+   `%ProgramData%\VITechnologies\ecosystem\plugins\<name>`. Each copy is checked out detached at its pinned commit.
+   - The helper runs elevated, so it first walks the folder chain from `%ProgramData%` (checked before anything is created below it: no reparse point, owned by Administrators, SYSTEM or TrustedInstaller, and no other account may replace a folder below it) down to `VITechnologies\ecosystem`. It creates each missing folder with a protected allowlist in the same call (owner Administrators; Administrators and SYSTEM full control, Users read and execute, inherited by everything below), so no other account can write to it, or turn it into a mount point while it is empty, between its creation and its check. It refuses to run if a folder below `%ProgramData%` is a reparse point, is not owned by Administrators, SYSTEM or TrustedInstaller, or lets another account write to it, or if the root's allowlist is not protected; an existing folder is refused, never re-permissioned. It runs Git on an existing copy only when its metadata is its own `.git` folder (a `.git` file or a `.git\commondir` pointing elsewhere is refused as `untrusted-indirect-git`) and the whole copy, every worktree file and `.git` included, is owned by Administrators, SYSTEM or TrustedInstaller, grants no other account write access and holds no reparse point; otherwise the copy is left alone and not listed (`untrusted-owner`, `untrusted-writable` and so on). Every Git call runs without inherited `GIT_*`, `GCM_*`, `SSH_ASKPASS` or `SSLKEYLOGFILE` variables and with an empty `GIT_ASKPASS` (so no askpass program runs as administrator), without user (global) configuration, with no hooks or fsmonitor and, for the clone, no template. A copy with no index (a clone whose first checkout failed, timed out or was killed, possibly leaving `.git\index.lock` and part of the files) is deleted and cloned again only after its origin matches the pinned repository and it passes the same admin-only check; deletion never follows any link (a reparse point anywhere stops it). An index-less copy with another or no origin is left untouched. If deletion fails, the copy is `repair-failed` and is not listed. If the `receipts`, `sbom` or `plugins` folder is not admin-only, the run stops before writing anything.
+   - If a copy already has local changes (untracked files included) or another origin, the kit leaves it untouched and does not list it.
+   - Git is detected, not installed. Without Git no copy is made.
+4. **Write three files** under `%ProgramData%\VITechnologies\ecosystem`. The kit writes a file only when its content changed, so a
+   rerun on the same machine is byte-identical and touches nothing.
+
+| File | Content |
+|------|---------|
+| `receipts\detection.json` | Schema `ecosystem-filing-detection@1`. Holds the VIPM edition and activation, the LabVIEW installs, the probe, the Node, Python, Git and VS Code versions, the extension (always `skipped`, see above), `filingJson` (`current`, or `not-written` with reason `no-plugins-copy-ready`), each step's final state (`ready`, `failed` or `skipped`, never whether this run installed it, so the rerun is identical), and `capabilities`, with `prerequisitesMet` and `refusalReasons` (`vipm-absent`, `vipm-not-pro`, `labview-absent`, `labview-activation-not-proven`). It holds no serial, installation id, user name, path or time stamp. |
+| `filing.json` | `{ "schema": "ecosystem-filing@1", "pluginsCopies": ["<abs path>", ...], "labview": "2025 Q3 64-bit" }`. It lists only the copies that are ready at their pinned commit, and never an empty list (LBA rejects one): when no copy is ready, the kit neither writes nor replaces `filing.json`, leaves an existing one as it is, records why in the receipt and exits 3. |
+| `sbom\inventory.cdx.json` | CycloneDX 1.5. Subject 2: the plugins copies at their commits (purl and VCS reference). Subject 3: the installed programs of the machine's uninstall registry (name, version and publisher only). Subject 4: this kit (name, version and the sha256 of the exe that ran). It has no time stamp and a serial number derived from its content. |
+
+### Redaction
+
+Before anything is written, the kit removes these values from the inventory and the receipt:
+
+- user-profile paths: `C:\Users\...`, `%USERPROFILE%`-style variables, and the full folder of every profile in the profile list, relocated ones such as `D:\Profiles\<name>` included;
+- licence-key and serial-number shapes in any case (a lower- or mixed-case one needs a digit and a letter beyond `f`, so the kit's own lower-case commits, sha256 digests and uuids stay), NI's serial shape (as in `M12X34567`, in any case), and every serial or licence value that the NI registry tree or the uninstall entries record;
+- the PC's account names of any length, read from the profile list and the current user. A profile is a person's unless its SID is a system or service one (LocalSystem, LocalService, NetworkService, service, IIS app pool, virtual machine, window manager and font driver accounts), so a person whose profile folder is called `Public` or `Default` has that name and folder redacted too. Account names are looked for in the values read from the machine, not in the kit's own values (reason codes, schema names and pinned ids), and never inside a `[redacted]` marker, so an account named `redacted` does not change text already redacted.
+
+If the inventory still fails its CycloneDX structural check, or would still carry such a value, the kit writes nothing.
+
+### What the kit never writes
+
+The kit never writes LBA's `%LOCALAPPDATA%\...\machine.cdx.json`: LBA rebuilds that file at every capture Start and merges the
+inventory into it. The kit never writes VS Code user settings either.
+
+### The refusal path
+
+Without VIPM Pro, without LabVIEW 2025 Q3 64-bit, or when its activation probe did not pass:
+
+- the receipt says so in `capabilities.refusalReasons`, and `capabilities.prerequisitesMet` is false;
+- the kit still completes, writes `filing.json` and the inventory, and exits 0;
+- LBA does not read the receipt yet (labview-benchmark-actor#259). It checks only the VIPM edition it reads itself: it records the
+  SBOM as absent and refuses filing when that edition is not Pro, or when it finds no VIPM or another reason of its own;
+- LBA does **not** refuse on `labview-absent`, `labview-activation-not-proven`, or `vipm-not-pro` for a Pro edition that is not
+  activated. Until labview-benchmark-actor#259 is done, check that `capabilities.prerequisitesMet` in the receipt is true before
+  every filing, whatever LBA shows.
+
+## Exit codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | Every step is ready. This includes the refusal path. |
+| 3 | A step failed: a download, an install or a copy. The receipt and inventory are still written, and `filing.json` too unless no copy is ready. Also 3 when the helper refused to write (a folder that is not admin-only, an inventory that fails its check) or a file could not be written: the log names each file written, and the receipt is written last, so an old receipt is never left beside new files it does not describe. Run the kit again to repair. |
+| 4 | The NSIS kit could not install Python 3.14. Nothing was written. |
+| 2 | Bad input: the pins (a missing key or a wrong shape) or the arguments. |
+
+## Build, check and run by hand
+
+```
+python -m filing.kit build --out kit-filing\<12-hex commit>
+python -m filing.kit verify kit-filing\<12-hex commit>
+python -m filing detect
+python -m filing validate %ProgramData%\VITechnologies\ecosystem\sbom\inventory.cdx.json
+```
+
+- `python -m filing.kit build` compiles [nsis/filing.nsi](nsis/filing.nsi) with the pinned NSIS 3.10 of `installer/pins.json`. It
+  builds only the checkout that holds the code you run, which must be clean, refuses when its build modules are imported from another
+  folder, passes `-NOCONFIG` so that no `nsisconf.nsh` outside the checkout is read, and names the kit folder after the commit. So
+  every build input except the pinned NSIS toolchain comes from that one commit. Unlike the Runner and concentrator kits, it has no
+  `--repo` option.
+- `python -m filing detect` prints the VIPM and LabVIEW detection. It installs and writes nothing.
+- `python -m filing validate` checks a `filing.json` or an inventory.
+- Running the kit again is the repair: it checks every step and rewrites the files from the machine as it is now.
+- Uninstalling removes the kit's program folder and its entry. The ProgramData files and the plugins copies stay.
+
+How to test the kit in Windows Sandbox and on a real laptop: [VM-TEST.md](VM-TEST.md).

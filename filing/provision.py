@@ -1,0 +1,475 @@
+"""The filing setup itself (ecosystem#106): detect, install what is missing, clone the plugins copies, then write the detection receipt,
+filing.json and the machine inventory SBOM under %ProgramData%\\VITechnologies\\ecosystem.
+
+The kit installs VS Code (system installer), Node 24+ (MSI, all users) and the IE and AF plugins copies at their pinned commits;
+Python is bootstrapped by the NSIS kit before this helper runs. NI products are only detected. The LBA extension is neither installed
+nor checked: VS Code extensions are per user, and this helper runs elevated (it would land in the administrator's profile).
+Without VIPM Pro, without LabVIEW or without a passing probe, the receipt says so and the kit still writes all three files. LBA does
+not read the receipt yet: it checks only the VIPM edition it reads itself, so it does not refuse on the LabVIEW reasons nor on an
+unactivated Pro edition (labview-benchmark-actor#259). When no plugins
+copy is ready, filing.json is neither written nor replaced (LBA rejects an empty list): an
+existing one is left as it is and the receipt says why. The kit never writes LBA's machine.cdx.json nor VS Code user settings.
+
+Exit codes: 0 when every step is ready (the refusal path included); 3 when a step failed (the receipt and inventory are still
+written), when the helper refused to write (a folder that is not admin-only, an inventory that fails its check) or when a file could
+not be written (the log names each file that was written); 2 for bad input (pins or arguments).
+"""
+import hashlib
+import http.client
+import json
+import ntpath
+import os
+import stat
+import tempfile
+import time
+import urllib.request
+from dataclasses import dataclass, field
+
+from . import __version__, acl, detect, sbom
+from .run import child_env, run_bounded
+
+RECEIPT_SCHEMA = "ecosystem-filing-detection@1"
+INSTALL_TIMEOUT = 1800
+GIT_TIMEOUT = 600
+EXTENSION_SKIPPED = "VS Code extensions are per user; install LBA from the user's own VS Code session"
+MSI_OK = (0, 3010)
+FETCH_ATTEMPTS = 3
+FETCH_DEADLINE = 1800
+READ_TIMEOUT = 120
+VSCODE_ARGS = ("/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES", "/MERGETASKS=!runcode")
+EXIT_OK, EXIT_USAGE, EXIT_STEP_FAILED = 0, 2, 3
+
+
+class FetchError(Exception):
+    pass
+
+
+class _HttpsOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.lower().startswith("https://"):
+            raise FetchError("redirect-not-https")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch_pinned(pin, dest, opener=None, deadline=FETCH_DEADLINE, clock=time.monotonic):
+    """Download pin['url'] to dest and keep it only if its size and sha256 match the pin.
+
+    All attempts together get `deadline` seconds for the body: the socket timeout bounds one read only, so a server that sends a
+    byte now and then would otherwise hold the kit forever. The clock is checked before every read, and read1 returns what one
+    receive brought instead of waiting for a whole chunk, so the bound is the deadline plus at most one READ_TIMEOUT. Connecting,
+    the TLS handshake and the response headers are bounded per receive only."""
+    if not pin["url"].lower().startswith("https://"):
+        raise FetchError("url-not-https")
+    opener = opener or urllib.request.build_opener(_HttpsOnly)
+    end = clock() + deadline
+    last = "download-failed"
+    for _ in range(FETCH_ATTEMPTS):
+        left = end - clock()
+        if left <= 0:
+            raise FetchError("download-timeout")
+        digest, size = hashlib.sha256(), 0
+        try:
+            with opener.open(pin["url"], timeout=min(READ_TIMEOUT, left)) as response, open(dest, "wb") as out:
+                read = getattr(response, "read1", response.read)
+                while True:
+                    if clock() >= end:
+                        raise FetchError("download-timeout")
+                    chunk = read(1 << 20)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > pin["size"]:
+                        break
+                    digest.update(chunk)
+                    out.write(chunk)
+        except FetchError:
+            _remove(dest)
+            raise
+        except (OSError, http.client.HTTPException):
+            # HTTPException covers protocol failures such as a truncated chunked response (IncompleteRead).
+            _remove(dest)
+            continue
+        if size != pin["size"]:
+            last = "size-mismatch"
+        elif digest.hexdigest() != pin["sha256"].lower():
+            last = "sha256-mismatch"
+        else:
+            return dest
+        _remove(dest)
+    raise FetchError(last)
+
+
+def _remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+_REPARSE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+_READONLY = getattr(stat, "FILE_ATTRIBUTE_READONLY", 0x1)
+
+
+def _is_link(st):
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & _REPARSE)
+
+
+def remove_tree_nofollow(path):
+    """Delete the folder path and everything below it without ever following a link: None when done, otherwise a reason code
+    (reparse-point when path or anything below it is a symbolic link, junction or other reparse point, so nothing is deleted;
+    delete-failed when the delete itself failed, possibly part way)."""
+    try:
+        if _is_link(os.lstat(path)):
+            return "reparse-point"
+        dirs, files, todo = [path], [], [path]
+        while todo:
+            with os.scandir(todo.pop()) as it:
+                for e in it:
+                    st = e.stat(follow_symlinks=False)
+                    if _is_link(st):
+                        return "reparse-point"
+                    (dirs if stat.S_ISDIR(st.st_mode) else files).append(e.path)
+                    if stat.S_ISDIR(st.st_mode):
+                        todo.append(e.path)
+        # Git writes its objects read-only; a read-only entry is made writable before it is removed.
+        for f in files:
+            if getattr(os.lstat(f), "st_file_attributes", 0) & _READONLY:
+                os.chmod(f, stat.S_IWRITE)
+            os.remove(f)
+        for d in reversed(dirs):
+            if getattr(os.lstat(d), "st_file_attributes", 0) & _READONLY:
+                os.chmod(d, stat.S_IWRITE)
+            os.rmdir(d)
+    except OSError:
+        return "delete-failed"
+    return None
+
+
+@dataclass
+class Machine:
+    """What the setup touches outside its own files; the tests replace every member."""
+    run: object = run_bounded
+    registry: object = None
+    exists: object = os.path.exists
+    isdir: object = os.path.isdir
+    isfile: object = os.path.isfile
+    environ: dict = field(default_factory=lambda: dict(os.environ))
+    # The System, Program Files and ProgramData folders as Windows reports them: programs are never found through the environment.
+    folders: dict = field(default_factory=detect.known_folders)
+    fetch: object = fetch_pinned
+    trust: object = acl.trust_problem
+    secure: object = acl.secure_dir
+    remove_tree: object = remove_tree_nofollow
+
+
+def _trust(m, path, recursive=False):
+    return m.trust(m.run, path, recursive, m.environ, m.folders)
+
+
+def load_pins(path):
+    """Read and shape-check the pins; any malformed shape is a ValueError (exit code 2), never a traceback later on."""
+    with open(path, encoding="utf-8") as f:
+        pins = json.load(f)
+    if not isinstance(pins, dict) or pins.get("schema") != "ecosystem-filing-pins@1":
+        raise ValueError(f"{path}: schema is not ecosystem-filing-pins@1")
+    for key in ("labview", "vipm", "python", "node", "vscode", "extension", "pluginsCopies"):
+        if key not in pins:
+            raise ValueError(f"{path}: no {key!r}")
+        if not isinstance(pins[key], list if key == "pluginsCopies" else dict):
+            raise ValueError(f"{path}: {key!r} is not a {'list' if key == 'pluginsCopies' else 'JSON object'}")
+    for key in ("python", "node", "vscode"):
+        pin = pins[key]
+        if not (isinstance(pin.get("url"), str) and type(pin.get("size")) is int and isinstance(pin.get("sha256"), str)):
+            raise ValueError(f"{path}: {key!r} needs a url, an integer size and a sha256")
+    for copy in pins["pluginsCopies"]:
+        if not (isinstance(copy, dict) and all(isinstance(copy.get(k), str) for k in ("name", "url", "commit"))):
+            raise ValueError(f"{path}: every pluginsCopies entry needs a name, a url and a commit")
+    return pins
+
+
+# --- steps ----------------------------------------------------------------------------------------------------------------------------
+
+def _download_and_run(m, pin, work, name, argv_for, env, ok_codes=(0,)):
+    """Fetch a pinned installer, run it silently; returns a step dict."""
+    dest = ntpath.join(work, name) if os.name == "nt" else os.path.join(work, name)
+    try:
+        m.fetch(pin, dest)
+    except FetchError as e:
+        return {"state": "failed", "reason": str(e)}
+    r = m.run(argv_for(dest), INSTALL_TIMEOUT, env=env)
+    if r.timed_out:
+        return {"state": "failed", "reason": "timeout"}
+    if r.exit_code not in ok_codes:
+        return {"state": "failed", "reason": "exit-code", "exitCode": r.exit_code}
+    return {"state": "installed", "exitCode": r.exit_code}
+
+
+def ensure_vscode(m, pins, work, env):
+    found, cli = detect.detect_vscode(m.registry, m.exists)
+    if cli:
+        return {"state": "present"}, found, cli
+    step = _download_and_run(m, pins["vscode"], work, "VSCodeSetup-x64.exe", lambda p: [p, *VSCODE_ARGS], env)
+    found, cli = detect.detect_vscode(m.registry, m.exists)
+    if step["state"] == "installed" and not cli:
+        step = {"state": "failed", "reason": "not-registered"}
+    return step, found, cli
+
+
+def ensure_node(m, pins, work, env):
+    pin = pins["node"]
+    found = detect.detect_node(m.run, env, detect.find_node(m.registry, m.folders, m.exists), pin["minimumMajor"])
+    if found["meetsMinimum"]:
+        return {"state": "present"}, found
+    msiexec = ntpath.join(m.folders["System"], "msiexec.exe")
+    step = _download_and_run(m, pin, work, "node-x64.msi", lambda p: [msiexec, "/i", p, "/qn", "/norestart", "ALLUSERS=1"], env, MSI_OK)
+    found = detect.detect_node(m.run, env, detect.find_node(m.registry, m.folders, m.exists), pin["minimumMajor"])
+    if step["state"] == "installed" and not found["meetsMinimum"]:
+        step = {"state": "failed", "reason": "not-detected-after-install"}
+    return step, found
+
+
+def extension_receipt(pins):
+    """The elevated kit never installs or checks the LBA extension: VS Code extensions are per user."""
+    return {"id": pins["extension"]["id"], "source": pins["extension"]["source"], "state": "skipped", "reason": EXTENSION_SKIPPED}
+
+
+# Hooks and an fsmonitor command would run as administrator: none is taken from any configuration.
+GIT_ISOLATION = ("-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false")
+
+
+def git_env(env):
+    """The environment of every provisioning Git call: no inherited GIT_* variable (GIT_DIR, GIT_WORK_TREE, GIT_CONFIG_*, GIT_TEMPLATE_DIR
+    and the like could redirect it outside the checked copy or add configuration), no global (user) configuration, no prompt.
+    GIT_ASKPASS is empty, so Git consults neither core.askPass nor SSH_ASKPASS on an authentication challenge (either would run a
+    program as administrator); SSH_ASKPASS, SSLKEYLOGFILE (TLS secrets written to a chosen file) and every GCM_* variable (GCM_TRACE
+    writes a chosen file) are dropped as well."""
+    out = {k: v for k, v in env.items()
+           if not k.upper().startswith(("GIT_", "GCM_")) and k.upper() not in ("SSH_ASKPASS", "SSLKEYLOGFILE")}
+    out.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="", GCM_INTERACTIVE="never", GIT_CONFIG_GLOBAL=os.devnull)
+    return out
+
+
+def _git(m, git, path, args, env):
+    return m.run([git, "-c", f"safe.directory={path}", *GIT_ISOLATION, "-C", path, *args], GIT_TIMEOUT, env=env)
+
+
+def _existing_copy(m, git, copy, path, env):
+    """Decide what to do with a folder already at a copy's path: a final step dict, "checkout" (fetched, move it to the pin) or
+    "clone" (it was an unfinished clone and is now deleted)."""
+    # The helper runs elevated: Git config and hooks in a copy a standard user could have planted or changed would run as
+    # administrator, so an existing copy is used only when its metadata is its own .git folder (not a .git file or a commondir
+    # pointing elsewhere) and the whole copy, worktree and .git, is admin-only (safe.directory below relies on this). A tracked
+    # file a user can still write would let the accepted pinned build change afterwards.
+    dot_git = os.path.join(path, ".git")
+    if not m.isdir(dot_git):
+        return {"state": "failed", "reason": "untrusted-indirect-git" if m.isfile(dot_git) else "not-a-copy"}
+    if m.isfile(os.path.join(dot_git, "commondir")):
+        return {"state": "failed", "reason": "untrusted-indirect-git"}
+    problem = _trust(m, path, recursive=True)
+    if problem:
+        return {"state": "failed", "reason": f"untrusted-{problem}"}
+    r = _git(m, git, path, ["remote", "get-url", "origin"], env)
+    if not r.ok:
+        return {"state": "failed", "reason": "not-a-copy"}
+    if r.stdout.strip().removesuffix(".git").casefold() != copy["url"].removesuffix(".git").casefold():
+        return {"state": "failed", "reason": "other-origin"}
+    if not m.isfile(os.path.join(dot_git, "index")):
+        # No index: the pinned clone never finished its first checkout (it failed, timed out or was killed, possibly leaving
+        # .git\index.lock and part of the files). Only after verifying its origin and the admin-only trust above can this copy
+        # be treated as an unfinished clone and deleted, without following any link, before cloning it again.
+        reason = m.remove_tree(path)
+        if reason or m.isdir(path):
+            return {"state": "repair-failed", "reason": reason or "delete-failed"}
+        return "clone"
+    # Untracked files count as local changes too: an extra VI in the copy would otherwise be filed as the pinned commit.
+    r = _git(m, git, path, ["status", "--porcelain", "--untracked-files=all"], env)
+    if not r.ok:
+        return {"state": "failed", "reason": "status-failed"}
+    if r.stdout.strip():
+        return {"state": "failed", "reason": "local-changes"}
+    r = _git(m, git, path, ["rev-parse", "HEAD"], env)
+    if r.ok and r.stdout.strip() == copy["commit"]:
+        return {"state": "ready", "commit": copy["commit"]}
+    r = _git(m, git, path, ["fetch", "--quiet", "origin", copy["commit"]], env)
+    if not r.ok:
+        return {"state": "failed", "reason": "timeout" if r.timed_out else "fetch-failed"}
+    return "checkout"
+
+
+def ensure_copy(m, git, copy, path, env):
+    """Clone or move one plugins copy to its pinned commit (detached). A copy with local changes or another origin is left alone."""
+    if not git:
+        return {"state": "skipped", "reason": "git-missing"}
+    action = _existing_copy(m, git, copy, path, env) if m.isdir(path) else "clone"
+    if isinstance(action, dict):
+        return action
+    if action == "clone":
+        parent = ntpath.dirname(path) if os.name == "nt" else os.path.dirname(path)
+        r = m.run([git, "-c", f"safe.directory={path}", *GIT_ISOLATION, "-C", parent, "clone", "--no-checkout", "--template=",
+                   copy["url"], path], GIT_TIMEOUT, env=env)
+        if not r.ok:
+            return {"state": "failed", "reason": "timeout" if r.timed_out else "clone-failed"}
+    r = _git(m, git, path, ["checkout", "--quiet", "--detach", copy["commit"]], env)
+    if not r.ok:
+        return {"state": "failed", "reason": "checkout-failed"}
+    r = _git(m, git, path, ["rev-parse", "HEAD"], env)
+    if not r.ok or r.stdout.strip() != copy["commit"]:
+        return {"state": "failed", "reason": "commit-mismatch"}
+    return {"state": "ready", "commit": copy["commit"]}
+
+
+# --- files ----------------------------------------------------------------------------------------------------------------------------
+
+def write_if_changed(path, text, trust=None):
+    """Atomic write that leaves the file (and its time stamp) alone when the content is already the same and trust(path) finds no
+    problem. trust(path) runs before an existing file is opened, so a file that is not admin-only (another owner, a write grant, a
+    reparse point such as a link out of the folder) is replaced without being read by a new one, which takes the admin-only
+    permissions of its folder. Returns True if written."""
+    same = False
+    if os.path.lexists(path) and (trust is None or trust(path) is None):
+        try:
+            with open(path, "rb") as f:
+                same = f.read() == text.encode("utf-8")
+        except OSError:
+            pass
+    if same:
+        return False
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        _remove(tmp)
+        raise
+    return True
+
+
+def capabilities(vipm, labview, probe):
+    reasons = []
+    if not vipm["pro"]:
+        reasons.append("vipm-absent" if not vipm["present"] else "vipm-not-pro")
+    if not labview["present"]:
+        reasons.append("labview-absent")
+    elif probe["state"] != "passed":
+        reasons.append("labview-activation-not-proven")
+    return {"vipmPro": vipm["pro"], "labview": labview["present"], "labviewActivation": probe["state"] == "passed",
+            "prerequisitesMet": not reasons, "refusalReasons": reasons}
+
+
+def detect_all(m, pins, env):
+    """Detection only (no install): the NI and VIPM part of the receipt."""
+    vipm = detect.detect_vipm(m.run, env, m.folders, m.exists, pins["vipm"]["timeoutSeconds"])
+    labview, exe, folder = detect.detect_labview(m.registry, pins["labview"], m.exists)
+    cli = detect.find_labview_cli(m.folders, m.exists)
+    labview["probe"] = detect.probe_labview(m.run, env, exe, folder, cli, pins["labview"]["probe"], m.exists)
+    return vipm, labview
+
+
+def _readiness(step):
+    """The receipt records where the machine ended up, not what this run did ('installed' this time, 'present' the next), so a rerun
+    on an unchanged machine writes the same bytes (INST-REQ-121). The action itself goes to the log."""
+    return {"state": "ready"} if step["state"] in ("present", "installed") else step
+
+
+def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, log=print):
+    """Run the whole setup; returns the exit code. program_data is %ProgramData%\\VITechnologies\\ecosystem."""
+    env = child_env(base=m.environ)
+    os.makedirs(work, exist_ok=True)
+    # The folder chain is checked and the root made admin-only before anything follows or writes into it.
+    problem = m.secure(m.run, program_data, m.environ, m.folders)
+    if problem:
+        log(f"refusing to run: the ProgramData folder could not be made admin-only ({problem}); nothing was written")
+        return EXIT_STEP_FAILED
+    os.makedirs(program_data, exist_ok=True)
+    for sub in ("receipts", "sbom", "plugins"):
+        folder = os.path.join(program_data, sub)
+        problem = _trust(m, folder) if os.path.isdir(folder) else None
+        if problem:
+            log(f"refusing to run: {sub} is not admin-only ({problem}); nothing was written")
+            return EXIT_STEP_FAILED
+    steps = {}
+
+    vipm, labview = detect_all(m, pins, env)
+    log(f"VIPM: {vipm['state']}; LabVIEW {pins['labview']['label']}: {'present' if labview['present'] else labview['reason']}; "
+        f"probe: {labview['probe']['state']}")
+
+    steps["vscode"], vscode, _ = ensure_vscode(m, pins, work, env)
+    steps["node"], node = ensure_node(m, pins, work, env)
+    extension = extension_receipt(pins)
+    steps["extension"] = {"state": "skipped", "reason": EXTENSION_SKIPPED}
+    python = detect.detect_python(m.run, env, m.registry, pins["python"], m.exists)
+    git_exe = detect.find_git(m.folders, m.exists)
+    genv = git_env(env)
+    git = detect.detect_git(m.run, genv, git_exe)
+
+    root = os.path.join(program_data, "plugins")
+    if git["present"]:
+        os.makedirs(root, exist_ok=True)
+    copies, ready = [], []
+    for copy in pins["pluginsCopies"]:
+        path = os.path.join(root, copy["name"])
+        state = ensure_copy(m, git_exe if git["present"] else None, copy, path, genv)
+        copies.append({"name": copy["name"], "commit": copy["commit"], **{k: v for k, v in state.items() if k != "commit"}})
+        if state["state"] == "ready":
+            ready.append((copy, path))
+        log(f"plugins copy {copy['name']}: {state['state']}{' (' + state['reason'] + ')' if state.get('reason') else ''}")
+    steps["pluginsCopies"] = {"state": "ready"} if len(ready) == len(copies) else \
+        {"state": "failed", "reason": "copies-not-ready" if git["present"] else "git-missing"}
+    for name in ("vscode", "node", "extension"):
+        log(f"{name}: {steps[name]['state']}{' (' + steps[name]['reason'] + ')' if steps[name].get('reason') else ''}")
+
+    redact = sbom.Redactor.for_machine(m.registry, m.environ)
+    programs = sbom.installed_programs(m.registry, redact)
+    kit_sha = sha256_file(kit_exe) if kit_exe and os.path.isfile(kit_exe) else None
+    inventory = sbom.build_inventory([c for c, _ in ready], programs, kit_version, kit_sha)
+    filing = sbom.filing_doc([p for _, p in ready], pins["labview"]["label"]) if ready else None
+    receipt = redact.deep({
+        "schema": RECEIPT_SCHEMA,
+        "kit": {"name": sbom.KIT_NAME, "version": kit_version, "sha256": kit_sha},
+        "capabilities": capabilities(vipm, labview, labview["probe"]),
+        "vipm": vipm, "labview": labview, "node": node, "python": python, "git": git, "vscode": vscode, "extension": extension,
+        "pluginsCopies": copies, "steps": {k: _readiness(v) for k, v in steps.items()},
+        # Why filing.json was not written this run: no copy ready (each copy's own reason is under pluginsCopies).
+        "filingJson": {"state": "current"} if filing else {"state": "not-written", "reason": "no-plugins-copy-ready"},
+    })
+
+    errors = sbom.validate_inventory(inventory) + (sbom.validate_filing(filing, pins["labview"]["label"]) if filing else [])
+    leaks = redact.inventory_leaks(inventory)
+    if errors or leaks:
+        # Never write an inventory that fails its own check or would carry a user name, serial or profile path.
+        log(f"refusing to write: {len(errors)} structural problem(s), {len(leaks)} value(s) to redact")
+        for e in errors:
+            log(f"  {e}")
+        return EXIT_STEP_FAILED
+
+    # The receipt goes last: when a write fails, the receipt left on disk still describes the files beside it.
+    files = (("sbom\\inventory.cdx.json", inventory), ("filing.json", filing), ("receipts\\detection.json", receipt))
+    for rel, doc in files:
+        if doc is None:
+            log(f"not written (no plugins copy ready; an existing file is left as it is): {rel}")
+            continue
+        path = os.path.join(program_data, *rel.split("\\"))
+        try:
+            written = write_if_changed(path, sbom.dumps(doc), lambda p: _trust(m, p))
+        except OSError as e:
+            log(f"could not write {rel} ({e.strerror or e}); the files not named as written above are left as they were")
+            return EXIT_STEP_FAILED
+        log(f"{'wrote' if written else 'unchanged'}: {rel}")
+    caps = receipt["capabilities"]
+    log("filing prerequisites met" if caps["prerequisitesMet"] else f"filing prerequisites not met: {', '.join(caps['refusalReasons'])}")
+    failed = [k for k, v in steps.items() if v["state"] == "failed"]
+    if failed:
+        log(f"failed steps: {', '.join(failed)}")
+        return EXIT_STEP_FAILED
+    return EXIT_OK

@@ -1,0 +1,71 @@
+# Testing the filing kit on Windows
+
+These runs are operator work (ecosystem#106). They are **not done yet**: the unit tests in `tests/test_filing.py` run with no
+Windows host, against a fake registry and fake programs. Record each run's result in ecosystem#106 together with the kit's
+SHA256SUMS line. Do not attach the receipt from a real laptop to a public issue: send only the fields asked for below.
+
+## Before you start
+
+Build the kit from a clean checkout and verify it:
+
+```
+python -m filing.kit build --out kit-filing\<12-hex commit>
+python -m filing.kit verify kit-filing\<12-hex commit>
+```
+
+## 1. Windows Sandbox: the refusal path
+
+Windows Sandbox has no NI software and no VIPM, so it exercises the refusal path. It also exercises the Python bootstrap, the VS Code
+and Node installs and the clones.
+
+1. Start Windows Sandbox with networking on. Map the kit folder read-only.
+2. Git is not on a fresh Sandbox and the kit does not install it (an open operator decision). To test the clones, install the Git
+   for Windows 64-bit setup first. Without Git the copies are skipped and the kit ends with exit code 3.
+3. In an elevated PowerShell, run `$p = Start-Process <kit>\ecosystem-filing-setup.exe -ArgumentList '/S' -Wait -PassThru`. The
+   exit code is `$p.ExitCode`. To test the Community branch as well, install VIPM Community first and set
+   `$env:VIPM_COMMUNITY_EDITION = '1'` in that PowerShell before you start the kit.
+4. Check:
+   - the exit code is 0, or 3 without Git;
+   - `C:\ProgramData\VITechnologies\ecosystem\receipts\detection.json` has `capabilities.prerequisitesMet` false and
+     `refusalReasons` `["vipm-absent", "labview-absent"]`, or `vipm-not-pro` with VIPM Community;
+   - `py -3.14 -m filing validate C:\ProgramData\VITechnologies\ecosystem\filing.json` and the same for
+     `sbom\inventory.cdx.json` print nothing and exit 0. Run them from `C:\Program Files\VITechnologies\ecosystem-filing`;
+   - `filing.json` lists both copies, and `git -C <copy> rev-parse HEAD` equals the commit in `filing\pins.json`;
+   - the receipt and inventory hold no `WDAGUtilityAccount`, no `C:\Users\` and no serial;
+   - no file named `machine.cdx.json` exists anywhere under `C:\Users`, and VS Code's user `settings.json` is unchanged or absent;
+   - `icacls C:\ProgramData\VITechnologies\ecosystem` shows only Administrators and SYSTEM with full control and Users with read
+     and execute, and the folder's owner (`(Get-Item C:\ProgramData\VITechnologies\ecosystem).GetAccessControl().Owner`) is
+     Administrators, and `(Get-Item C:\ProgramData\VITechnologies\ecosystem).GetAccessControl().AreAccessRulesProtected` is `True`;
+     `C:\ProgramData\VITechnologies` shows the same, because the kit gives each folder it creates the allowlist as it creates it;
+   - when `C:\ProgramData\VITechnologies` was first created by a standard user (or is a junction), the run refuses with `could not be made admin-only (owner)` (or `reparse-point`) and writes nothing;
+   - when `C:\ProgramData\VITechnologies\ecosystem` was first created in an elevated PowerShell with `New-Item -ItemType Directory`
+     (so it inherits the permissions that let Users write), the run refuses with `could not be made admin-only (writable)`, writes
+     nothing, and `icacls` shows that folder's permissions unchanged;
+   - as a standard user, creating a file in `C:\ProgramData\VITechnologies\ecosystem\plugins` fails with access denied.
+5. As the Sandbox user, in a non-elevated VS Code, install LBA: `code --install-extension svelderrainruiz.labview-benchmark-actor`,
+   then check `code --list-extensions` lists it. The kit does not do this step: extensions are per user (`extension.state` is
+   `skipped` in the receipt).
+6. Run the kit a second time. Check that the exit code is the same and that the three files have the same bytes and the same
+   modification times: the rerun is idempotent.
+7. With Git, simulate a killed checkout. In an elevated PowerShell, delete
+   `C:\ProgramData\VITechnologies\ecosystem\plugins\<copy>\.git\index` and create an empty `.git\index.lock` next to it, then run
+   the kit again. Check that the exit code is 0, that `index.lock` is gone, that the copy's `HEAD` equals its pin and that
+   `filing.json` still lists it: the copy was deleted and cloned again.
+
+## 2. The real laptop (VIPM Pro, LabVIEW 2025 Q3 64-bit)
+
+1. Close VIPM and LabVIEW, then run the kit elevated.
+2. Check:
+   - `vipm.state` is `pro`;
+   - `labview.present` is true with `version` 25.3.x;
+   - `labview.probe.state`. With no `AddTwoNumbers.vi` among the candidates in `pins.json` it is `not-run` /
+     `probe-vi-missing`, which is expected until the operator chooses the probe VI. If it is `passed`, `prerequisitesMet` is true;
+   - the inventory lists the two copies (subject 2), the machine's programs (subject 3) and the kit (subject 4). Its kit hash equals
+     the kit's SHA256SUMS line.
+3. Run the kit again: the three files are unchanged.
+4. As the laptop user (not elevated), install LBA in VS Code if it is not there yet: `code --install-extension
+   svelderrainruiz.labview-benchmark-actor`. The kit never installs it.
+5. Start a capture in LBA and check that LBA merges the inventory into its own `machine.cdx.json` (labview-benchmark-actor#247).
+   That check belongs to LBA: the kit does not write that file.
+6. Report in ecosystem#106: the kit's SHA256SUMS line, the exit codes of both runs, `capabilities`, the probe's state and reason,
+   and the number of components per subject. Do not report the paths, the user name or the program list.

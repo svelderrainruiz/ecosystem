@@ -1,0 +1,330 @@
+"""Detection for the filing kit (ecosystem#106): VIPM edition and activation, LabVIEW 2025 Q3 64-bit and its known-answer probe, Node,
+Python, Git and VS Code. NI products are only detected, never installed.
+
+Every external call goes through a bounded runner (filing.run.run_bounded) with VIPM_NONINTERACTIVE=1, and every registry read goes
+through a small reader, so the tests drive both with fakes. A result holds versions, editions, states and reasons only: no serial, no
+installation id, no user name and no path.
+"""
+import json
+import ntpath
+import os
+import re
+import uuid
+
+VIPM_RELATIVE = ("JKI\\VI Package Manager\\support\\vipm.exe",)
+LABVIEW_ROOT = "SOFTWARE\\National Instruments\\LabVIEW"
+LABVIEW_CLI_RELATIVE = "National Instruments\\Shared\\LabVIEW CLI\\LabVIEWCLI.exe"
+NODE_KEY = "SOFTWARE\\Node.js"
+PYTHON_CORE = "SOFTWARE\\Python\\PythonCore"
+GIT_RELATIVE = ("Git\\cmd\\git.exe",)
+NODE_RELATIVE = ("nodejs\\node.exe",)
+# VS Code's system installer (Inno Setup) always registers under this AppId; the user installer uses another one, in HKCU.
+VSCODE_SYSTEM_KEY = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{EA457B21-F73E-494C-ACAB-524FDE069978}_is1"
+VERSION_TIMEOUT = 30
+COMMUNITY_MESSAGE = "requires VIPM Professional"
+VIPM_ENTITLEMENT_EXIT = 6
+VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+# KNOWNFOLDERIDs of the machine folders the elevated helper runs programs from or writes below (ProgramFiles is FOLDERID_ProgramFilesX64).
+KNOWN_FOLDERS = {"System": "1AC14E77-02E7-4E5D-B744-2EB1AE5198B7", "ProgramFiles": "6D809377-6AF0-444B-8957-A3773F02200E",
+                 "ProgramFilesX86": "7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E", "ProgramData": "62AB5D82-FDC1-4DC3-A9DD-070D1D495D97"}
+
+
+def known_folders():
+    """The System, 64-bit and 32-bit Program Files and ProgramData folders as Windows reports them (SHGetKnownFolderPath), never from
+    the environment: the helper runs elevated, and SystemRoot, ProgramW6432, ProgramFiles and ProgramData are variables the user who
+    starts it can set, so a planted folder could supply a program it runs as administrator. Empty on a host that is not Windows."""
+    if os.name != "nt":
+        return {}
+    import ctypes
+    from ctypes import wintypes
+    shell32, ole32 = ctypes.WinDLL("shell32"), ctypes.WinDLL("ole32")
+    get = shell32.SHGetKnownFolderPath
+    get.argtypes = (ctypes.c_char_p, wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(ctypes.c_void_p))
+    get.restype = ctypes.c_long
+    ole32.CoTaskMemFree.argtypes = (ctypes.c_void_p,)
+    found = {}
+    for name, folder_id in KNOWN_FOLDERS.items():
+        path = ctypes.c_void_p()
+        try:
+            if get(uuid.UUID(folder_id).bytes_le, 0, None, ctypes.byref(path)) != 0 or not path.value:
+                raise OSError(f"Windows did not report the {name} folder")
+            found[name] = ctypes.wstring_at(path.value)
+        finally:
+            ole32.CoTaskMemFree(path)
+    return found
+
+
+class WinRegistry:
+    """Read-only HKLM reader. view 64 is the native view, view 32 is WOW6432Node. A missing key reads as None (values) or [] (subkeys)."""
+
+    def __init__(self):
+        import winreg
+        self._w = winreg
+
+    def _open(self, path, view):
+        w = self._w
+        flag = w.KEY_WOW64_64KEY if view == 64 else w.KEY_WOW64_32KEY
+        return w.OpenKey(w.HKEY_LOCAL_MACHINE, path, 0, w.KEY_READ | flag)
+
+    def subkeys(self, path, view=64):
+        try:
+            with self._open(path, view) as k:
+                names, i = [], 0
+                while True:
+                    try:
+                        names.append(self._w.EnumKey(k, i))
+                    except OSError:
+                        return names
+                    i += 1
+        except OSError:
+            return []
+
+    def values(self, path, view=64):
+        try:
+            with self._open(path, view) as k:
+                found, i = {}, 0
+                while True:
+                    try:
+                        name, data, _ = self._w.EnumValue(k, i)
+                    except OSError:
+                        return found
+                    found[name] = data
+                    i += 1
+        except OSError:
+            return None
+
+
+def env_get(environ, name, default=None):
+    """Windows variable names ignore case, and a copy of os.environ there holds them in capitals."""
+    if name in environ:
+        return environ[name]
+    folded = name.casefold()
+    return next((v for k, v in environ.items() if k.casefold() == folded), default)
+
+
+def program_roots(folders):
+    """The 64-bit Program Files first, then the 32-bit one, from known_folders()."""
+    roots = []
+    for name in ("ProgramFiles", "ProgramFilesX86"):
+        value = folders.get(name)
+        if value and value not in roots:
+            roots.append(value)
+    return roots
+
+
+def find_program(relatives, folders, exists):
+    """The program in a machine location (Program Files, as Windows reports it) only. The helper runs elevated, so neither PATH, which
+    a user can extend with a folder of their own, nor an inherited Program Files variable is ever used."""
+    for root in program_roots(folders):
+        for rel in relatives:
+            path = ntpath.join(root, rel)
+            if exists(path):
+                return path
+    return None
+
+
+def _version(text):
+    m = VERSION.search(text or "")
+    return ".".join(m.groups()) if m else None
+
+
+# --- VIPM -----------------------------------------------------------------------------------------------------------------------------
+
+def parse_vipm_about(found, result):
+    """`vipm --json about` -> edition and activation. Community (exit 6, `--json` needs Pro) or absent is not Pro."""
+    out = {"state": "absent", "present": False, "edition": None, "activated": None, "version": None, "pro": False}
+    if not found or result is None or result.missing:
+        return out
+    out["present"] = True
+    if result.timed_out:
+        out["state"] = "timeout"
+        return out
+    text = f"{result.stdout}\n{result.stderr}"
+    if result.exit_code == VIPM_ENTITLEMENT_EXIT or COMMUNITY_MESSAGE in text:
+        out.update(state="community", edition="Community")
+        return out
+    if result.exit_code != 0:
+        out["state"] = "error"
+        return out
+    try:
+        data = json.loads(result.stdout)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict) or not isinstance(data.get("edition"), str):
+        out["state"] = "error"
+        return out
+    edition = data["edition"].strip()
+    activated = data.get("valid_activation_code") is True
+    version = data.get("version")
+    out.update(edition=edition, activated=activated, version=version if isinstance(version, str) else None)
+    if edition.casefold() == "professional":
+        out.update(state="pro" if activated else "pro-not-activated", pro=activated)
+    elif edition.casefold() in ("community", "free"):
+        out["state"] = "community"
+    else:
+        out["state"] = "not-pro"
+    return out
+
+
+def detect_vipm(run, env, folders, exists, timeout):
+    vipm = find_program(VIPM_RELATIVE, folders, exists)
+    result = run([vipm, "--json", "about"], timeout, env=env) if vipm else None
+    return parse_vipm_about(vipm, result)
+
+
+# --- LabVIEW --------------------------------------------------------------------------------------------------------------------------
+
+def detect_labview(reg, pin, exists):
+    """LabVIEW installs from the registry (both views), and whether the target (2025 Q3, 64-bit) is present. Only Version and
+    VersionString are copied; SerialNo, RegisteredOwner and RegisteredOrganization are never read into the result. `Type` (Pro or
+    Eval) is undocumented and kept as advisory only. Returns (result, the target's LabVIEW.exe or None, its folder or None)."""
+    installed = []
+    for view, bitness in ((64, "64-bit"), (32, "32-bit")):
+        for key in sorted(reg.subkeys(LABVIEW_ROOT, view)):
+            if not re.fullmatch(r"\d+\.0", key):
+                continue
+            v = reg.values(f"{LABVIEW_ROOT}\\{key}", view) or {}
+            installed.append({"key": key, "bitness": bitness, "version": _str(v.get("Version")),
+                              "versionString": _str(v.get("VersionString"))})
+    out = {"target": pin["label"], "present": False, "version": None, "versionString": None, "typeAdvisory": None,
+           "reason": "not-installed", "installed": installed}
+    v = reg.values(f"{LABVIEW_ROOT}\\{pin['registryKey']}", 64)
+    if v is None:
+        return out, None, None
+    version, folder = _str(v.get("Version")), _str(v.get("Path"))
+    out.update(version=version, versionString=_str(v.get("VersionString")), typeAdvisory=_str(v.get("Type")))
+    if not version or not version.startswith(pin["versionPrefix"]):
+        out["reason"] = "other-release"
+        return out, None, None
+    exe = ntpath.join(folder, "LabVIEW.exe") if folder else None
+    if not exe or not exists(exe):
+        out["reason"] = "labview-exe-missing"
+        return out, None, None
+    out.update(present=True, reason=None)
+    return out, exe, folder
+
+
+def _str(value):
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def find_labview_cli(folders, exists):
+    for root in reversed(program_roots(folders)):
+        path = ntpath.join(root, LABVIEW_CLI_RELATIVE)
+        if exists(path):
+            return path
+    return None
+
+
+_NUMBER_LINE = re.compile(r"\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*")
+
+
+def probe_answer(stdout):
+    """The VI's result: the complete number on the last stdout line that holds nothing but a number, or None. A number inside other
+    text (a port, a version, a diagnostic) is never taken as the answer, and -42, 42e3 or 420 are not 42."""
+    for line in reversed((stdout or "").splitlines()):
+        m = _NUMBER_LINE.fullmatch(line)
+        if m:
+            value = float(m.group(1))
+            return int(value) if value.is_integer() else value
+    return None
+
+
+def probe_labview(run, env, exe, folder, cli, probe, exists):
+    """The known-answer probe: LabVIEWCLI RunVI adds 20 and 22 and must print 42 and exit 0. The VI is NI's AddTwoNumbers example
+    (prior art: ProjectBuddy capture-activation.sh); where no candidate exists the probe is not run, never guessed."""
+    out = {"state": "not-run", "reason": None, "exitCode": None, "inputs": list(probe["inputs"]), "expected": probe["expected"]}
+    if not exe:
+        out["reason"] = "labview-absent"
+        return out
+    if not cli:
+        out["reason"] = "labviewcli-missing"
+        return out
+    bases = {"cli": ntpath.dirname(cli), "labview": folder}
+    vi = next((p for p in (ntpath.join(bases[c["base"]], c["path"]) for c in probe["viCandidates"]) if exists(p)), None)
+    if not vi:
+        out["reason"] = "probe-vi-missing"
+        return out
+    argv = [cli, "-OperationName", "RunVI", "-VIPath", vi, "-LabVIEWPath", exe, "-PortNumber", str(probe["portNumber"]),
+            *(str(i) for i in probe["inputs"])]
+    r = run(argv, probe["timeoutSeconds"], env=env)
+    if r.missing:
+        out["reason"] = "labviewcli-missing"
+        return out
+    out["exitCode"] = r.exit_code
+    if r.timed_out:
+        out.update(state="failed", reason="timeout")
+    elif r.exit_code != 0:
+        out.update(state="failed", reason="exit-code")
+    elif probe_answer(r.stdout) != probe["expected"]:
+        out.update(state="failed", reason="wrong-answer")
+    else:
+        out["state"] = "passed"
+    return out
+
+
+# --- Node, Python, Git, VS Code -------------------------------------------------------------------------------------------------------
+
+def _tool_version(run, env, exe, args=("--version",)):
+    if not exe:
+        return None, "absent"
+    r = run([exe, *args], VERSION_TIMEOUT, env=env)
+    if r.missing:
+        return None, "absent"
+    if r.timed_out:
+        return None, "timeout"
+    if r.exit_code != 0:
+        return None, "error"
+    version = _version(r.stdout)
+    return version, None if version else "unparsable"
+
+
+def find_node(reg, folders, exists):
+    """Node from its machine-wide registration (HKLM, written by the elevated MSI), else from Program Files; never from PATH."""
+    v = reg.values(NODE_KEY, 64) or {}
+    folder = _str(v.get("InstallPath"))
+    if folder and exists(ntpath.join(folder, "node.exe")):
+        return ntpath.join(folder, "node.exe")
+    return find_program(NODE_RELATIVE, folders, exists)
+
+
+def detect_node(run, env, node, minimum_major):
+    version, reason = _tool_version(run, env, node)
+    meets = bool(version) and int(version.split(".")[0]) >= minimum_major
+    return {"present": bool(version), "version": version, "minimumMajor": minimum_major, "meetsMinimum": meets,
+            "reason": reason if reason else (None if meets else "below-minimum")}
+
+
+def find_python(reg, tag, exists):
+    v = reg.values(f"{PYTHON_CORE}\\{tag}\\InstallPath", 64) or {}
+    exe = _str(v.get("ExecutablePath"))
+    if not exe and _str(v.get("")):
+        exe = ntpath.join(v[""].strip(), "python.exe")
+    return exe if exe and exists(exe) else None
+
+
+def detect_python(run, env, reg, pin, exists):
+    exe = find_python(reg, pin["registryTag"], exists)
+    version, reason = _tool_version(run, env, exe)
+    tags = sorted(t for t in reg.subkeys(PYTHON_CORE, 64) if re.fullmatch(r"\d+\.\d+(-32|-arm64)?", t))
+    return {"present": bool(version), "version": version, "pinned": pin["version"], "registeredTags": tags,
+            "matchesPinnedMinor": bool(version) and version.startswith(pin["registryTag"] + "."), "reason": reason}
+
+
+def find_git(folders, exists):
+    return find_program(GIT_RELATIVE, folders, exists)
+
+
+def detect_git(run, env, git):
+    version, reason = _tool_version(run, env, git)
+    return {"present": bool(version), "version": version, "reason": reason}
+
+
+def detect_vscode(reg, exists):
+    """The system-wide VS Code: (result, its code.cmd or None)."""
+    v = reg.values(VSCODE_SYSTEM_KEY, 64) or {}
+    folder = _str(v.get("InstallLocation"))
+    cli = ntpath.join(folder, "bin", "code.cmd") if folder else None
+    if not cli or not exists(cli):
+        return {"present": False, "version": None, "scope": None}, None
+    return {"present": True, "version": _str(v.get("DisplayVersion")), "scope": "machine"}, cli
