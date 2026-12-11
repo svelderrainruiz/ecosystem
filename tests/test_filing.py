@@ -393,6 +393,38 @@ class ChildEnvironment(unittest.TestCase):
         self.assertEqual({k: seen.get(k) for k in KEPT_ENV}, KEPT_ENV)
         self.assertEqual(len(seen["AAA_LONG"]), 5000)
 
+    @unittest.skipUnless(_makensis(), "needs Windows and makensis")
+    def test_the_installer_reports_every_failure_to_clean_and_restores_what_it_used(self):
+        nsh = (PKG / "nsis" / "environment.nsh").read_text(encoding="utf-8")
+        # Each fault gives one call the result Windows returns when it fails. The error flag is set before the call: an earlier
+        # instruction's error must not read as a failure to clean.
+        faults = {"none": None,
+                  "snapshot": ("System::Call 'kernel32::GetEnvironmentStringsW()p.R0'", "StrCpy $R0 0"),
+                  "copy": ("System::Call 'kernel32::LocalAlloc(i 0, i R7)p.R7'", "StrCpy $R7 0"),
+                  "removal": ("System::Call 'kernel32::SetEnvironmentVariableW(p R7, p 0)i.R4'", "StrCpy $R4 0"),
+                  "PSModulePath": ("System::Call 'kernel32::SetEnvironmentVariableW(w \"PSModulePath\", "
+                                   "w \"$SYSDIR\\WindowsPowerShell\\v1.0\\Modules\")i.R4'", "StrCpy $R4 0")}
+        registers = [f"$R{i}" for i in range(9)]
+        env = {k: v for k, v in os.environ.items() if k.upper() not in {p.upper() for p in DENIED_ENV}}
+        env.update(DENIED_ENV)
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, fault in faults.items():
+                with self.subTest(fault=name):
+                    if fault:
+                        self.assertEqual(nsh.count(fault[0]), 1, fault[0])
+                    Path(tmp, f"{name}.nsh").write_text(nsh.replace(*fault) if fault else nsh, encoding="utf-8")
+                    Path(tmp, f"{name}.nsi").write_text(
+                        f'Unicode true\nRequestExecutionLevel user\nSilentInstall silent\nOutFile "{name}.exe"\n!include "{name}.nsh"\n'
+                        "Section\n" + "".join(f"  StrCpy {r} {r[1:].lower()}\n" for r in registers) +
+                        '  SetErrors\n  Push "sentinel"\n  Call CleanEnvironment\n  StrCpy $0 ok\n  IfErrors 0 +2\n    StrCpy $0 errors\n  Pop $1\n'
+                        f'  FileOpen $2 "$EXEDIR\\{name}.txt" w\n  FileWrite $2 "$0|$1|{"|".join(registers)}"\n  FileClose $2\n'
+                        "SectionEnd\n", encoding="utf-8")
+                    subprocess.run([_makensis(), "/V1", f"{name}.nsi"], cwd=tmp, check=True, capture_output=True, timeout=120,
+                                   stdin=subprocess.DEVNULL)
+                    subprocess.run([str(Path(tmp, f"{name}.exe"))], env=env, cwd=tmp, check=True, timeout=120, stdin=subprocess.DEVNULL)
+                    self.assertEqual(Path(tmp, f"{name}.txt").read_text(encoding="mbcs").split("|"),
+                                     ["ok" if fault is None else "errors", "sentinel", *(r[1:].lower() for r in registers)])
+
 
 class VipmDetection(unittest.TestCase):
     """INST-REQ-110: `vipm --json about` gives the edition and activation; Community, absent or a hang is not Pro."""
