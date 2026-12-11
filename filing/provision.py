@@ -453,7 +453,8 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
             log(f"  {e}")
         return EXIT_STEP_FAILED
 
-    # The receipt goes last: when a write fails, the receipt left on disk still describes the files beside it.
+    # The receipt goes last, so a new receipt never precedes the files it describes. A failed write stops here and leaves the
+    # previous receipt, which can then be older than the inventory (and filing.json) written before it.
     files = (("sbom\\inventory.cdx.json", inventory), ("filing.json", filing), ("receipts\\detection.json", receipt))
     for rel, doc in files:
         if doc is None:
