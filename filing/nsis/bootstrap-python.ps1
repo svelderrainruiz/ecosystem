@@ -83,7 +83,8 @@ Write-Output "Installing Python $($pin.version) for all users"
 $p = Start-Process -FilePath $exe -ArgumentList @('/quiet', 'InstallAllUsers=1', 'PrependPath=0', 'Include_test=0', 'Include_launcher=1', 'Shortcuts=0') -PassThru
 # Bounded like every other external call of the kit (INST-REQ-109): a stalled installer is ended with its whole process tree.
 if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {
-    & "$env:SystemRoot\System32\taskkill.exe" /PID $p.Id /T /F 2>&1 | Out-Null
+    # The System folder from Windows itself, not the SystemRoot variable, which the user who starts the elevated kit can set.
+    & (Join-Path ([Environment]::SystemDirectory) 'taskkill.exe') /PID $p.Id /T /F 2>&1 | Out-Null
     Write-Output "The Python installer did not finish within $TimeoutSeconds s and was ended."
     Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
     exit 44

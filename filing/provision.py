@@ -162,6 +162,8 @@ class Machine:
     isdir: object = os.path.isdir
     isfile: object = os.path.isfile
     environ: dict = field(default_factory=lambda: dict(os.environ))
+    # The System, Program Files and ProgramData folders as Windows reports them: programs are never found through the environment.
+    folders: dict = field(default_factory=detect.known_folders)
     fetch: object = fetch_pinned
     trust: object = acl.trust_problem
     secure: object = acl.secure_dir
@@ -169,7 +171,7 @@ class Machine:
 
 
 def _trust(m, path, recursive=False):
-    return m.trust(m.run, path, recursive, m.environ)
+    return m.trust(m.run, path, recursive, m.environ, m.folders)
 
 
 def load_pins(path):
@@ -223,12 +225,12 @@ def ensure_vscode(m, pins, work, env):
 
 def ensure_node(m, pins, work, env):
     pin = pins["node"]
-    found = detect.detect_node(m.run, env, detect.find_node(m.registry, m.environ, m.exists), pin["minimumMajor"])
+    found = detect.detect_node(m.run, env, detect.find_node(m.registry, m.folders, m.exists), pin["minimumMajor"])
     if found["meetsMinimum"]:
         return {"state": "present"}, found
-    msiexec = ntpath.join(detect.env_get(m.environ, "SystemRoot", "C:\\Windows"), "System32", "msiexec.exe")
+    msiexec = ntpath.join(m.folders["System"], "msiexec.exe")
     step = _download_and_run(m, pin, work, "node-x64.msi", lambda p: [msiexec, "/i", p, "/qn", "/norestart", "ALLUSERS=1"], env, MSI_OK)
-    found = detect.detect_node(m.run, env, detect.find_node(m.registry, m.environ, m.exists), pin["minimumMajor"])
+    found = detect.detect_node(m.run, env, detect.find_node(m.registry, m.folders, m.exists), pin["minimumMajor"])
     if step["state"] == "installed" and not found["meetsMinimum"]:
         step = {"state": "failed", "reason": "not-detected-after-install"}
     return step, found
@@ -367,9 +369,9 @@ def capabilities(vipm, labview, probe):
 
 def detect_all(m, pins, env):
     """Detection only (no install): the NI and VIPM part of the receipt."""
-    vipm = detect.detect_vipm(m.run, env, m.environ, m.exists, pins["vipm"]["timeoutSeconds"])
+    vipm = detect.detect_vipm(m.run, env, m.folders, m.exists, pins["vipm"]["timeoutSeconds"])
     labview, exe, folder = detect.detect_labview(m.registry, pins["labview"], m.exists)
-    cli = detect.find_labview_cli(m.environ, m.exists)
+    cli = detect.find_labview_cli(m.folders, m.exists)
     labview["probe"] = detect.probe_labview(m.run, env, exe, folder, cli, pins["labview"]["probe"], m.exists)
     return vipm, labview
 
@@ -385,7 +387,7 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
     env = child_env(base=m.environ)
     os.makedirs(work, exist_ok=True)
     # The folder chain is checked and the root made admin-only before anything follows or writes into it.
-    problem = m.secure(m.run, program_data, m.environ)
+    problem = m.secure(m.run, program_data, m.environ, m.folders)
     if problem:
         log(f"refusing to run: the ProgramData folder could not be made admin-only ({problem}); nothing was written")
         return EXIT_STEP_FAILED
@@ -407,7 +409,7 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
     extension = extension_receipt(pins)
     steps["extension"] = {"state": "skipped", "reason": EXTENSION_SKIPPED}
     python = detect.detect_python(m.run, env, m.registry, pins["python"], m.exists)
-    git_exe = detect.find_git(m.environ, m.exists)
+    git_exe = detect.find_git(m.folders, m.exists)
     genv = git_env(env)
     git = detect.detect_git(m.run, genv, git_exe)
 

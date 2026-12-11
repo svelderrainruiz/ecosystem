@@ -14,7 +14,9 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
 
 1. **Detect.** Every external call has a time limit, gets no console input and runs with `VIPM_NONINTERACTIVE=1`, because VIPM can
    hang after GUI use. The helper runs elevated, so VIPM, Git and Node are started only from Program Files or a folder an HKLM key
-   names, never found through PATH.
+   names, never found through PATH. Program Files, the System folder (PowerShell, msiexec, taskkill) and ProgramData are the folders
+   Windows reports (known folders), never `ProgramW6432`, `ProgramFiles`, `SystemRoot` or `ProgramData` from the environment, which
+   the user who starts the kit can set.
    - **VIPM.** The kit reads the edition and activation with `vipm --json about`. Community Edition, or no VIPM, is "not Pro".
      Community answers with exit code 6, because `--json` needs Pro. Setting `VIPM_COMMUNITY_EDITION=1` forces Community, which
      is how to test this path.
@@ -98,8 +100,10 @@ python -m filing validate %ProgramData%\VITechnologies\ecosystem\sbom\inventory.
 ```
 
 - `python -m filing.kit build` compiles [nsis/filing.nsi](nsis/filing.nsi) with the pinned NSIS 3.10 of `installer/pins.json`. It
-  builds only the checkout that holds the code you run, which must be clean, and names the kit folder after its commit, so every
-  build input comes from that one commit. Unlike the Runner and concentrator kits, it has no `--repo` option.
+  builds only the checkout that holds the code you run, which must be clean, refuses when its build modules are imported from another
+  folder, passes `-NOCONFIG` so that no `nsisconf.nsh` outside the checkout is read, and names the kit folder after the commit. So
+  every build input except the pinned NSIS toolchain comes from that one commit. Unlike the Runner and concentrator kits, it has no
+  `--repo` option.
 - `python -m filing detect` prints the VIPM and LabVIEW detection. It installs and writes nothing.
 - `python -m filing validate` checks a `filing.json` or an inventory.
 - Running the kit again is the repair: it checks every step and rewrites the files from the machine as it is now.

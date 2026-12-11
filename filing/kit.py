@@ -5,8 +5,10 @@
 
 The kit holds exactly ecosystem-filing-setup.exe and SHA256SUMS. It is built only from the checkout that holds this code, which must
 be clean and whose commit names the folder: the script, the packaged helper, the NSIS pins, the version and the build code then all
-come from that one commit (there is no option to build another checkout). It uses the same pinned zip, defines, script commands and
-flags as the Runner and concentrator installers. The build installs nothing.
+come from that one commit (there is no option to build another checkout, and the build refuses when its modules are imported from
+elsewhere). It uses the same pinned zip, defines, script commands and flags as the Runner and concentrator installers, plus
+-NOCONFIG, so no nsisconf.nsh outside the checkout is read. The build installs nothing. On a host that is not Windows, the pinned zip
+is checked but the host's makensis compiles (installer/build.py).
 """
 import argparse
 import hashlib
@@ -28,15 +30,23 @@ def build_installer(repo, out):
     pins = build.load_pins()
     makensis = build.fetch_nsis(pins, build.download_dir())
     nsis = Path(repo) / "filing" / "nsis"
-    checked_run(compile_command(makensis, pins, nsis / "filing.nsi", out, __version__), nsis)
+    command = compile_command(makensis, pins, nsis / "filing.nsi", out, __version__)
+    # No nsisconf.nsh from the toolchain, NSISCONFDIR or the builder's profile: only the checkout's files define the build.
+    command.insert(1, "-NOCONFIG")
+    checked_run(command, nsis)
 
 
 def checksums(kit):
     return f"{hashlib.sha256((kit / EXE).read_bytes()).hexdigest()}  {EXE}\n".encode("ascii")
 
 
-def make_kit(out, repo=REPO, builder=build_installer, git=checked_run):
+def make_kit(out, repo=REPO, builder=None, git=None):
+    builder, git = builder or build_installer, git or checked_run
     repo, out = Path(repo).resolve(), Path(out).absolute()
+    # The pins and the build code are imported, so the clean check and the commit cover them only when they are imported from repo.
+    for module in (sys.modules[__name__], build, sys.modules[compile_command.__module__]):
+        if not Path(module.__file__).resolve().is_relative_to(repo):
+            raise KitError(f"{module.__name__} is not imported from the checkout being built")
     if git(["git", "status", "--porcelain", "--untracked-files=all"], repo):
         raise KitError("checkout is dirty")
     head = git(["git", "rev-parse", "HEAD"], repo).strip()

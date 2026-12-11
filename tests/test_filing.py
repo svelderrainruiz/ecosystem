@@ -36,6 +36,12 @@ PY = "C:\\Program Files\\Python314\\python.exe"
 GIT = "C:\\Program Files\\Git\\cmd\\git.exe"
 ENV = {"ProgramW6432": "C:\\Program Files", "ProgramFiles": "C:\\Program Files", "ProgramFiles(x86)": "C:\\Program Files (x86)",
        "SystemRoot": "C:\\Windows", "USERNAME": "jdoe"}
+FOLDERS = {"System": "C:\\Windows\\System32", "ProgramFiles": "C:\\Program Files", "ProgramFilesX86": "C:\\Program Files (x86)",
+           "ProgramData": "C:\\ProgramData"}
+# A folder the user who starts the elevated kit controls, set as every variable that could name a machine folder.
+PLANTED = "C:\\Users\\alice\\planted"
+PLANTED_ENV = {"ProgramW6432": PLANTED, "ProgramFiles": PLANTED, "ProgramFiles(x86)": PLANTED, "SystemRoot": PLANTED,
+               "windir": PLANTED, "ProgramData": PLANTED}
 PRO = json.dumps({"version": "2026.1.0", "cli_version": "1.4.0", "installation_id": "5f2c-INSTALLATION-ID-a91e",
                   "edition": "Professional", "valid_activation_code": True, "valid_through": "Perpetual"})
 COMMUNITY_TEXT = "error: The '--json' option requires VIPM Professional Edition. Use --help for details."
@@ -158,21 +164,24 @@ class World:
         ]
         self.run = Runner(rules)
         self.reg = reg or registry()
-        self.m = provision.Machine(run=self.run, registry=self.reg, exists=self.files.__contains__,
-                                   environ=dict(ENV), fetch=self._fetch, trust=self._trust, secure=self._secure)
+        self.m = provision.Machine(run=self.run, registry=self.reg, exists=self.files.__contains__, environ=dict(ENV),
+                                   folders=dict(FOLDERS), fetch=self._fetch, trust=self._trust, secure=self._secure)
         self.fetched = []
         self.untrusted = {}
         self.secured = []
+        self.acl_folders = []
         self.secure_ok = True
         self.checkout_fails = False
 
-    def _trust(self, run, path, recursive, environ):
+    def _trust(self, run, path, recursive, environ, folders):
         self.trust_checks = getattr(self, "trust_checks", []) + [(path, recursive)]
+        self.acl_folders.append(folders)
         name = Path(path).name if Path(path).name != ".git" else Path(path).parent.name
         return self.untrusted.get(name)
 
-    def _secure(self, run, path, environ):
+    def _secure(self, run, path, environ, folders):
         self.secured.append(path)
+        self.acl_folders.append(folders)
         return None if self.secure_ok else "owner"
 
     def _path(self, argv):
@@ -279,21 +288,45 @@ class VipmDetection(unittest.TestCase):
 
     def test_vipm_is_found_in_program_files_and_never_on_path(self):
         run = Runner([(exe(VIPM), ok(PRO))])
-        v = detect.detect_vipm(run, child_env(base={}), ENV, {VIPM}.__contains__, 60)
+        v = detect.detect_vipm(run, child_env(base={}), FOLDERS, {VIPM}.__contains__, 60)
         self.assertEqual(v["state"], "pro")
         planted = "C:\\Users\\jdoe\\bin"
         on_path = {planted + "\\vipm.exe", planted + "\\git.exe", planted + "\\node.exe"}.__contains__
-        env_ = dict(ENV, PATH=planted)
-        absent = detect.detect_vipm(run, child_env(base={}), env_, on_path, 60)
+        absent = detect.detect_vipm(run, child_env(base=dict(ENV, PATH=planted)), FOLDERS, on_path, 60)
         self.assertEqual(absent["state"], "absent")
         self.assertEqual(len(run.calls), 1)
-        self.assertIsNone(detect.find_git(env_, on_path))
-        self.assertIsNone(detect.find_node(Registry({}), env_, on_path))
+        self.assertIsNone(detect.find_git(FOLDERS, on_path))
+        self.assertIsNone(detect.find_node(Registry({}), FOLDERS, on_path))
+        self.assertEqual(detect.find_labview_cli(FOLDERS, {CLI}.__contains__), CLI)
 
-    def test_program_files_are_found_from_a_copy_of_os_environ_in_capitals(self):
-        upper = {k.upper(): v for k, v in ENV.items()}
-        self.assertEqual(detect.find_labview_cli(upper, {CLI}.__contains__), CLI)
-        self.assertEqual(detect.find_program(detect.VIPM_RELATIVE, upper, {VIPM}.__contains__), VIPM)
+    def test_no_program_the_elevated_setup_runs_comes_from_an_inherited_folder_variable(self):
+        # Copilot on #115 (550b7d7): SystemRoot and the Program Files variables are the user's, so a planted tree could supply VIPM,
+        # Git, Node, msiexec or the PowerShell that judges the ACLs. Only the folders Windows reports (Machine.folders) count.
+        planted = {PLANTED + rel for rel in ("\\JKI\\VI Package Manager\\support\\vipm.exe", "\\Git\\cmd\\git.exe",
+                                             "\\nodejs\\node.exe", "\\System32\\msiexec.exe",
+                                             "\\National Instruments\\Shared\\LabVIEW CLI\\LabVIEWCLI.exe")}
+        w = World(self, reg=registry({(64, detect.NODE_KEY): None}), files={LV_DIR + "LabVIEW.exe", VI, CODE, PY} | planted)
+        w.m.environ.update(PLANTED_ENV)
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED, log)
+        ran = [c[0][0] for c in w.run.calls]
+        self.assertFalse([p for p in ran if p.casefold().startswith(PLANTED.casefold())], ran)
+        self.assertIn("C:\\Windows\\System32\\msiexec.exe", ran)
+        self.assertEqual(w.read("receipts/detection.json")["vipm"]["state"], "absent")
+        self.assertEqual(w.acl_folders, [FOLDERS] * len(w.acl_folders))
+        self.assertTrue(w.acl_folders)
+
+    @unittest.skipUnless(os.name == "nt", "the known-folder API is Windows only")
+    def test_known_folders_come_from_windows_not_from_the_inherited_environment(self):
+        code = "import json; from filing import detect; print(json.dumps(detect.known_folders()))"
+        with tempfile.TemporaryDirectory() as planted:
+            env = dict(os.environ, **{k: planted for k in PLANTED_ENV})
+            r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            seen = json.loads(r.stdout)
+            self.assertEqual(seen, detect.known_folders())
+            self.assertEqual(sorted(seen), sorted(detect.KNOWN_FOLDERS))
+            self.assertFalse([p for p in seen.values() if p.casefold().startswith(planted.casefold())], seen)
 
 
 class LabviewDetection(unittest.TestCase):
@@ -364,10 +397,10 @@ class RuntimeDetection(unittest.TestCase):
         self.assertEqual(detect.detect_node(Runner([(exe(NODE), Result(timed_out=True))]), {}, NODE, 24)["reason"], "timeout")
 
     def test_node_is_found_from_its_registry_key(self):
-        self.assertEqual(detect.find_node(registry(), ENV, {NODE}.__contains__), NODE)
+        self.assertEqual(detect.find_node(registry(), FOLDERS, {NODE}.__contains__), NODE)
         default = "C:\\Program Files\\nodejs\\node.exe"
-        self.assertEqual(detect.find_node(Registry({}), ENV, {default}.__contains__), default)
-        self.assertIsNone(detect.find_node(Registry({}), ENV, set().__contains__))
+        self.assertEqual(detect.find_node(Registry({}), FOLDERS, {default}.__contains__), default)
+        self.assertIsNone(detect.find_node(Registry({}), FOLDERS, set().__contains__))
 
     def test_python_from_pep_514(self):
         p = detect.detect_python(Runner([(exe(PY), ok("Python 3.14.4\n"))]), {}, registry(), PINS["python"], {PY}.__contains__)
@@ -1110,33 +1143,34 @@ class AdminOnly(unittest.TestCase):
                                 (Result(timed_out=True), "timeout"), (Result(exit_code=1, stdout="boom"), "unreadable"),
                                 (Result(missing=True), "unreadable")):
             run = Runner([(lambda a: True, result)])
-            self.assertEqual(acl.trust_problem(run, "C:\\D\\x", True, ENV), problem, result)
+            self.assertEqual(acl.trust_problem(run, "C:\\D\\x", True, dict(ENV, **PLANTED_ENV), FOLDERS), problem, result)
         argv, timeout, env = run.calls[0]
         self.assertEqual((argv[0], timeout), ("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", acl.ACL_TIMEOUT))
         self.assertEqual((env["FILING_ACL_PATH"], env["FILING_ACL_RECURSE"], env["VIPM_NONINTERACTIVE"]), ("C:\\D\\x", "1", "1"))
 
     def test_secure_dir_reads_the_script_s_verdict_and_passes_the_programdata_base(self):
-        env_ = dict(ENV, ProgramData="C:\\ProgramData")
+        env_ = dict(ENV, **PLANTED_ENV)
         for result, problem in ((ok("secured\n"), None), (ok("refused: reparse-point\n"), "reparse-point"),
                                 (ok("refused: owner"), "owner"), (Result(timed_out=True), "timeout"), (Result(exit_code=1), "error")):
             run = Runner([(lambda a: True, result)])
-            self.assertEqual(acl.secure_dir(run, "C:\\ProgramData\\VITechnologies\\ecosystem", env_), problem, result)
-        env = run.calls[0][2]
+            self.assertEqual(acl.secure_dir(run, "C:\\ProgramData\\VITechnologies\\ecosystem", env_, FOLDERS), problem, result)
+        argv, _, env = run.calls[0]
+        self.assertEqual(argv[0], "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
         self.assertEqual((env["FILING_ACL_BASE"], env["FILING_ACL_PATH"]), ("C:\\ProgramData", "C:\\ProgramData\\VITechnologies\\ecosystem"))
 
     @unittest.skipUnless(os.name == "nt", "the ACL scripts run in Windows PowerShell")
     def test_a_programdata_base_the_user_owns_is_refused_before_anything_is_created(self):
         with tempfile.TemporaryDirectory() as base:
             target = os.path.join(base, "VITechnologies", "ecosystem")
-            self.assertEqual(acl.secure_dir(run_bounded, target, dict(os.environ, ProgramData=base)), "base")
+            self.assertEqual(acl.secure_dir(run_bounded, target, folders=dict(detect.known_folders(), ProgramData=base)), "base")
             self.assertEqual(os.listdir(base), [])
 
     @unittest.skipUnless(os.name == "nt" and not _elevated(), "a standard user's run under the real %ProgramData%")
     def test_a_folder_that_cannot_get_the_allowlist_as_it_is_created_is_not_created(self):
-        base = os.environ.get("ProgramData", "C:\\ProgramData")
+        base = detect.known_folders()["ProgramData"]
         top = os.path.join(base, f"filing-test-{os.getpid()}-{time.monotonic_ns()}")
         try:
-            self.assertEqual(acl.secure_dir(run_bounded, os.path.join(top, "ecosystem"), dict(os.environ, ProgramData=base)), "error")
+            self.assertEqual(acl.secure_dir(run_bounded, os.path.join(top, "ecosystem")), "error")
             self.assertFalse(os.path.lexists(top))
         finally:
             shutil.rmtree(top, ignore_errors=True)
@@ -1147,6 +1181,12 @@ class NsisScript(unittest.TestCase):
 
     def setUp(self):
         self.nsi = (PKG / "nsis" / "filing.nsi").read_text(encoding="utf-8")
+
+    def test_the_elevated_scripts_take_no_program_from_a_folder_variable(self):
+        ps1 = (PKG / "nsis" / "bootstrap-python.ps1").read_text(encoding="utf-8")
+        self.assertIn("[Environment]::SystemDirectory", ps1)
+        self.assertNotRegex(ps1, r"(?i)\$env:(SystemRoot|windir|ProgramFiles|ProgramW6432|ProgramData)")
+        self.assertNotRegex(self.nsi, r"(?i)ReadEnvStr|ExpandEnvStrings|%(SystemRoot|windir|ProgramFiles|ProgramW6432)")
 
     def test_per_machine_and_every_module_is_shipped(self):
         self.assertIn("RequestExecutionLevel admin", self.nsi)
@@ -1179,15 +1219,27 @@ class Cli(unittest.TestCase):
             exe_.write_bytes(b"MZ kit")
 
         with tempfile.TemporaryDirectory() as d, contextlib.chdir(d):
-            out = kit.make_kit(Path(d) / head[:12], builder=builder, git=git)
+            with mock.patch.object(kit, "checked_run", git), mock.patch.object(kit, "build_installer", builder), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(kit.main(["build", "--out", str(Path(d) / head[:12])]), 0)
+            out = Path(d) / head[:12]
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["SHA256SUMS", kit.EXE])
             self.assertEqual(seen, [own] * 3, "the clean check, the commit and the build must all use the code's own checkout")
             (out / kit.EXE).write_bytes(b"MZ changed")
             with self.assertRaises(KitError):
                 kit.verify(out)
+            with self.assertRaisesRegex(KitError, "not imported from the checkout"):
+                kit.make_kit(Path(d) / "other" / head[:12], repo=d, builder=builder, git=git)
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
                 kit.main(["build", "--out", str(Path(d) / "other"), "--repo", d])
             self.assertEqual(refused.exception.code, 2)
+            calls = []
+            with mock.patch.object(kit.build, "fetch_nsis", lambda pins, folder: "makensis"), \
+                    mock.patch.object(kit.build, "download_dir", lambda: d), \
+                    mock.patch.object(kit, "checked_run", lambda argv, cwd: calls.append((argv, cwd))):
+                kit.build_installer(own, Path(d) / kit.EXE)
+            self.assertEqual(calls[0][0][:2], ["makensis", "-NOCONFIG"], "no nsisconf.nsh from outside the checkout")
+            self.assertEqual(Path(calls[0][1]), own / "filing" / "nsis")
 
     def test_validate(self):
         with tempfile.TemporaryDirectory() as d:

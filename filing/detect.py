@@ -7,7 +7,9 @@ installation id, no user name and no path.
 """
 import json
 import ntpath
+import os
 import re
+import uuid
 
 VIPM_RELATIVE = ("JKI\\VI Package Manager\\support\\vipm.exe",)
 LABVIEW_ROOT = "SOFTWARE\\National Instruments\\LabVIEW"
@@ -22,6 +24,34 @@ VERSION_TIMEOUT = 30
 COMMUNITY_MESSAGE = "requires VIPM Professional"
 VIPM_ENTITLEMENT_EXIT = 6
 VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+# KNOWNFOLDERIDs of the machine folders the elevated helper runs programs from or writes below (ProgramFiles is FOLDERID_ProgramFilesX64).
+KNOWN_FOLDERS = {"System": "1AC14E77-02E7-4E5D-B744-2EB1AE5198B7", "ProgramFiles": "6D809377-6AF0-444B-8957-A3773F02200E",
+                 "ProgramFilesX86": "7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E", "ProgramData": "62AB5D82-FDC1-4DC3-A9DD-070D1D495D97"}
+
+
+def known_folders():
+    """The System, 64-bit and 32-bit Program Files and ProgramData folders as Windows reports them (SHGetKnownFolderPath), never from
+    the environment: the helper runs elevated, and SystemRoot, ProgramW6432, ProgramFiles and ProgramData are variables the user who
+    starts it can set, so a planted folder could supply a program it runs as administrator. Empty on a host that is not Windows."""
+    if os.name != "nt":
+        return {}
+    import ctypes
+    from ctypes import wintypes
+    shell32, ole32 = ctypes.WinDLL("shell32"), ctypes.WinDLL("ole32")
+    get = shell32.SHGetKnownFolderPath
+    get.argtypes = (ctypes.c_char_p, wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(ctypes.c_void_p))
+    get.restype = ctypes.c_long
+    ole32.CoTaskMemFree.argtypes = (ctypes.c_void_p,)
+    found = {}
+    for name, folder_id in KNOWN_FOLDERS.items():
+        path = ctypes.c_void_p()
+        try:
+            if get(uuid.UUID(folder_id).bytes_le, 0, None, ctypes.byref(path)) != 0 or not path.value:
+                raise OSError(f"Windows did not report the {name} folder")
+            found[name] = ctypes.wstring_at(path.value)
+        finally:
+            ole32.CoTaskMemFree(path)
+    return found
 
 
 class WinRegistry:
@@ -72,20 +102,20 @@ def env_get(environ, name, default=None):
     return next((v for k, v in environ.items() if k.casefold() == folded), default)
 
 
-def program_roots(environ):
-    """The 64-bit Program Files first (a 32-bit process sees ProgramW6432 as it), then the 32-bit one."""
+def program_roots(folders):
+    """The 64-bit Program Files first, then the 32-bit one, from known_folders()."""
     roots = []
-    for name in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"):
-        value = env_get(environ, name)
+    for name in ("ProgramFiles", "ProgramFilesX86"):
+        value = folders.get(name)
         if value and value not in roots:
             roots.append(value)
     return roots
 
 
-def find_program(relatives, environ, exists):
-    """The program in a machine location (Program Files) only. The helper runs elevated, so PATH, which a user can extend with a
-    folder of their own, is never searched."""
-    for root in program_roots(environ):
+def find_program(relatives, folders, exists):
+    """The program in a machine location (Program Files, as Windows reports it) only. The helper runs elevated, so neither PATH, which
+    a user can extend with a folder of their own, nor an inherited Program Files variable is ever used."""
+    for root in program_roots(folders):
         for rel in relatives:
             path = ntpath.join(root, rel)
             if exists(path):
@@ -136,8 +166,8 @@ def parse_vipm_about(found, result):
     return out
 
 
-def detect_vipm(run, env, environ, exists, timeout):
-    vipm = find_program(VIPM_RELATIVE, environ, exists)
+def detect_vipm(run, env, folders, exists, timeout):
+    vipm = find_program(VIPM_RELATIVE, folders, exists)
     result = run([vipm, "--json", "about"], timeout, env=env) if vipm else None
     return parse_vipm_about(vipm, result)
 
@@ -178,8 +208,8 @@ def _str(value):
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
-def find_labview_cli(environ, exists):
-    for root in reversed(program_roots(environ)):
+def find_labview_cli(folders, exists):
+    for root in reversed(program_roots(folders)):
         path = ntpath.join(root, LABVIEW_CLI_RELATIVE)
         if exists(path):
             return path
@@ -249,13 +279,13 @@ def _tool_version(run, env, exe, args=("--version",)):
     return version, None if version else "unparsable"
 
 
-def find_node(reg, environ, exists):
+def find_node(reg, folders, exists):
     """Node from its machine-wide registration (HKLM, written by the elevated MSI), else from Program Files; never from PATH."""
     v = reg.values(NODE_KEY, 64) or {}
     folder = _str(v.get("InstallPath"))
     if folder and exists(ntpath.join(folder, "node.exe")):
         return ntpath.join(folder, "node.exe")
-    return find_program(NODE_RELATIVE, environ, exists)
+    return find_program(NODE_RELATIVE, folders, exists)
 
 
 def detect_node(run, env, node, minimum_major):
@@ -281,8 +311,8 @@ def detect_python(run, env, reg, pin, exists):
             "matchesPinnedMinor": bool(version) and version.startswith(pin["registryTag"] + "."), "reason": reason}
 
 
-def find_git(environ, exists):
-    return find_program(GIT_RELATIVE, environ, exists)
+def find_git(folders, exists):
+    return find_program(GIT_RELATIVE, folders, exists)
 
 
 def detect_git(run, env, git):

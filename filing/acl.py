@@ -18,7 +18,7 @@ PSModulePath is inherited), bounded like every other external call.
 import ntpath
 import os
 
-from .detect import env_get
+from .detect import known_folders
 from .run import child_env
 
 ACL_TIMEOUT = 600
@@ -115,13 +115,14 @@ try {
 """
 
 
-def _powershell(environ):
-    return ntpath.join(env_get(environ, "SystemRoot", "C:\\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+def _powershell(folders):
+    """Windows PowerShell from the System folder Windows reports (known_folders), not from SystemRoot, which the user can set."""
+    return ntpath.join(folders["System"], "WindowsPowerShell", "v1.0", "powershell.exe")
 
 
-def _run_script(run, script, environ, **variables):
+def _run_script(run, script, environ, folders, **variables):
     env = dict(child_env(base=environ), **variables)
-    r = run([_powershell(environ), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+    r = run([_powershell(folders), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
             ACL_TIMEOUT, env=env)
     if r.timed_out:
         return None, "timeout"
@@ -129,11 +130,13 @@ def _run_script(run, script, environ, **variables):
     return (out[-1].strip() if out and r.exit_code == 0 else ""), None
 
 
-def trust_problem(run, path, recursive=False, environ=None):
+def trust_problem(run, path, recursive=False, environ=None, folders=None):
     """None when path (a folder or a file; if recursive, everything below the folder too) is admin-only; otherwise a reason code: owner, writable,
     reparse-point, unreadable or timeout."""
     environ = dict(os.environ) if environ is None else environ
-    last, timeout = _run_script(run, _TRUST_SCRIPT, environ, FILING_ACL_PATH=path, FILING_ACL_RECURSE="1" if recursive else "0")
+    folders = known_folders() if folders is None else folders
+    last, timeout = _run_script(run, _TRUST_SCRIPT, environ, folders, FILING_ACL_PATH=path,
+                                FILING_ACL_RECURSE="1" if recursive else "0")
     if timeout:
         return timeout
     if last == "trusted":
@@ -141,13 +144,13 @@ def trust_problem(run, path, recursive=False, environ=None):
     return last.partition("untrusted: ")[2] or "unreadable"
 
 
-def secure_dir(run, path, environ=None):
-    """Create path under %ProgramData% if needed, each new folder with the allowlist as it is created, and check that every folder
-    below %ProgramData% is admin-only (see the module docstring). None on success; otherwise a reason code: outside-base, base,
-    reparse-point, owner, writable, inherited, error or timeout."""
+def secure_dir(run, path, environ=None, folders=None):
+    """Create path under %ProgramData% (as Windows reports it, never the variable) if needed, each new folder with the allowlist as it
+    is created, and check that every folder below %ProgramData% is admin-only (see the module docstring). None on success; otherwise a
+    reason code: outside-base, base, reparse-point, owner, writable, inherited, error or timeout."""
     environ = dict(os.environ) if environ is None else environ
-    base = env_get(environ, "ProgramData", "C:\\ProgramData")
-    last, timeout = _run_script(run, _SECURE_SCRIPT, environ, FILING_ACL_BASE=base, FILING_ACL_PATH=path)
+    folders = known_folders() if folders is None else folders
+    last, timeout = _run_script(run, _SECURE_SCRIPT, environ, folders, FILING_ACL_BASE=folders["ProgramData"], FILING_ACL_PATH=path)
     if timeout:
         return timeout
     if last == "secured":
