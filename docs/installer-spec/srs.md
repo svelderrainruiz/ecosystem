@@ -22,16 +22,16 @@ Priority: M = must, S = should. Method: T = test, I = inspection, D = demonstrat
 
 | Id | Requirement | Decision | Prio | Method | Test |
 |----|-------------|----------|------|--------|------|
-| INST-REQ-007 | The build script shall use the downloaded NSIS 3.10 portable zip only after its sha256 equals the recorded fingerprint. | D-R4-5 | M | T | INST-TC-007 |
+| INST-REQ-007 | The build script shall use the downloaded NSIS 3.13 portable zip only after its sha256 equals the recorded fingerprint. | D-R4-5 | M | T | INST-TC-007 |
 | INST-REQ-008 | The build script shall refuse to use an NSIS zip whose sha256 differs from the recorded one. | D-R4-5 | M | T | INST-TC-007 |
 | INST-REQ-009 | The build script shall check that Git and the container engine are present and report their versions. | D-R4-5 | M | T | INST-TC-008 |
 | INST-REQ-010 | The build script shall, when a required tool is missing, stop and name the tool the user must install himself. | D-R4-5 | M | T | INST-TC-008 |
 | INST-REQ-011 | The extension shall offer one command that builds the installer from source and starts it only after the confirmation screen of INST-REQ-004. | D-R3-2 | M | D | INST-TC-009 |
 | INST-REQ-012 | The extension shall not release the command of INST-REQ-011 before the hardening of issue #39 is done (workspace trust, machine-scoped settings, no plain-text password setting, confirmation screen, no silent elevation). | D-R3-6 | M | I | INST-TC-013 |
-| INST-REQ-013 | The build shall fix its inputs: NSIS 3.10 files pinned by hash, `SetDateSave off`, a fixed compressor and dictionary size, a sorted file list, no build date or time macros, one Unicode setting, pinned plugin hashes, stock plugins only (the full list is INFERRED from reviewer r5). | D-R5-2, D-R1-2 | M | I | INST-TC-010 |
+| INST-REQ-013 | The build shall fix its inputs: NSIS 3.13 files pinned by hash, `SetDateSave off`, a fixed compressor and dictionary size, a sorted file list, no build date or time macros, one Unicode setting, pinned plugin hashes, stock plugins only (the full list is INFERRED from reviewer r5). | D-R5-2, D-R1-2 | M | I | INST-TC-010 |
 | INST-REQ-014 | The project shall not claim that builds match, or that the installer is reproducible, until two real builds on two machines produce the same hash. | D-R5-2, D-R2-5 | M | A | INST-TC-011 |
 | INST-REQ-015 | Before each release an agent given only `docs/installer-spec/` shall rebuild the installer. | D-R2-5 | S | D | INST-TC-012 |
-| INST-REQ-069 | The build script shall download the NSIS 3.10 portable zip per user. | D-R4-5 | M | T | INST-TC-007 |
+| INST-REQ-069 | The build script shall download the NSIS 3.13 portable zip per user. | D-R4-5 | M | T | INST-TC-007 |
 | INST-REQ-070 | The build script shall tell the user when it refuses an NSIS zip. | D-R4-5 | M | T | INST-TC-007 |
 | INST-REQ-071 | The build script and the installer shall never install or change Git or the container engine. | D-R4-5 | M | T | INST-TC-008 |
 | INST-REQ-072 | The result of the agent's rebuild shall be compared with the release. | D-R2-5 | S | D | INST-TC-012 |

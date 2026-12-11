@@ -133,7 +133,7 @@ python -m filing detect
 python -m filing validate %ProgramData%\VITechnologies\ecosystem\sbom\inventory.cdx.json
 ```
 
-- `python -m filing.kit build` compiles [nsis/filing.nsi](nsis/filing.nsi) with the pinned NSIS 3.10 of `installer/pins.json`. It
+- `python -m filing.kit build` compiles [nsis/filing.nsi](nsis/filing.nsi) with the pinned NSIS 3.13 of `installer/pins.json`. It
   builds only the checkout that holds the code you run, which must be clean, refuses when its build modules are imported from another
   folder, passes `-NOCONFIG` so that no `nsisconf.nsh` outside the checkout is read, and names the kit folder after the commit. The
   clean check runs without fsmonitor, and the build refuses a tracked file that git status does not compare (skip-worktree or

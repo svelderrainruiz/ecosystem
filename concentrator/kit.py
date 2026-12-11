@@ -1,4 +1,4 @@
-"""Build and verify the concentrator installer kit with the pinned NSIS 3.10 of installer/pins.json (ecosystem-control#491, J1).
+"""Build and verify the concentrator installer kit with the pinned NSIS (3.13) of installer/pins.json (ecosystem-control#491, J1).
 
   python -m concentrator.kit build --out kit-concentrator\\<12-hex commit> [--release-tag concentrator-vX.Y.Z]
   python -m concentrator.kit verify kit-concentrator\\<12-hex commit>

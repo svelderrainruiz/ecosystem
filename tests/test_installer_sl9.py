@@ -20,7 +20,7 @@ PINS = build.load_pins()
 
 def exe_only_zip(path):
     with zipfile.ZipFile(path, "w") as z:
-        z.writestr("nsis-3.10/makensis.exe", b"MZ")
+        z.writestr(f"{PINS['nsis']['root']}/makensis.exe", b"MZ")
 
 
 def pins_for(zip_path):
@@ -57,7 +57,7 @@ class Bug1HostMakensis(unittest.TestCase):
 
     def test_a_runnable_pinned_binary_wins_over_the_host_one(self):
         with zipfile.ZipFile(self.zip, "w") as z:
-            z.writestr("nsis-3.10/Bin/makensis", b"x")
+            z.writestr(f"{PINS['nsis']['root']}/Bin/makensis", b"x")
         pins = pins_for(self.zip)
         got = build.fetch_nsis(pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux")
         self.assertTrue(got.endswith("Bin/makensis"))

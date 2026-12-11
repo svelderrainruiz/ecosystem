@@ -29,7 +29,7 @@ Windows 10, Windows Home and the other refused editions (Windows 11 Education, W
 ## 3. Common preconditions
 
 - L1 and L2 start from a clean state: no previous installer folder, service or state file. L2 restores the snapshot.
-- The test builds the installer from the commit under test with the pinned NSIS 3.10 zip. No secret appears in any test input; fake tokens are random strings made by the test.
+- The test builds the installer from the commit under test with the pinned NSIS 3.13 zip. No secret appears in any test input; fake tokens are random strings made by the test.
 - Network is blocked at L2 where a case says "offline".
 
 ## 4. Test cases

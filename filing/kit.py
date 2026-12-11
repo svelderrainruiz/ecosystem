@@ -1,4 +1,4 @@
-"""Build and verify the filing kit (ecosystem#106) with the pinned NSIS 3.10 of installer/pins.json.
+"""Build and verify the filing kit (ecosystem#106) with the pinned NSIS (3.13) of installer/pins.json.
 
   python -m filing.kit build --out kit-filing\\<12-hex commit>
   python -m filing.kit verify kit-filing\\<12-hex commit>
