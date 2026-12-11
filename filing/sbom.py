@@ -32,10 +32,10 @@ _PROFILE_PATH = re.compile(r"(?i)(?:(?:\b[a-z]:)?\\|\b[a-z]:/)(?:users|documents
 _PROFILE_VAR = re.compile(r"(?i)%(?:userprofile|homepath|appdata|localappdata|username)%[^\"\r\n;,|<>]*")
 _PATH_TAIL = r"(?![^\\/\"\r\n;,|<>\s)])[^\"\r\n;,|<>]*"
 # The licence-key shape of installer/log.py, a long token of capitals and digits (a serial number or product key) and the NI serial
-# number shape (a letter, two digits, a letter and five digits, as in M12X34567).
+# number shape (a letter, two digits, a letter and five digits, as in M12X34567, in any case).
 _LICENCE_SHAPE = re.compile(r"\b[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}\b")
 _SERIAL_SHAPE = re.compile(r"\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{10,}\b")
-_NI_SERIAL_SHAPE = re.compile(r"\b[A-Z]\d{2}[A-Z]\d{5}\b")
+_NI_SERIAL_SHAPE = re.compile(r"(?i)\b[A-Z]\d{2}[A-Z]\d{5}\b")
 _SERIAL_VALUE_NAMES = {"serialno", "serialnumber", "serial", "productkey", "licensekey"}
 _NOT_PEOPLE = {"public", "default", "default user", "all users", "systemprofile", "localservice", "networkservice", "defaultapppool"}
 # Receipt values the kit itself writes (schema names, states, reason codes, pinned ids): user names are not looked for in them, so a
@@ -311,7 +311,8 @@ def validate_filing(doc, label=None):
         for i, p in enumerate(copies):
             if not isinstance(p, str) or not _absolute(p):
                 errors.append(f"pluginsCopies[{i}] is not an absolute path")
-        if len({p.casefold() for p in copies if isinstance(p, str)}) != len(copies):
+        paths = [p for p in copies if isinstance(p, str)]
+        if len({p.casefold() for p in paths}) != len(paths):
             errors.append("pluginsCopies repeats a path")
     lv = doc.get("labview")
     if not isinstance(lv, str) or not lv.strip() or (label is not None and lv != label):

@@ -243,9 +243,13 @@ GIT_ISOLATION = ("-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=fal
 
 def git_env(env):
     """The environment of every provisioning Git call: no inherited GIT_* variable (GIT_DIR, GIT_WORK_TREE, GIT_CONFIG_*, GIT_TEMPLATE_DIR
-    and the like could redirect it outside the checked copy or add configuration), no global (user) configuration, no prompt."""
-    out = {k: v for k, v in env.items() if not k.upper().startswith("GIT_")}
-    out.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_CONFIG_GLOBAL=os.devnull)
+    and the like could redirect it outside the checked copy or add configuration), no global (user) configuration, no prompt.
+    GIT_ASKPASS is empty, so Git consults neither core.askPass nor SSH_ASKPASS on an authentication challenge (either would run a
+    program as administrator); SSH_ASKPASS, SSLKEYLOGFILE (TLS secrets written to a chosen file) and every GCM_* variable (GCM_TRACE
+    writes a chosen file) are dropped as well."""
+    out = {k: v for k, v in env.items()
+           if not k.upper().startswith(("GIT_", "GCM_")) and k.upper() not in ("SSH_ASKPASS", "SSLKEYLOGFILE")}
+    out.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="", GCM_INTERACTIVE="never", GIT_CONFIG_GLOBAL=os.devnull)
     return out
 
 

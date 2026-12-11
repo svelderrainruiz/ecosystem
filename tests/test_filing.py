@@ -394,6 +394,8 @@ class FilingJson(unittest.TestCase):
         for doc in bad:
             self.assertNotEqual(sbom.validate_filing(doc), [], doc)
         self.assertNotEqual(sbom.validate_filing(dict(good, labview="2024 Q3 64-bit"), "2025 Q3 64-bit"), [])
+        self.assertEqual(sbom.validate_filing(dict(good, pluginsCopies=[good["pluginsCopies"][0], 5])),
+                         ["pluginsCopies[1] is not an absolute path"])
 
 
 class Inventory(unittest.TestCase):
@@ -458,6 +460,12 @@ class Inventory(unittest.TestCase):
         r = sbom.Redactor()
         self.assertEqual(r.inventory_leaks(doc), [])
         self.assertEqual(r.inventory_leaks(dict(doc, serialNumber="ABCDE-12345-FGHIJ")), ["ABCDE-12345-FGHIJ"])
+
+    def test_an_unrecorded_ni_serial_is_redacted_in_any_case(self):
+        r = sbom.Redactor()
+        self.assertEqual(r("1.0 m12x34567, M12x34567 and m12X34567"), "1.0 [redacted], [redacted] and [redacted]")
+        doc = sbom.build_inventory([], [("Tool", "1.0 m12x34567", "Acme")], "0.1.0")
+        self.assertEqual(r.inventory_leaks(doc), ["1.0 m12x34567"])
 
     def test_forward_slash_mixed_separator_and_spaced_paths_are_redacted(self):
         reg = registry({
@@ -878,14 +886,20 @@ class Setup(unittest.TestCase):
         w = World(self)
         w.m.environ.update(GIT_DIR="C:\\Users\\Public\\evil", git_work_tree="C:\\x", GIT_CONFIG_COUNT="1",
                            GIT_CONFIG_KEY_0="core.fsmonitor", GIT_CONFIG_VALUE_0="evil.exe",
-                           GIT_TRACE2_EVENT="C:\\Users\\Public\\trace.json")
+                           GIT_TRACE2_EVENT="C:\\Users\\Public\\trace.json", GIT_ASKPASS="C:\\Users\\Public\\ask.exe",
+                           ssh_askpass="C:\\Users\\Public\\ask.exe", SSLKEYLOGFILE="C:\\Users\\Public\\keys.log",
+                           GCM_TRACE="C:\\Users\\Public\\gcm.log", gcm_interactive="always")
         w.setup()
         every = [c for c in w.run.calls if c[0][0] == GIT]
         self.assertTrue(any("--version" in c[0] for c in every))
         for _, _, env in every:
             self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
+            self.assertEqual(env["GIT_ASKPASS"], "")
             self.assertEqual(env["GIT_CONFIG_GLOBAL"], os.devnull)
-            self.assertEqual(sorted(k for k in env if k.upper().startswith("GIT_")), ["GIT_CONFIG_GLOBAL", "GIT_TERMINAL_PROMPT"])
+            self.assertEqual(env["GCM_INTERACTIVE"], "never")
+            self.assertEqual(sorted(k for k in env if k.upper().startswith(("GIT_", "GCM_"))),
+                             ["GCM_INTERACTIVE", "GIT_ASKPASS", "GIT_CONFIG_GLOBAL", "GIT_TERMINAL_PROMPT"])
+            self.assertFalse([k for k in env if k.upper() in ("SSH_ASKPASS", "SSLKEYLOGFILE")])
         calls = [c for c in every if "--version" not in c[0]]
         self.assertTrue(calls)
         for argv, _, _ in calls:
