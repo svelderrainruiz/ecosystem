@@ -26,7 +26,9 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
 2. **Install what is missing.** NI products are never installed: they are only detected.
    - **VS Code.** The kit installs VS Code with its system installer, run silently.
    - **Node.** The kit installs Node 24 from its MSI, for all users.
-   - **LBA.** The kit installs the LBA extension from the Marketplace with `code --install-extension`.
+   - **LBA.** The kit does not install or check the LBA extension. VS Code extensions are per user, and the kit runs elevated, so an
+     install would land in the administrator's profile. The receipt records `extension` as `skipped`. Each user installs LBA from
+     their own VS Code session: `code --install-extension svelderrainruiz.labview-benchmark-actor`, or the Extensions view.
    - **Downloads.** Every download is pinned in [pins.json](pins.json) by https URL, size and sha256. The kit deletes a download
      that does not match its pin and does not run it.
    - **Python.** Before the helper runs, the NSIS kit installs the pinned Python 3.14 for all users when the machine has none. The
@@ -41,8 +43,8 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
 
 | File | Content |
 |------|---------|
-| `receipts\detection.json` | Schema `ecosystem-filing-detection@1`. Holds the VIPM edition and activation, the LabVIEW installs, the probe, the Node, Python, Git and VS Code versions, the extension, each step's final state (`ready`, `failed` or `skipped`, never whether this run installed it, so the rerun is identical), and `capabilities`, with `prerequisitesMet` and `refusalReasons` (`vipm-absent`, `vipm-not-pro`, `labview-absent`, `labview-activation-not-proven`). It holds no serial, installation id, user name, path or time stamp. |
-| `filing.json` | `{ "schema": "ecosystem-filing@1", "pluginsCopies": ["<abs path>", ...], "labview": "2025 Q3 64-bit" }`. It lists only the copies that are ready at their pinned commit. |
+| `receipts\detection.json` | Schema `ecosystem-filing-detection@1`. Holds the VIPM edition and activation, the LabVIEW installs, the probe, the Node, Python, Git and VS Code versions, the extension (always `skipped`, see above), `filingJson` (`current`, or `not-written` with reason `no-plugins-copy-ready`), each step's final state (`ready`, `failed` or `skipped`, never whether this run installed it, so the rerun is identical), and `capabilities`, with `prerequisitesMet` and `refusalReasons` (`vipm-absent`, `vipm-not-pro`, `labview-absent`, `labview-activation-not-proven`). It holds no serial, installation id, user name, path or time stamp. |
+| `filing.json` | `{ "schema": "ecosystem-filing@1", "pluginsCopies": ["<abs path>", ...], "labview": "2025 Q3 64-bit" }`. It lists only the copies that are ready at their pinned commit, and never an empty list (LBA rejects one): when no copy is ready, the kit neither writes nor replaces `filing.json`, leaves an existing one as it is, records why in the receipt and exits 3. |
 | `sbom\inventory.cdx.json` | CycloneDX 1.5. Subject 2: the plugins copies at their commits (purl and VCS reference). Subject 3: the installed programs of the machine's uninstall registry (name, version and publisher only). Subject 4: this kit (name, version and the sha256 of the exe that ran). It has no time stamp and a serial number derived from its content. |
 
 ### Redaction
@@ -73,7 +75,7 @@ Without VIPM Pro, or without LabVIEW 2025 Q3 64-bit:
 | Code | Meaning |
 |------|---------|
 | 0 | Every step is ready. This includes the refusal path. |
-| 3 | A step failed: a download, an install, the extension or a copy. The files are still written. Run the kit again to repair. |
+| 3 | A step failed: a download, an install or a copy. The receipt and inventory are still written, and `filing.json` too unless no copy is ready. Run the kit again to repair. |
 | 4 | The NSIS kit could not install Python 3.14. Nothing was written. |
 | 2 | Bad input: the pins or the arguments. |
 

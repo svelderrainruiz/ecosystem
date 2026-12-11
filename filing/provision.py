@@ -1,13 +1,15 @@
 """The filing setup itself (ecosystem#106): detect, install what is missing, clone the plugins copies, then write the detection receipt,
 filing.json and the machine inventory SBOM under %ProgramData%\\VITechnologies\\ecosystem.
 
-The kit installs VS Code (system installer), Node 24+ (MSI, all users), the LBA extension from the Marketplace and the IE and AF
-plugins copies at their pinned commits; Python is bootstrapped by the NSIS kit before this helper runs. NI products are only detected.
+The kit installs VS Code (system installer), Node 24+ (MSI, all users) and the IE and AF plugins copies at their pinned commits;
+Python is bootstrapped by the NSIS kit before this helper runs. NI products are only detected. The LBA extension is neither installed
+nor checked: VS Code extensions are per user, and this helper runs elevated (it would land in the administrator's profile).
 Without VIPM Pro or without LabVIEW the receipt says so and the kit still writes all three files: LBA then records the SBOM as absent
-and refuses filing. The kit never writes LBA's machine.cdx.json nor VS Code user settings.
+and refuses filing. When no plugins copy is ready, filing.json is neither written nor replaced (LBA rejects an empty list): an
+existing one is left as it is and the receipt says why. The kit never writes LBA's machine.cdx.json nor VS Code user settings.
 
-Exit codes: 0 when every step is ready (the refusal path included), 3 when a step failed (the files are still written), 2 for bad
-input (pins or arguments).
+Exit codes: 0 when every step is ready (the refusal path included), 3 when a step failed (the receipt and inventory are still
+written), 2 for bad input (pins or arguments).
 """
 import hashlib
 import http.client
@@ -24,7 +26,7 @@ from .run import child_env, run_bounded
 RECEIPT_SCHEMA = "ecosystem-filing-detection@1"
 INSTALL_TIMEOUT = 1800
 GIT_TIMEOUT = 600
-CODE_TIMEOUT = 300
+EXTENSION_SKIPPED = "VS Code extensions are per user; install LBA from the user's own VS Code session"
 MSI_OK = (0, 3010)
 FETCH_ATTEMPTS = 3
 VSCODE_ARGS = ("/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES", "/MERGETASKS=!runcode")
@@ -100,6 +102,7 @@ class Machine:
     registry: object = None
     exists: object = os.path.exists
     isdir: object = os.path.isdir
+    isfile: object = os.path.isfile
     environ: dict = field(default_factory=lambda: dict(os.environ))
     fetch: object = fetch_pinned
     trust: object = acl.trust_problem
@@ -162,32 +165,9 @@ def ensure_node(m, pins, work, env):
     return step, found
 
 
-def _extension_version(m, cli, ext_id, env):
-    r = m.run([cli, "--list-extensions", "--show-versions"], CODE_TIMEOUT, env=env)
-    if not r.ok:
-        return None
-    for line in r.stdout.splitlines():
-        name, _, version = line.strip().partition("@")
-        if name.casefold() == ext_id.casefold():
-            return version or None
-    return None
-
-
-def ensure_extension(m, pins, cli, env):
-    ext = pins["extension"]
-    out = {"id": ext["id"], "source": ext["source"], "version": None}
-    if not cli:
-        return {"state": "skipped", "reason": "vscode-missing"}, out
-    out["version"] = _extension_version(m, cli, ext["id"], env)
-    if out["version"]:
-        return {"state": "present"}, out
-    r = m.run([cli, "--install-extension", ext["id"], "--force"], CODE_TIMEOUT, env=env)
-    out["version"] = _extension_version(m, cli, ext["id"], env)
-    if r.timed_out:
-        return {"state": "failed", "reason": "timeout"}, out
-    if r.exit_code != 0 or not out["version"]:
-        return {"state": "failed", "reason": "exit-code" if r.exit_code != 0 else "not-listed"}, out
-    return {"state": "installed"}, out
+def extension_receipt(pins):
+    """The elevated kit never installs or checks the LBA extension: VS Code extensions are per user."""
+    return {"id": pins["extension"]["id"], "source": pins["extension"]["source"], "state": "skipped", "reason": EXTENSION_SKIPPED}
 
 
 def _git(m, git, path, args, env):
@@ -214,6 +194,19 @@ def ensure_copy(m, git, copy, path, env):
             return {"state": "failed", "reason": "not-a-copy"}
         if r.stdout.strip().removesuffix(".git").casefold() != copy["url"].removesuffix(".git").casefold():
             return {"state": "failed", "reason": "other-origin"}
+        if not m.isfile(os.path.join(path, ".git", "index")):
+            # A clone whose first checkout failed has no index, so status would list every file as a staged deletion: it is
+            # repaired by checking out the pinned commit, never taken for local changes.
+            r = _git(m, git, path, ["fetch", "--quiet", "origin", copy["commit"]], env)
+            if not r.ok:
+                return {"state": "failed", "reason": "timeout" if r.timed_out else "fetch-failed"}
+            r = _git(m, git, path, ["checkout", "--quiet", "--detach", copy["commit"]], env)
+            if not r.ok:
+                return {"state": "failed", "reason": "clone-failed"}
+            r = _git(m, git, path, ["rev-parse", "HEAD"], env)
+            if not r.ok or r.stdout.strip() != copy["commit"]:
+                return {"state": "failed", "reason": "commit-mismatch"}
+            return {"state": "ready", "commit": copy["commit"]}
         # Untracked files count as local changes too: an extra VI in the copy would otherwise be filed as the pinned commit.
         r = _git(m, git, path, ["status", "--porcelain", "--untracked-files=all"], env)
         if not r.ok:
@@ -311,9 +304,10 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
     log(f"VIPM: {vipm['state']}; LabVIEW {pins['labview']['label']}: {'present' if labview['present'] else labview['reason']}; "
         f"probe: {labview['probe']['state']}")
 
-    steps["vscode"], vscode, code_cli = ensure_vscode(m, pins, work, env)
+    steps["vscode"], vscode, _ = ensure_vscode(m, pins, work, env)
     steps["node"], node = ensure_node(m, pins, work, env)
-    steps["extension"], extension = ensure_extension(m, pins, code_cli, env)
+    extension = extension_receipt(pins)
+    steps["extension"] = {"state": "skipped", "reason": EXTENSION_SKIPPED}
     python = detect.detect_python(m.run, env, m.registry, pins["python"], m.exists)
     git_exe = detect.find_git(m.environ, m.exists)
     git = detect.detect_git(m.run, env, git_exe)
@@ -338,16 +332,18 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
     programs = sbom.installed_programs(m.registry, redact)
     kit_sha = sha256_file(kit_exe) if kit_exe and os.path.isfile(kit_exe) else None
     inventory = sbom.build_inventory([c for c, _ in ready], programs, kit_version, kit_sha)
-    filing = sbom.filing_doc([p for _, p in ready], pins["labview"]["label"])
+    filing = sbom.filing_doc([p for _, p in ready], pins["labview"]["label"]) if ready else None
     receipt = redact.deep({
         "schema": RECEIPT_SCHEMA,
         "kit": {"name": sbom.KIT_NAME, "version": kit_version, "sha256": kit_sha},
         "capabilities": capabilities(vipm, labview, labview["probe"]),
         "vipm": vipm, "labview": labview, "node": node, "python": python, "git": git, "vscode": vscode, "extension": extension,
         "pluginsCopies": copies, "steps": {k: _readiness(v) for k, v in steps.items()},
+        # Why filing.json was not written this run: no copy ready (each copy's own reason is under pluginsCopies).
+        "filingJson": {"state": "current"} if filing else {"state": "not-written", "reason": "no-plugins-copy-ready"},
     })
 
-    errors = sbom.validate_inventory(inventory) + sbom.validate_filing(filing, pins["labview"]["label"])
+    errors = sbom.validate_inventory(inventory) + (sbom.validate_filing(filing, pins["labview"]["label"]) if filing else [])
     leaks = redact.inventory_leaks(inventory)
     if errors or leaks:
         # Never write an inventory that fails its own check or would carry a user name, serial or profile path.
@@ -358,6 +354,9 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
 
     files = (("receipts\\detection.json", receipt), ("filing.json", filing), ("sbom\\inventory.cdx.json", inventory))
     for rel, doc in files:
+        if doc is None:
+            log(f"not written (no plugins copy ready; an existing file is left as it is): {rel}")
+            continue
         path = os.path.join(program_data, *rel.split("\\"))
         log(f"{'wrote' if write_if_changed(path, sbom.dumps(doc), lambda p: _trust(m, p)) else 'unchanged'}: {rel}")
     caps = receipt["capabilities"]

@@ -293,7 +293,7 @@ def _absolute(path):
 
 
 def validate_filing(doc, label=None):
-    """filing.json: exactly schema, pluginsCopies (distinct absolute paths, possibly none) and labview."""
+    """filing.json: exactly schema, pluginsCopies (a non-empty list of distinct absolute paths; LBA rejects an empty one) and labview."""
     if not isinstance(doc, dict):
         return ["the document is not a JSON object"]
     errors = []
@@ -304,6 +304,8 @@ def validate_filing(doc, label=None):
     copies = doc.get("pluginsCopies")
     if not isinstance(copies, list):
         errors.append("pluginsCopies is not a list")
+    elif not copies:
+        errors.append("pluginsCopies is empty")
     else:
         for i, p in enumerate(copies):
             if not isinstance(p, str) or not _absolute(p):

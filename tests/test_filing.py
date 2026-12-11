@@ -126,7 +126,7 @@ def exe(path):
 class World:
     """A fake machine with a real ProgramData folder. Every external program answers like the laptop's (VIPM Pro, LabVIEW active)."""
 
-    def __init__(self, test, reg=None, vipm=ok(PRO), probe=ok("Operation output:\n42\n"), files=None, extension="1.2.3", git=True):
+    def __init__(self, test, reg=None, vipm=ok(PRO), probe=ok("Operation output:\n42\n"), files=None, git=True):
         self.tmp = tempfile.TemporaryDirectory()
         test.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -138,7 +138,6 @@ class World:
         self.heads = {}
         self.dirty = set()
         self.untracked = set()
-        self.ext = extension
         rules = [
             (exe(VIPM), vipm),
             (exe(CLI), probe),
@@ -153,9 +152,6 @@ class World:
             (has("fetch"), ok()),
             (has("checkout"), self._checkout),
             (has("--version"), ok("git version 2.53.0.windows.1\n")),
-            (has("--list-extensions"), lambda a: ok(f"ms-python.python@2026.1.0\nsvelderrainruiz.labview-benchmark-actor@{self.ext}\n"
-                                                    if self.ext else "ms-python.python@2026.1.0\n")),
-            (has("--install-extension"), self._install_ext),
         ]
         self.run = Runner(rules)
         self.reg = reg or registry()
@@ -165,6 +161,7 @@ class World:
         self.untrusted = {}
         self.secured = []
         self.secure_ok = True
+        self.checkout_fails = False
 
     def _trust(self, run, path, recursive, environ):
         self.trust_checks = getattr(self, "trust_checks", []) + [(path, recursive)]
@@ -187,11 +184,11 @@ class World:
         return ok()
 
     def _checkout(self, argv):
+        if self.checkout_fails:
+            return Result(exit_code=1)
         self.heads[self._path(argv)] = argv[-1]
-        return ok()
-
-    def _install_ext(self, argv):
-        self.ext = "9.9.9"
+        Path(self._path(argv), ".git").mkdir(exist_ok=True)
+        Path(self._path(argv), ".git", "index").write_bytes(b"DIRC")
         return ok()
 
     def _fetch(self, pin, dest):
@@ -383,7 +380,7 @@ class FilingJson(unittest.TestCase):
         root = "C:\\ProgramData\\VITechnologies\\ecosystem\\plugins\\" if os.name == "nt" else "/var/plugins/"
         doc = sbom.filing_doc([root + "labview-icon-editor", root + "actor-framework"], "2025 Q3 64-bit")
         self.assertEqual(sbom.validate_filing(doc, "2025 Q3 64-bit"), [])
-        self.assertEqual(sbom.validate_filing(sbom.filing_doc([], "2025 Q3 64-bit")), [])
+        self.assertEqual(sbom.validate_filing(sbom.filing_doc([], "2025 Q3 64-bit")), ["pluginsCopies is empty"])
         self.assertEqual(list(doc), ["schema", "pluginsCopies", "labview"])
 
     def test_invalid(self):
@@ -531,7 +528,8 @@ class Setup(unittest.TestCase):
         w = World(self)
         code, log = w.setup()
         self.assertEqual(code, 0, log)
-        files = sorted(str(p.relative_to(w.data)).replace("\\", "/") for p in w.data.rglob("*") if p.is_file())
+        files = sorted(str(p.relative_to(w.data)).replace("\\", "/") for p in w.data.rglob("*")
+                       if p.is_file() and not str(p.relative_to(w.data)).startswith("plugins"))
         self.assertEqual(files, ["filing.json", "receipts/detection.json", "sbom/inventory.cdx.json"])
         filing = w.read("filing.json")
         self.assertEqual(filing["pluginsCopies"], [str(w.data / "plugins" / c["name"]) for c in PINS["pluginsCopies"]])
@@ -541,7 +539,12 @@ class Setup(unittest.TestCase):
         receipt = w.read("receipts/detection.json")
         self.assertEqual(receipt["capabilities"], {"vipmPro": True, "labview": True, "labviewActivation": True,
                                                    "prerequisitesMet": True, "refusalReasons": []})
-        self.assertEqual(receipt["extension"]["version"], "1.2.3")
+        self.assertEqual(receipt["extension"], {"id": PINS["extension"]["id"], "source": PINS["extension"]["source"],
+                                                "state": "skipped", "reason": provision.EXTENSION_SKIPPED})
+        self.assertEqual(receipt["steps"]["extension"], {"state": "skipped", "reason": provision.EXTENSION_SKIPPED})
+        self.assertEqual(receipt["filingJson"], {"state": "current"})
+        # The elevated kit never installs or lists VS Code extensions: they would land in the administrator's profile.
+        self.assertFalse([c[0] for c in w.run.calls if {"--install-extension", "--list-extensions"} & set(c[0])])
         self.assertEqual(w.fetched, [])
         self.assertNotIn("machine.cdx.json", log)
 
@@ -604,7 +607,7 @@ class Setup(unittest.TestCase):
 
     def test_missing_vscode_and_node_are_installed_from_their_pins(self):
         reg = registry({(64, detect.VSCODE_SYSTEM_KEY): None, (64, detect.NODE_KEY): None})
-        w = World(self, reg=reg, files={VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, PY, GIT}, extension=None)
+        w = World(self, reg=reg, files={VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, PY, GIT})
 
         def install_code(argv):
             w.reg.keys[(64, detect.VSCODE_SYSTEM_KEY)] = {"InstallLocation": CODE_DIR, "DisplayVersion": "1.150.0"}
@@ -622,7 +625,7 @@ class Setup(unittest.TestCase):
         self.assertEqual(w.fetched, [PINS["vscode"]["url"], PINS["node"]["url"]])
         steps = w.read("receipts/detection.json")["steps"]
         self.assertEqual({k: v["state"] for k, v in steps.items()},
-                         {"vscode": "ready", "node": "ready", "extension": "ready", "pluginsCopies": "ready"})
+                         {"vscode": "ready", "node": "ready", "extension": "skipped", "pluginsCopies": "ready"})
         self.assertIn("vscode: installed", log)
         vscode = next(c[0] for c in w.run.calls if c[0][0].endswith("VSCodeSetup-x64.exe"))
         self.assertEqual(vscode[1:], list(provision.VSCODE_ARGS))
@@ -720,12 +723,48 @@ class Setup(unittest.TestCase):
         self.assertIn("wrote: filing.json", log)
         self.assertIn("unchanged: sbom\\inventory.cdx.json", log)
 
-    def test_without_git_the_copies_are_skipped_and_filing_json_lists_none(self):
+    def test_without_git_no_copy_is_ready_and_filing_json_is_not_written(self):
         w = World(self, git=False)
         code, log = w.setup()
         self.assertEqual(code, provision.EXIT_STEP_FAILED)
-        self.assertEqual(w.read("filing.json")["pluginsCopies"], [])
-        self.assertEqual(w.read("receipts/detection.json")["steps"]["pluginsCopies"], {"state": "failed", "reason": "git-missing"})
+        self.assertFalse((w.data / "filing.json").exists())
+        self.assertIn("not written (no plugins copy ready; an existing file is left as it is): filing.json", log)
+        receipt = w.read("receipts/detection.json")
+        self.assertEqual(receipt["steps"]["pluginsCopies"], {"state": "failed", "reason": "git-missing"})
+        self.assertEqual(receipt["filingJson"], {"state": "not-written", "reason": "no-plugins-copy-ready"})
+        self.assertEqual(sbom.validate_inventory(w.read("sbom/inventory.cdx.json")), [])
+
+    def test_an_existing_filing_json_survives_a_run_with_no_ready_copy(self):
+        w = World(self)
+        self.assertEqual(w.setup()[0], 0)
+        before = (w.data / "filing.json").read_bytes(), (w.data / "filing.json").stat().st_mtime_ns
+        w.dirty.update(c["name"] for c in PINS["pluginsCopies"])
+        time.sleep(0.05)
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED, log)
+        self.assertEqual(((w.data / "filing.json").read_bytes(), (w.data / "filing.json").stat().st_mtime_ns), before)
+        self.assertEqual(sbom.validate_filing(w.read("filing.json"), "2025 Q3 64-bit"), [])
+        receipt = w.read("receipts/detection.json")
+        self.assertEqual(receipt["filingJson"], {"state": "not-written", "reason": "no-plugins-copy-ready"})
+        self.assertEqual({c["reason"] for c in receipt["pluginsCopies"]}, {"local-changes"})
+
+    def test_a_clone_whose_checkout_failed_is_repaired_on_the_rerun(self):
+        w = World(self)
+        w.checkout_fails = True
+        code, _ = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED)
+        self.assertEqual({c["reason"] for c in w.read("receipts/detection.json")["pluginsCopies"]}, {"checkout-failed"})
+        # Without an index, status would show every file as a staged deletion; the rerun must not read that as local changes.
+        w.untracked.update(c["name"] for c in PINS["pluginsCopies"])
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED)
+        self.assertEqual({c["reason"] for c in w.read("receipts/detection.json")["pluginsCopies"]}, {"clone-failed"})
+        w.checkout_fails = False
+        code, log = w.setup()
+        self.assertEqual(code, 0, log)
+        self.assertEqual(w.read("filing.json")["pluginsCopies"], [str(w.data / "plugins" / c["name"]) for c in PINS["pluginsCopies"]])
+        for c in PINS["pluginsCopies"]:
+            self.assertEqual(w.heads[str(w.data / "plugins" / c["name"])], c["commit"])
 
     def test_git_never_prompts(self):
         w = World(self)

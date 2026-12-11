@@ -38,7 +38,10 @@ and Node installs and the clones.
      Administrators, and `(Get-Item C:\ProgramData\VITechnologies\ecosystem).GetAccessControl().AreAccessRulesProtected` is `True`;
    - when `C:\ProgramData\VITechnologies` was first created by a standard user (or is a junction), the run refuses with `could not be made admin-only (owner)` (or `reparse-point`) and writes nothing;
    - as a standard user, creating a file in `C:\ProgramData\VITechnologies\ecosystem\plugins` fails with access denied.
-5. Run the kit a second time. Check that the exit code is the same and that the three files have the same bytes and the same
+5. As the Sandbox user, in a non-elevated VS Code, install LBA: `code --install-extension svelderrainruiz.labview-benchmark-actor`,
+   then check `code --list-extensions` lists it. The kit does not do this step: extensions are per user (`extension.state` is
+   `skipped` in the receipt).
+6. Run the kit a second time. Check that the exit code is the same and that the three files have the same bytes and the same
    modification times: the rerun is idempotent.
 
 ## 2. The real laptop (VIPM Pro, LabVIEW 2025 Q3 64-bit)
@@ -52,7 +55,9 @@ and Node installs and the clones.
    - the inventory lists the two copies (subject 2), the machine's programs (subject 3) and the kit (subject 4). Its kit hash equals
      the kit's SHA256SUMS line.
 3. Run the kit again: the three files are unchanged.
-4. Start a capture in LBA and check that LBA merges the inventory into its own `machine.cdx.json` (labview-benchmark-actor#247).
+4. As the laptop user (not elevated), install LBA in VS Code if it is not there yet: `code --install-extension
+   svelderrainruiz.labview-benchmark-actor`. The kit never installs it.
+5. Start a capture in LBA and check that LBA merges the inventory into its own `machine.cdx.json` (labview-benchmark-actor#247).
    That check belongs to LBA: the kit does not write that file.
-5. Report in ecosystem#106: the kit's SHA256SUMS line, the exit codes of both runs, `capabilities`, the probe's state and reason,
+6. Report in ecosystem#106: the kit's SHA256SUMS line, the exit codes of both runs, `capabilities`, the probe's state and reason,
    and the number of components per subject. Do not report the paths, the user name or the program list.

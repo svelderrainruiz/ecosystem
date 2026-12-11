@@ -1,5 +1,5 @@
 ; The ecosystem filing kit (ecosystem#106): a per-machine installer that detects VIPM and LabVIEW 2025 Q3 64-bit (NI products are never
-; installed), installs VS Code, Node 24+ and the LabVIEW Benchmark Actor extension, clones the IE and AF plugins copies at their pinned
+; installed), installs VS Code and Node 24+ (not the LabVIEW Benchmark Actor extension: extensions are per user), clones the IE and AF plugins copies at their pinned
 ; commits, and writes the detection receipt, filing.json and the machine inventory SBOM under %ProgramData%\VITechnologies\ecosystem.
 ; Running it again repairs: every step is checked first and the three files are rewritten from the machine as it is now.
 ; The pinned Python 3.14 (all users) is installed first when the machine has none; the helper then runs from the install folder.
