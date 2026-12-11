@@ -92,6 +92,16 @@ class StepLogTests(unittest.TestCase):
                      "abcd-1234-ef56", "Build-Tools-Setup", "Abcd-1234-Ef56"):
             self.assertEqual(log.redact(f"step {kept} ok"), f"step {kept} ok", kept)
 
+    def test_a_licence_key_joined_to_an_underscore_is_masked_and_the_underscore_kept(self):
+        """#130: "_" is a separator, so the key goes and the "_" and the text beyond it stay; hex values joined to "_" are kept."""
+        for text, want in (("x_abcd1-efgh2-ijkl3", "x_[redacted]"), ("abcd1-efgh2-ijkl3_x", "[redacted]_x"),
+                           ("KEY_ABCD1-EFGH2-IJKL3", "KEY_[redacted]"), ("ABCD1-EFGH2-IJKL3_activation.lic", "[redacted]_activation.lic")):
+            self.assertEqual(log.redact(f"step {text} ok"), f"step {want} ok", text)
+        # A licence-key keyword name: alone it keeps its name; a word after it would be masked as its value.
+        self.assertEqual(log.redact("LICENSE_KEY_ABCD1-EFGH2-IJKL3"), "LICENSE_KEY_[redacted]")
+        for kept in ("sha256_3f1c2e9a7b5d4c6e8f0a1b2c3d4e5f6a7b8c9d0e", "commit_6f1d3c52-9d0e-4c1b-8a51-0f0a6a2f1060"):
+            self.assertEqual(log.redact(f"step {kept} ok"), f"step {kept} ok", kept)
+
     def test_non_utc_input_is_stored_as_utc(self):
         """INST-REQ-047/054: an aware time in another zone is written in UTC."""
         from datetime import timedelta

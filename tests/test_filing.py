@@ -606,6 +606,22 @@ class Inventory(unittest.TestCase):
         doc = sbom.build_inventory(PINS["pluginsCopies"], [("Tool", "1.0 abcd1-efgh2-ijkl3", "Acme")], "0.1.0", "ab" * 32)
         self.assertEqual(r.inventory_leaks(doc), ["1.0 abcd1-efgh2-ijkl3"])
 
+    def test_a_key_or_serial_joined_to_an_underscore_is_redacted_and_the_underscore_kept(self):
+        """#130: "_" is a separator for every key and serial shape; a letter or digit, a non-ASCII one included, still joins."""
+        r = sbom.Redactor()
+        for text, want in (("x_abcd1-efgh2-ijkl3", "x_[redacted]"), ("abcd1-efgh2-ijkl3_x", "[redacted]_x"),
+                           ("KEY_ABCD1-EFGH2-IJKL3", "KEY_[redacted]"), ("ABCD1-EFGH2-IJKL3_activation.lic", "[redacted]_activation.lic"),
+                           ("SN_ABCDE12345", "SN_[redacted]"), ("sn_abcde12345fgh", "sn_[redacted]"), ("ni_m12x34567", "ni_[redacted]"),
+                           ("M12X34567_x", "[redacted]_x")):
+            self.assertEqual(r(f"1.0 {text} end"), f"1.0 {want} end", text)
+        kept = "sha256_3f1c2e9a7b5d4c6e8f0a1b2c3d4e5f6a7b8c9d0e commit_6f1d3c52-9d0e-4c1b-8a51-0f0a6a2f1060 Gr\u00f6\u00dfe2025Ausgabe"
+        self.assertEqual(r(kept), kept)
+        # The receipt (kit-owned keys included: shapes go everywhere) and the inventory.
+        self.assertEqual(r.deep({"vipm": {"edition": "KEY_ABCD1-EFGH2-IJKL3"}, "reason": "x_abcd1-efgh2-ijkl3"}),
+                         {"vipm": {"edition": "KEY_[redacted]"}, "reason": "x_[redacted]"})
+        doc = sbom.build_inventory(PINS["pluginsCopies"], [("Tool", "1.0 KEY_ABCD1-EFGH2-IJKL3", "Acme")], "0.1.0", "ab" * 32)
+        self.assertEqual(r.inventory_leaks(doc), ["1.0 KEY_ABCD1-EFGH2-IJKL3"])
+
     def test_an_account_or_recorded_value_named_redacted_leaves_redacted_text_as_it_is(self):
         r = sbom.Redactor(["redacted"], secrets=["Redacted"])
         self.assertEqual(r("[redacted] by redacted"), "[redacted] by [redacted]")
