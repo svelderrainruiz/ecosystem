@@ -93,7 +93,7 @@ Without VIPM Pro, without LabVIEW 2025 Q3 64-bit, or when its activation probe d
 | Code | Meaning |
 |------|---------|
 | 0 | Every step is ready. This includes the refusal path. |
-| 3 | A step failed: a download, an install or a copy. The receipt and inventory are still written, and `filing.json` too unless no copy is ready. Also 3 when the helper refused to write (a folder that is not admin-only, an inventory that fails its check) or a file could not be written: the log names each file written. The kit writes the inventory, then `filing.json`, then the receipt, and stops at the first file it cannot write, so a new receipt is never written before the files it describes; but when the receipt or `filing.json` cannot be written, the previous run's receipt stays beside newer files and can be stale. Run the kit again to repair; before filing, check that the log ends its writes with `wrote: receipts\detection.json` or `unchanged: receipts\detection.json`. |
+| 3 | A step failed: a download, an install or a copy. The receipt and inventory are still written, and `filing.json` too unless no copy is ready. Also 3 when the helper refused to write (a folder that is not admin-only, an inventory that fails its check) or a file could not be written: the log names each file written. The kit writes the inventory, then `filing.json`, then the receipt, and stops at the first file it cannot write, so a new receipt is never written before the files it describes; but when the receipt or `filing.json` cannot be written, the previous run's receipt stays beside newer files and can be stale. Run the kit again to repair. Before filing, check both of these: that the log ends its writes with `wrote: receipts\detection.json` or `unchanged: receipts\detection.json`, since otherwise the receipt is the previous run's and even a `filingJson.state` of `current` in it can be stale; and that the log has no `not written (no plugins copy ready; an existing file is left as it is): filing.json` line, or the receipt's `filingJson.state` is `current`, since when no copy is ready the receipt is new but `filing.json` is the previous run's (labview-benchmark-actor#263 makes LBA refuse its copies then). |
 | 4 | The NSIS kit could not install Python 3.14. Nothing was written. |
 | 2 | Bad input: the pins (a missing key or a wrong shape) or the arguments. Also 2, with a message, when `python -m filing detect` or `setup` runs in a 32-bit Python: the helper needs the 64-bit registry view and the 64-bit Program Files, which Windows reports only to a 64-bit process. |
 
@@ -110,12 +110,20 @@ python -m filing validate %ProgramData%\VITechnologies\ecosystem\sbom\inventory.
   builds only the checkout that holds the code you run, which must be clean, refuses when its build modules are imported from another
   folder, passes `-NOCONFIG` so that no `nsisconf.nsh` outside the checkout is read, and names the kit folder after the commit. The
   clean check runs without fsmonitor, and the build refuses a tracked file that git status does not compare (skip-worktree or
-  assume-unchanged). These checks catch your own edits, not anyone else who can write to the checkout: git status compares each
-  file's stat and size, not its content, so a clean filter set in `.git\config` or `.git\info\attributes` can hide a same-size edit;
-  files git ignores (bytecode caches in `__pycache__`, or a file `.git\info\exclude` hides that shadows a module) are not checked; and
-  the code imported from the checkout runs before any check. Build only from a fresh clone that no one else can write to. The other
-  build input is the pinned NSIS toolchain on Windows; on any other host, the pinned zip is checked but the host's `makensis`
-  compiles, so that `makensis` is an input too. Unlike the Runner and concentrator kits, it has no `--repo` option.
+  assume-unchanged). These checks catch your own edits, not anyone else who can write to the checkout. git status trusts each file's
+  cached stat data (size, times, and the inode and owner where the system reports them) and reads its content, through any clean
+  filter, only when those changed or when the entry is racily clean (its cached modification time is not older than the index file).
+  So a clean filter set in `.git\config` or `.git\info\attributes` can hide an edit that keeps the size, and so can an edit that
+  keeps the size and restores the modification time. On Windows, git's change time is the file's creation time, which an edit in
+  place leaves as it is, so Git for Windows hides such an edit with its default settings; where any write sets the change time, it
+  takes `core.trustctime=false` or `core.checkStat=minimal`. In git 2.53's code (`statinfo.c`), `minimal` stops comparing the change
+  time even when `core.trustctime` is true, although git's config documentation says it keeps the whole seconds, and it stops
+  comparing the inode, so it also hides a file replaced by a rename. Files git ignores are
+  not checked: bytecode caches in `__pycache__`, or a file that shadows a module and is hidden by `.git\info\exclude` or by an
+  untracked `.gitignore` that also ignores itself (for example `installer\build\.gitignore` holding `*`). And the code imported from
+  the checkout runs before any check. Build only from a fresh clone that no one else can write to. The other build inputs are the
+  host's Python and git, and the pinned NSIS toolchain on Windows; on any other host, the pinned zip is checked but the host's
+  `makensis` compiles, so that `makensis` is an input too. Unlike the Runner and concentrator kits, it has no `--repo` option.
 - `python -m filing detect` prints the VIPM and LabVIEW detection. It installs and writes nothing.
 - `python -m filing validate` checks a `filing.json` or an inventory.
 - Running the kit again is the repair: it checks every step and rewrites the files from the machine as it is now.
