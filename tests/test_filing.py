@@ -1,6 +1,6 @@
 """The filing kit (ecosystem#106, INST-REQ-109 to INST-REQ-124): detection through a fake registry and a fake runner, the receipt,
 filing.json, the machine inventory SBOM and its redaction, the idempotent rerun and the refusal path. Host-free: nothing here runs
-VIPM, LabVIEW, the kit's installer or Git, and nothing is downloaded."""
+VIPM, LabVIEW, the kit's installer or Git, and nothing is downloaded from the network (one test serves TLS on 127.0.0.1)."""
 import contextlib
 import csv
 import functools
@@ -12,10 +12,13 @@ import operator
 import os
 import re
 import shutil
+import socket
+import ssl
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -144,7 +147,6 @@ class World:
         test.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.data = self.root / "ProgramData" / "VITechnologies" / "ecosystem"
-        self.work = self.root / "work"
         self.files = set(files if files is not None else (VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, CODE, NODE, PY, GIT))
         if not git:
             self.files.discard(GIT)
@@ -170,9 +172,12 @@ class World:
         self.reg = reg or registry()
         self.accounts = {}
         self.m = provision.Machine(run=self.run, registry=self.reg, exists=self.files.__contains__, environ=dict(ENV),
-                                   folders=dict(FOLDERS), fetch=self._fetch, trust=self._trust, secure=self._secure,
-                                   account_name=self.accounts.get)
+                                   folders=dict(FOLDERS), fetch=self._fetch, verify=self._verify, trust=self._trust,
+                                   secure=self._secure, account_name=self.accounts.get)
         self.fetched = []
+        self.fetched_to = []
+        self.verified = []
+        self.changed = None
         self.untrusted = {}
         self.secured = []
         self.acl_folders = []
@@ -211,11 +216,16 @@ class World:
 
     def _fetch(self, pin, dest):
         self.fetched.append(pin["url"])
+        self.fetched_to.append(dest)
         return dest
+
+    def _verify(self, path, pin):
+        self.verified.append(path)
+        return self.changed
 
     def setup(self, **kw):
         out = io.StringIO()
-        code = provision.setup(self.m, PINS, str(self.data), str(self.work), "0.1.0", log=lambda s: out.write(s + "\n"), **kw)
+        code = provision.setup(self.m, PINS, str(self.data), "0.1.0", log=lambda s: out.write(s + "\n"), **kw)
         return code, out.getvalue()
 
     def read(self, rel):
@@ -1041,14 +1051,18 @@ class Setup(unittest.TestCase):
         code, log = w.setup()
         self.assertEqual(code, 0, log)
         self.assertEqual(w.fetched, [PINS["vscode"]["url"], PINS["node"]["url"]])
+        # ecosystem#112: into the admin-only downloads folder under ProgramData, each checked again just before it runs.
+        downloads = w.data / "downloads"
+        self.assertEqual(w.fetched_to, [str(downloads / "VSCodeSetup-x64.exe"), str(downloads / "node-x64.msi")])
+        self.assertEqual(w.verified, w.fetched_to)
         steps = w.read("receipts/detection.json")["steps"]
         self.assertEqual({k: v["state"] for k, v in steps.items()},
                          {"vscode": "ready", "node": "ready", "extension": "skipped", "pluginsCopies": "ready"})
         self.assertIn("vscode: installed", log)
         vscode = next(c[0] for c in w.run.calls if c[0][0].endswith("VSCodeSetup-x64.exe"))
-        self.assertEqual(vscode[1:], list(provision.VSCODE_ARGS))
+        self.assertEqual(vscode, [w.fetched_to[0], *provision.VSCODE_ARGS])
         msi = next(c[0] for c in w.run.calls if "/i" in c[0])
-        self.assertEqual((msi[0], msi[3:]), ("C:\\Windows\\System32\\msiexec.exe", ["/qn", "/norestart", "ALLUSERS=1"]))
+        self.assertEqual((msi[0], msi[2:]), ("C:\\Windows\\System32\\msiexec.exe", [w.fetched_to[1], "/qn", "/norestart", "ALLUSERS=1"]))
         # The next run finds everything present: the receipt (and the other files) keep their bytes.
         before = w.snapshot()
         code, log = w.setup()
@@ -1144,6 +1158,25 @@ class Setup(unittest.TestCase):
         fresh.secure_ok = False
         self.assertEqual(fresh.setup()[0], provision.EXIT_STEP_FAILED)
         self.assertFalse(fresh.data.joinpath("filing.json").exists())
+
+    def test_an_untrusted_downloads_folder_stops_the_run_before_anything_is_downloaded(self):
+        w = World(self, reg=registry({(64, detect.NODE_KEY): None}), files={VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, PY, GIT, CODE})
+        (w.data / "downloads").mkdir(parents=True)
+        w.untrusted["downloads"] = "writable"
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED)
+        self.assertIn("downloads is not admin-only (writable)", log)
+        self.assertEqual(w.fetched, [])
+        self.assertFalse((w.data / "receipts").exists())
+
+    def test_an_installer_that_changed_after_its_download_is_not_run(self):
+        w = World(self, reg=registry({(64, detect.NODE_KEY): None}), files={VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, PY, GIT, CODE})
+        w.changed = "sha256-mismatch"
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED, log)
+        self.assertEqual(w.read("receipts/detection.json")["steps"]["node"], {"state": "failed", "reason": "changed-before-run"})
+        self.assertEqual(w.verified, [str(w.data / "downloads" / "node-x64.msi")])
+        self.assertEqual([c for c in w.run.calls if "/i" in c[0]], [])
 
     def test_an_undecodable_output_file_is_regenerated(self):
         w = World(self)
@@ -1443,6 +1476,123 @@ class FetchPinned(unittest.TestCase):
             self.assertEqual(now[0], 30.0)
 
 
+class DownloadedInstaller(unittest.TestCase):
+    """INST-REQ-117 (ecosystem#112): a downloaded installer is checked against its pin again just before it runs, runs only when
+    it still matches, and is deleted whether it ran or not."""
+
+    BODY = b"installer" * 100
+    PIN = {"url": "https://example.invalid/setup.exe", "size": 900, "sha256": hashlib.sha256(BODY).hexdigest()}
+
+    def step(self, found, result=None):
+        """_download_and_run with the real check, after a fetch that leaves `found` (None: nothing) where the installer was."""
+        runner = Runner([(lambda a: True, result or ok())])
+
+        def fetch(pin, dest):
+            if found is not None:
+                Path(dest).write_bytes(found)
+            return dest
+        m = provision.Machine(run=runner, registry=registry(), environ=dict(ENV), folders=dict(FOLDERS), fetch=fetch)
+        with tempfile.TemporaryDirectory() as d:
+            step = provision._download_and_run(m, self.PIN, d, "setup.exe", lambda p: [p, "/S"], {})
+            self.assertEqual(os.listdir(d), [])
+        return step, [c[0][1:] for c in runner.calls]
+
+    def test_only_the_pinned_bytes_run_and_the_installer_is_deleted_either_way(self):
+        self.assertEqual(self.step(self.BODY), ({"state": "installed", "exitCode": 0}, [["/S"]]))
+        self.assertEqual(self.step(self.BODY, Result(timed_out=True)), ({"state": "failed", "reason": "timeout"}, [["/S"]]))
+        for name, found in (("swapped, same size", b"evil" * 225), ("longer", self.BODY + b"x"), ("gone", None)):
+            self.assertEqual(self.step(found), ({"state": "failed", "reason": "changed-before-run"}, []), name)
+
+    def test_download_problem_names_what_changed(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "setup.exe")
+            self.assertEqual(provision.download_problem(path, self.PIN), "missing")
+            for found, problem in ((self.BODY, None), (b"evil" * 225, "sha256-mismatch"), (self.BODY[:-1], "size-mismatch")):
+                Path(path).write_bytes(found)
+                self.assertEqual(provision.download_problem(path, self.PIN), problem)
+
+
+def _openssl():
+    for candidate in (shutil.which("openssl"), "C:\\Program Files\\Git\\usr\\bin\\openssl.exe"):
+        if candidate and os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+@unittest.skipUnless(_openssl(), "needs openssl for a throwaway certificate")
+class DeadlineOverTls(unittest.TestCase):
+    """INST-REQ-117 (ecosystem#112): over a real TLS connection, a server that drips its headers or its body a byte at a time is
+    ended at the download's deadline, not one READ_TIMEOUT per byte later."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.cert, key = os.path.join(cls.tmp.name, "cert.pem"), os.path.join(cls.tmp.name, "key.pem")
+        # Git for Windows' openssl would otherwise turn /CN=... into a Windows path.
+        env = dict(os.environ, MSYS2_ARG_CONV_EXCL="*", MSYS_NO_PATHCONV="1")
+        subprocess.run([_openssl(), "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1",
+                        "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", cls.cert],
+                       env=env, check=True, capture_output=True, timeout=60)
+        cls.server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        cls.server.load_cert_chain(cls.cert, key)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def serve(self, head):
+        """Answers one request with head, then one byte every 0.1 s for up to 20 s; returns the port."""
+        listener = socket.create_server(("127.0.0.1", 0))
+        listener.settimeout(10)
+        stop = threading.Event()
+
+        def answer():
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            with conn:
+                conn.settimeout(5)
+                try:
+                    with self.server.wrap_socket(conn, server_side=True) as tls:
+                        request = b""
+                        while b"\r\n\r\n" not in request:
+                            chunk = tls.recv(4096)
+                            if not chunk:
+                                return
+                            request += chunk
+                        tls.sendall(head)
+                        for _ in range(200):
+                            if stop.wait(0.1):
+                                return
+                            tls.sendall(b"x")
+                except OSError:
+                    return
+
+        thread = threading.Thread(target=answer, daemon=True)
+        thread.start()
+
+        def close():
+            stop.set()
+            thread.join(15)
+            listener.close()
+        self.addCleanup(close)
+        return listener.getsockname()[1]
+
+    def test_a_dripping_server_is_ended_at_the_deadline(self):
+        for phase, head in (("headers", b"HTTP/1.1 200 OK\r\nX-Drip: "),
+                            ("body", b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n")):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as d:
+                pin = {"url": f"https://127.0.0.1:{self.serve(head)}/f", "size": 10 ** 6, "sha256": "0" * 64}
+                dest = os.path.join(d, "f")
+                start = time.monotonic()
+                with self.assertRaises(provision.FetchError) as e:
+                    provision.fetch_pinned(pin, dest, deadline=1.5, context=ssl.create_default_context(cafile=self.cert))
+                self.assertEqual(str(e.exception), "download-timeout")
+                self.assertLess(time.monotonic() - start, 5)
+                self.assertFalse(os.path.exists(dest))
+
+
 class Pins(unittest.TestCase):
     """INST-REQ-117: every download and copy is pinned."""
 
@@ -1539,6 +1689,27 @@ class NsisScript(unittest.TestCase):
         self.assertIn('--program-data "$APPDATA\\VITechnologies\\ecosystem"', self.nsi)
         self.assertNotRegex(self.nsi, r"(?i)ni package manager|nipkg")
 
+    def test_python_is_downloaded_into_a_new_admin_only_folder_that_every_later_exit_removes(self):
+        # ecosystem#112: not the elevated user's TEMP ($PLUGINSDIR), which a process the user runs without elevation can write.
+        ps1 = (PKG / "nsis" / "bootstrap-python.ps1").read_text(encoding="utf-8")
+        self.assertNotRegex(ps1 + self.nsi, r"(?i)-Work\b|--work\b|PLUGINSDIR\\work")
+        for needle in ("[Environment]::GetFolderPath('Windows')", "$s.SetAccessRuleProtection($true, $false)", "$admins = 'S-1-5-32-544'",
+                       "$d.Create($s)", "$replaceMask = 0x100D0040"):
+            self.assertIn(needle, ps1)
+        # Only the pins check exits directly: it runs before the folder exists.
+        self.assertEqual([e.strip() for e in re.findall(r"(?m)^\s*exit\b.*$", ps1)], ["exit 40", "exit $code"])
+        self.assertIn("bootstrap exit 45", self.nsi)
+
+    @unittest.skipUnless(os.name == "nt" and not _elevated(), "a standard user's run of the bootstrap")
+    def test_the_bootstrap_downloads_nothing_when_it_cannot_make_its_admin_only_folder(self):
+        powershell = os.path.join(detect.known_folders()["System"], "WindowsPowerShell", "v1.0", "powershell.exe")
+        r = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                            str(PKG / "nsis" / "bootstrap-python.ps1"), "-Pins", str(PKG / "pins.json")],
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 45, r.stdout + r.stderr)
+        self.assertIn("No admin-only download folder could be made", r.stdout)
+        self.assertNotIn("Download attempt", r.stdout)
+
 
 class Cli(unittest.TestCase):
     def test_the_kit_is_built_only_from_the_clean_commit_that_holds_its_code_and_verified(self):
@@ -1626,7 +1797,7 @@ class Cli(unittest.TestCase):
     def test_setup_through_the_command_line(self):
         w = World(self)
         with contextlib.redirect_stdout(io.StringIO()):
-            code = cli.main(["setup", "--program-data", str(w.data), "--work", str(w.work)], machine=w.m)
+            code = cli.main(["setup", "--program-data", str(w.data)], machine=w.m)
         self.assertEqual(code, 0)
         self.assertTrue((w.data / "filing.json").is_file())
 
@@ -1636,7 +1807,7 @@ class Cli(unittest.TestCase):
         def unreached():
             raise AssertionError("the machine was built before the 32-bit check refused")
 
-        for argv in (["detect"], ["setup", "--program-data", str(w.data), "--work", str(w.work)]):
+        for argv in (["detect"], ["setup", "--program-data", str(w.data)]):
             # No machine is passed, so the refusal must come before main() builds the real one (64-bit registry view).
             with mock.patch.object(cli, "struct", mock.Mock(calcsize={"P": 4}.__getitem__)), \
                     mock.patch.object(cli, "_machine", unreached), \
@@ -1723,7 +1894,7 @@ class Cli(unittest.TestCase):
                     pins.write_text(json.dumps(doc), encoding="utf-8")
                     argv = [command, "--pins", str(pins)]
                     if command == "setup":
-                        argv += ["--program-data", str(w.data), "--work", str(w.work)]
+                        argv += ["--program-data", str(w.data)]
                     with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
                         code = cli.main(argv, machine=w.m)
                     self.assertEqual(code, provision.EXIT_USAGE)
