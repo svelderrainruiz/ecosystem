@@ -2,9 +2,10 @@
 
 The filing kit (ecosystem#106) is a per-machine installer that sets up a Windows PC to file LabVIEW benchmark captures with the
 LabVIEW Benchmark Actor (LBA). The LBA side, which reads `filing.json` and the inventory (labview-benchmark-actor#247), is not part
-of this kit. LBA checks only the VIPM edition it reads itself (a Pro edition, activated or not); it does not read this kit's
-receipt yet, so it does not refuse on `vipm-not-pro` for an unactivated Pro edition nor on the LabVIEW reasons. That is
-labview-benchmark-actor#259 and is not done yet; until then, check the receipt before every filing (see "The refusal path").
+of this kit. LBA after 3.1.0 also reads this kit's receipt whenever it uses the kit's files, and refuses filing unless the receipt
+records every prerequisite as met (labview-benchmark-actor#259). LBA 3.1.0 and earlier do not read the receipt, and neither does a
+later LBA whose `machineSbomCopies` setting lists the copies while no inventory exists; there, check the receipt before every
+filing (see "The refusal path").
 Requirements: INST-REQ-109 to INST-REQ-118 in
 [docs/installer-spec/srs.md](../docs/installer-spec/srs.md).
 
@@ -75,11 +76,17 @@ Without VIPM Pro, without LabVIEW 2025 Q3 64-bit, or when its activation probe d
 
 - the receipt says so in `capabilities.refusalReasons`, and `capabilities.prerequisitesMet` is false;
 - the kit still completes, writes `filing.json` and the inventory, and exits 0;
-- LBA does not read the receipt yet (labview-benchmark-actor#259). It checks only the VIPM edition it reads itself: it records the
-  SBOM as absent and refuses filing when that edition is not Pro, or when it finds no VIPM or another reason of its own;
-- LBA does **not** refuse on `labview-absent`, `labview-activation-not-proven`, or `vipm-not-pro` for a Pro edition that is not
-  activated. Until labview-benchmark-actor#259 is done, check that `capabilities.prerequisitesMet` in the receipt is true before
-  every filing, whatever LBA shows.
+- LBA after 3.1.0 reads the receipt whenever it uses this kit's files (the copies come from `filing.json`, or the inventory is
+  merged): it records the SBOM as absent and refuses filing unless the receipt records every prerequisite as met, and the reason
+  names what the kit found, for example `the filing kit found: labview-absent` (labview-benchmark-actor#259). It also keeps its own
+  check of the VIPM edition;
+- LBA 3.1.0 and earlier, and a later LBA whose `machineSbomCopies` setting lists the copies while no inventory exists, do not read
+  the receipt. They check only the VIPM edition they read themselves, so they do **not** refuse on `labview-absent`,
+  `labview-activation-not-proven`, or `vipm-not-pro` for a Pro edition that is not activated. With those, check that
+  `capabilities.prerequisitesMet` in the receipt is true before every filing, whatever LBA shows;
+- the receipt is the kit's view as of its last run: after LabVIEW or VIPM is installed, removed, activated or deactivated, run
+  the kit again. When the kit could not write the receipt (exit code 3), the previous receipt stays beside the newer `filing.json`
+  and inventory.
 
 ## Exit codes
 

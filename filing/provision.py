@@ -4,9 +4,9 @@ filing.json and the machine inventory SBOM under %ProgramData%\\VITechnologies\\
 The kit installs VS Code (system installer), Node 24+ (MSI, all users) and the IE and AF plugins copies at their pinned commits;
 Python is bootstrapped by the NSIS kit before this helper runs. NI products are only detected. The LBA extension is neither installed
 nor checked: VS Code extensions are per user, and this helper runs elevated (it would land in the administrator's profile).
-Without VIPM Pro, without LabVIEW or without a passing probe, the receipt says so and the kit still writes all three files. LBA does
-not read the receipt yet: it checks only the VIPM edition it reads itself, so it does not refuse on the LabVIEW reasons nor on an
-unactivated Pro edition (labview-benchmark-actor#259). When no plugins
+Without VIPM Pro, without LabVIEW or without a passing probe, the receipt says so and the kit still writes all three files. LBA after
+3.1.0 reads the receipt whenever it uses the kit's files and refuses filing unless every prerequisite is met
+(labview-benchmark-actor#259); earlier LBA versions check only the VIPM edition they read themselves. When no plugins
 copy is ready, filing.json is neither written nor replaced (LBA rejects an empty list): an
 existing one is left as it is and the receipt says why. The kit never writes LBA's machine.cdx.json nor VS Code user settings.
 
