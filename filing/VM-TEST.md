@@ -42,7 +42,13 @@ and Node installs and the clones.
    - when `C:\ProgramData\VITechnologies\ecosystem` was first created in an elevated PowerShell with `New-Item -ItemType Directory`
      (so it inherits the permissions that let Users write), the run refuses with `could not be made admin-only (writable)`, writes
      nothing, and `icacls` shows that folder's permissions unchanged;
-   - as a standard user, creating a file in `C:\ProgramData\VITechnologies\ecosystem\plugins` fails with access denied.
+   - as a standard user, creating a file in `C:\ProgramData\VITechnologies\ecosystem\plugins` fails with access denied;
+   - `C:\ProgramData\VITechnologies\ecosystem\downloads` exists and is empty (the VS Code and Node installers were deleted after
+     they ran), `icacls` shows it with the same entries as `ecosystem`, and as a standard user creating a file in it fails with
+     access denied; `Get-ChildItem C:\Windows\Temp -Filter 'ecosystem-filing-*'` in the elevated PowerShell lists nothing (the
+     Python bootstrap deleted its download folder) (ecosystem#112);
+   - running `bootstrap-python.ps1` from `C:\Program Files\VITechnologies\ecosystem-filing` in a non-elevated PowerShell with
+     `-Pins` set to `filing\pins.json` ends with exit code 45 and downloads nothing.
 5. As the Sandbox user, in a non-elevated VS Code, install LBA: `code --install-extension svelderrainruiz.labview-benchmark-actor`,
    then check `code --list-extensions` lists it. The kit does not do this step: extensions are per user (`extension.state` is
    `skipped` in the receipt).

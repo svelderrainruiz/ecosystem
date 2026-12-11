@@ -1,6 +1,6 @@
 """The filing kit (ecosystem#106, INST-REQ-109 to INST-REQ-124): detection through a fake registry and a fake runner, the receipt,
 filing.json, the machine inventory SBOM and its redaction, the idempotent rerun and the refusal path. Host-free: nothing here runs
-VIPM, LabVIEW, the kit's installer or Git, and nothing is downloaded."""
+VIPM, LabVIEW, the kit's installer or Git, and nothing is downloaded from the network (one test serves TLS on 127.0.0.1)."""
 import contextlib
 import csv
 import functools
@@ -12,10 +12,13 @@ import operator
 import os
 import re
 import shutil
+import socket
+import ssl
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -136,6 +139,23 @@ def exe(path):
     return lambda argv: argv[0] == path
 
 
+def secure_by_mkdir(run, path, environ, folders):
+    """acl.secure_dir's verdicts without Windows: a link or junction in place is refused as reparse-point without being followed;
+    otherwise it makes the folder and any missing parent, accepts one that is already a folder, and refuses (error) when something
+    else is in its place."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        st = None
+    if st is not None and (stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        return "reparse-point"
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError:
+        return "error"
+    return None if os.path.isdir(path) else "error"
+
+
 class World:
     """A fake machine with a real ProgramData folder. Every external program answers like the laptop's (VIPM Pro, LabVIEW active)."""
 
@@ -144,7 +164,6 @@ class World:
         test.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.data = self.root / "ProgramData" / "VITechnologies" / "ecosystem"
-        self.work = self.root / "work"
         self.files = set(files if files is not None else (VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, CODE, NODE, PY, GIT))
         if not git:
             self.files.discard(GIT)
@@ -170,11 +189,15 @@ class World:
         self.reg = reg or registry()
         self.accounts = {}
         self.m = provision.Machine(run=self.run, registry=self.reg, exists=self.files.__contains__, environ=dict(ENV),
-                                   folders=dict(FOLDERS), fetch=self._fetch, trust=self._trust, secure=self._secure,
-                                   account_name=self.accounts.get)
+                                   folders=dict(FOLDERS), fetch=self._fetch, verify=self._verify, trust=self._trust,
+                                   secure=self._secure, account_name=self.accounts.get)
         self.fetched = []
+        self.fetched_to = []
+        self.verified = []
+        self.changed = None
         self.untrusted = {}
         self.secured = []
+        self.unsecurable = {}
         self.acl_folders = []
         self.secure_ok = True
         self.checkout_fails = False
@@ -188,7 +211,11 @@ class World:
     def _secure(self, run, path, environ, folders):
         self.secured.append(path)
         self.acl_folders.append(folders)
-        return None if self.secure_ok else "owner"
+        if not self.secure_ok:
+            return "owner"
+        if Path(path).name in self.unsecurable:
+            return self.unsecurable[Path(path).name]
+        return secure_by_mkdir(run, path, environ, folders)
 
     def _path(self, argv):
         return argv[argv.index("-C") + 1]
@@ -211,11 +238,16 @@ class World:
 
     def _fetch(self, pin, dest):
         self.fetched.append(pin["url"])
+        self.fetched_to.append(dest)
         return dest
+
+    def _verify(self, path, pin):
+        self.verified.append(path)
+        return self.changed
 
     def setup(self, **kw):
         out = io.StringIO()
-        code = provision.setup(self.m, PINS, str(self.data), str(self.work), "0.1.0", log=lambda s: out.write(s + "\n"), **kw)
+        code = provision.setup(self.m, PINS, str(self.data), "0.1.0", log=lambda s: out.write(s + "\n"), **kw)
         return code, out.getvalue()
 
     def read(self, rel):
@@ -286,6 +318,15 @@ PS_MODULES = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules"
 def _makensis():
     found = shutil.which("makensis") or "C:\\Program Files (x86)\\NSIS\\makensis.exe"
     return found if os.name == "nt" and os.path.isfile(found) else None
+
+
+def _link_folder(target, link):
+    """A link to the folder target that needs no privilege: a junction on Windows, a symbolic link elsewhere."""
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
 
 
 class ChildEnvironment(unittest.TestCase):
@@ -1041,14 +1082,26 @@ class Setup(unittest.TestCase):
         code, log = w.setup()
         self.assertEqual(code, 0, log)
         self.assertEqual(w.fetched, [PINS["vscode"]["url"], PINS["node"]["url"]])
+        # ecosystem#112: into a new folder of its own in the admin-only downloads folder under ProgramData, each checked again just
+        # before it runs, then deleted with its folder.
+        downloads = w.data / "downloads"
+        self.assertEqual([Path(p).name for p in w.fetched_to], ["VSCodeSetup-x64.exe", "node-x64.msi"])
+        folders = [Path(p).parent for p in w.fetched_to]
+        self.assertEqual([f.parent for f in folders], [downloads, downloads])
+        self.assertNotEqual(folders[0], folders[1])
+        self.assertTrue(all(re.fullmatch(r"[0-9a-f]{16}", f.name) for f in folders), folders)
+        # Each is made like the root, with the allowlist set as it is created, never with a plain mkdir (Copilot on 7dd21a2).
+        self.assertEqual([Path(p) for p in w.secured], [w.data, downloads, *folders])
+        self.assertEqual(os.listdir(downloads), [])
+        self.assertEqual(w.verified, w.fetched_to)
         steps = w.read("receipts/detection.json")["steps"]
         self.assertEqual({k: v["state"] for k, v in steps.items()},
                          {"vscode": "ready", "node": "ready", "extension": "skipped", "pluginsCopies": "ready"})
         self.assertIn("vscode: installed", log)
         vscode = next(c[0] for c in w.run.calls if c[0][0].endswith("VSCodeSetup-x64.exe"))
-        self.assertEqual(vscode[1:], list(provision.VSCODE_ARGS))
+        self.assertEqual(vscode, [w.fetched_to[0], *provision.VSCODE_ARGS])
         msi = next(c[0] for c in w.run.calls if "/i" in c[0])
-        self.assertEqual((msi[0], msi[3:]), ("C:\\Windows\\System32\\msiexec.exe", ["/qn", "/norestart", "ALLUSERS=1"]))
+        self.assertEqual((msi[0], msi[2:]), ("C:\\Windows\\System32\\msiexec.exe", [w.fetched_to[1], "/qn", "/norestart", "ALLUSERS=1"]))
         # The next run finds everything present: the receipt (and the other files) keep their bytes.
         before = w.snapshot()
         code, log = w.setup()
@@ -1133,7 +1186,7 @@ class Setup(unittest.TestCase):
     def test_the_programdata_folder_is_made_admin_only_and_an_untrusted_subfolder_stops_the_run(self):
         w = World(self)
         self.assertEqual(w.setup()[0], 0)
-        self.assertEqual(w.secured, [str(w.data)])
+        self.assertEqual([Path(p) for p in w.secured], [w.data, w.data / "downloads"])
         before = w.snapshot()
         w.untrusted["receipts"] = "writable"
         code, log = w.setup()
@@ -1144,6 +1197,62 @@ class Setup(unittest.TestCase):
         fresh.secure_ok = False
         self.assertEqual(fresh.setup()[0], provision.EXIT_STEP_FAILED)
         self.assertFalse(fresh.data.joinpath("filing.json").exists())
+
+    def test_a_downloads_folder_that_cannot_be_made_admin_only_stops_the_run_before_anything_is_downloaded(self):
+        for case, problem in (("writable by others", "writable"), ("an existing folder with inherited entries", "inherited"),
+                              ("a file in its place", "error"), ("a link in its place", "reparse-point")):
+            with self.subTest(case):
+                w = World(self, reg=registry({(64, detect.NODE_KEY): None}),
+                          files={VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, PY, GIT, CODE})
+                w.data.mkdir(parents=True, exist_ok=True)
+                downloads, elsewhere = w.data / "downloads", w.root / "elsewhere"
+                if problem == "error":
+                    downloads.write_bytes(b"not a folder")
+                elif problem == "reparse-point":
+                    elsewhere.mkdir()
+                    _link_folder(elsewhere, downloads)
+                else:
+                    downloads.mkdir()
+                    w.unsecurable["downloads"] = problem
+                # Copilot on 04fe41e: nothing looks behind a link in place of downloads before it is refused (os.path.isdir
+                # would follow it, to a share as an elevated network connection); secure_dir is the only check of downloads. The
+                # real one runs in PowerShell, so lookups made by the fake one in this process are not counted.
+                looked, inside = [], []
+                fake_secure = w.m.secure
+
+                def secure(*args):
+                    inside.append(True)
+                    try:
+                        return fake_secure(*args)
+                    finally:
+                        inside.pop()
+                w.m.secure = secure
+
+                def spy(real):
+                    def call(path, *args, **kwargs):
+                        if not inside and os.path.normcase(os.fspath(path)) == os.path.normcase(str(downloads)):
+                            looked.append(real.__name__)
+                        return real(path, *args, **kwargs)
+                    return call
+                with mock.patch.object(os.path, "isdir", spy(os.path.isdir)), \
+                        mock.patch.object(os.path, "exists", spy(os.path.exists)), mock.patch.object(os, "stat", spy(os.stat)):
+                    code, log = w.setup()
+                self.assertEqual(code, provision.EXIT_STEP_FAILED)
+                self.assertIn(f"refusing to run: downloads could not be made admin-only ({problem}); nothing was written", log)
+                self.assertEqual((looked, w.fetched), ([], []))
+                self.assertNotIn(str(downloads), [p for p, _ in getattr(w, "trust_checks", [])])
+                self.assertFalse((w.data / "receipts").exists())
+                if elsewhere.exists():
+                    self.assertEqual(os.listdir(elsewhere), [])
+
+    def test_an_installer_that_changed_after_its_download_is_not_run(self):
+        w = World(self, reg=registry({(64, detect.NODE_KEY): None}), files={VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, PY, GIT, CODE})
+        w.changed = "sha256-mismatch"
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED, log)
+        self.assertEqual(w.read("receipts/detection.json")["steps"]["node"], {"state": "failed", "reason": "changed-before-run"})
+        self.assertEqual([(Path(p).name, Path(p).parent.parent) for p in w.verified], [("node-x64.msi", w.data / "downloads")])
+        self.assertEqual([c for c in w.run.calls if "/i" in c[0]], [])
 
     def test_an_undecodable_output_file_is_regenerated(self):
         w = World(self)
@@ -1442,6 +1551,260 @@ class FetchPinned(unittest.TestCase):
             self.assertEqual(Opener.timeouts, [min(provision.READ_TIMEOUT, 30)])
             self.assertEqual(now[0], 30.0)
 
+    def test_a_last_attempt_cut_short_by_the_deadline_is_a_timeout(self):
+        # Two attempts fail at once; the deadline then expires inside the last one, whose receive ends with a socket timeout.
+        pin = {"url": "https://example.invalid/f", "size": 10, "sha256": "0" * 64}
+        now = [0.0]
+
+        class Opener:
+            calls = 0
+
+            def open(self, url, timeout):
+                Opener.calls += 1
+                if Opener.calls < provision.FETCH_ATTEMPTS:
+                    raise ConnectionResetError("reset")
+                now[0] = 30.0
+                raise TimeoutError("timed out")
+
+        with tempfile.TemporaryDirectory() as d:
+            dest = os.path.join(d, "f")
+            with self.assertRaises(provision.FetchError) as e:
+                provision.fetch_pinned(pin, dest, Opener(), deadline=30, clock=lambda: now[0])
+            self.assertEqual(str(e.exception), "download-timeout")
+            self.assertEqual(Opener.calls, provision.FETCH_ATTEMPTS)
+            self.assertFalse(os.path.exists(dest))
+
+    def test_what_is_already_at_the_destination_is_removed_never_written_through(self):
+        # ecosystem#112: a file left where the installer goes keeps its own ACL if written into, and a hard link would carry the
+        # download into a file elsewhere.
+        body = b"x" * 1000
+        pin = {"url": "https://example.invalid/f", "size": 1000, "sha256": hashlib.sha256(body).hexdigest()}
+        with tempfile.TemporaryDirectory() as d:
+            other, dest = os.path.join(d, "other"), os.path.join(d, "f")
+            Path(other).write_bytes(b"keep")
+            os.link(other, dest)
+            self.assertEqual(provision.fetch_pinned(pin, dest, self.Opener(body)), dest)
+            self.assertEqual(Path(other).read_bytes(), b"keep")
+            self.assertEqual((Path(dest).read_bytes(), os.stat(dest).st_nlink), (body, 1))
+            os.remove(dest)
+            os.mkdir(dest)
+            with self.assertRaises(provision.FetchError) as e:
+                provision.fetch_pinned(pin, dest, self.Opener(body))
+            self.assertEqual(str(e.exception), "destination-not-removable")
+            self.assertTrue(os.path.isdir(dest))
+
+
+class DownloadedInstaller(unittest.TestCase):
+    """INST-REQ-117 (ecosystem#112): a downloaded installer is checked against its pin again just before it runs, runs only when
+    it still matches, and is deleted whether it ran or not."""
+
+    BODY = b"installer" * 100
+    PIN = {"url": "https://example.invalid/setup.exe", "size": 900, "sha256": hashlib.sha256(BODY).hexdigest()}
+
+    def step(self, found, result=None):
+        """_download_and_run with the real check, after a fetch that leaves `found` (None: nothing) where the installer was."""
+        runner = Runner([(lambda a: True, result or ok())])
+
+        def fetch(pin, dest):
+            if found is not None:
+                Path(dest).write_bytes(found)
+            return dest
+        m = provision.Machine(run=runner, registry=registry(), environ=dict(ENV), folders=dict(FOLDERS), fetch=fetch,
+                              secure=secure_by_mkdir)
+        with tempfile.TemporaryDirectory() as d:
+            step = provision._download_and_run(m, self.PIN, d, "setup.exe", lambda p: [p, "/S"], {})
+            self.assertEqual(os.listdir(d), [])
+        return step, [c[0][1:] for c in runner.calls]
+
+    def test_only_the_pinned_bytes_run_and_the_installer_is_deleted_either_way(self):
+        self.assertEqual(self.step(self.BODY), ({"state": "installed", "exitCode": 0}, [["/S"]]))
+        self.assertEqual(self.step(self.BODY, Result(timed_out=True)), ({"state": "failed", "reason": "timeout"}, [["/S"]]))
+        for name, found in (("swapped, same size", b"evil" * 225), ("longer", self.BODY + b"x"), ("gone", None)):
+            self.assertEqual(self.step(found), ({"state": "failed", "reason": "changed-before-run"}, []), name)
+
+    def test_a_second_run_at_the_same_time_leaves_the_first_ones_installer_alone(self):
+        # Two setup runs at once download the same installer into the same downloads folder; the second one, done between the
+        # first one's download and its run, would otherwise delete the first one's file.
+        def machine(fetch):
+            return provision.Machine(run=Runner([(lambda a: True, ok())]), registry=registry(), environ=dict(ENV),
+                                     folders=dict(FOLDERS), fetch=fetch, secure=secure_by_mkdir)
+
+        def fetch_second(pin, dest):
+            Path(dest).write_bytes(self.BODY)
+            return dest
+        second, inner = machine(fetch_second), []
+
+        def fetch_first(pin, dest):
+            Path(dest).write_bytes(self.BODY)
+            inner.append(provision._download_and_run(second, self.PIN, d, "setup.exe", lambda p: [p, "/S"], {}))
+            return dest
+        first = machine(fetch_first)
+        with tempfile.TemporaryDirectory() as d:
+            step = provision._download_and_run(first, self.PIN, d, "setup.exe", lambda p: [p, "/S"], {})
+            self.assertEqual((step, inner), ({"state": "installed", "exitCode": 0}, [{"state": "installed", "exitCode": 0}]))
+            ran = [c[0][0] for c in first.run.calls + second.run.calls]
+            self.assertEqual(len(set(ran)), 2, ran)
+            self.assertEqual(os.listdir(d), [])
+
+    def test_a_download_folder_that_cannot_be_made_admin_only_fails_the_step_before_the_download(self):
+        # Copilot on 7dd21a2: a plain mkdir under a root whose entries do not inherit takes the creator's default owner and
+        # permissions, so each download's folder is made by acl.secure_dir, and its refusal fails the step.
+        made, fetched, runner = [], [], Runner([(lambda a: True, ok())])
+
+        def refuse(run, path, environ, folders):
+            made.append(path)
+            return "owner"
+        m = provision.Machine(run=runner, registry=registry(), environ=dict(ENV), folders=dict(FOLDERS),
+                              fetch=lambda pin, dest: fetched.append(dest), secure=refuse)
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(provision._download_and_run(m, self.PIN, d, "setup.exe", lambda p: [p], {}),
+                             {"state": "failed", "reason": "download-folder-failed"})
+            self.assertEqual(os.listdir(d), [])
+        self.assertEqual(len(made), 1)
+        self.assertRegex(os.path.basename(made[0]), r"^[0-9a-f]{16}$")
+        self.assertEqual((fetched, runner.calls), ([], []))
+
+    def test_download_problem_names_what_changed(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "setup.exe")
+            self.assertEqual(provision.download_problem(path, self.PIN), "missing")
+            for found, problem in ((self.BODY, None), (b"evil" * 225, "sha256-mismatch"), (self.BODY[:-1], "size-mismatch")):
+                Path(path).write_bytes(found)
+                self.assertEqual(provision.download_problem(path, self.PIN), problem)
+
+
+def _openssl():
+    for candidate in (shutil.which("openssl"), "C:\\Program Files\\Git\\usr\\bin\\openssl.exe"):
+        if candidate and os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+@unittest.skipUnless(_openssl(), "needs openssl for a throwaway certificate")
+class DeadlineOverTls(unittest.TestCase):
+    """INST-REQ-117 (ecosystem#112): over a real TLS connection, a server that drips its headers or its body a byte at a time is
+    ended at the download's deadline, not one READ_TIMEOUT per byte later."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.cert, key = os.path.join(cls.tmp.name, "cert.pem"), os.path.join(cls.tmp.name, "key.pem")
+        # Git for Windows' openssl would otherwise turn /CN=... into a Windows path.
+        env = dict(os.environ, MSYS2_ARG_CONV_EXCL="*", MSYS_NO_PATHCONV="1")
+        subprocess.run([_openssl(), "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1",
+                        "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", cls.cert],
+                       env=env, check=True, capture_output=True, timeout=60)
+        cls.server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        cls.server.load_cert_chain(cls.cert, key)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def serve(self, head):
+        """Answers one request with head, then one byte every 0.1 s for up to 20 s; returns the port."""
+        listener = socket.create_server(("127.0.0.1", 0))
+        listener.settimeout(10)
+        stop = threading.Event()
+
+        def answer():
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            with conn:
+                conn.settimeout(5)
+                try:
+                    with self.server.wrap_socket(conn, server_side=True) as tls:
+                        request = b""
+                        while b"\r\n\r\n" not in request:
+                            chunk = tls.recv(4096)
+                            if not chunk:
+                                return
+                            request += chunk
+                        tls.sendall(head)
+                        for _ in range(200):
+                            if stop.wait(0.1):
+                                return
+                            tls.sendall(b"x")
+                except OSError:
+                    return
+
+        thread = threading.Thread(target=answer, daemon=True)
+        thread.start()
+
+        def close():
+            stop.set()
+            thread.join(15)
+            listener.close()
+        self.addCleanup(close)
+        return listener.getsockname()[1]
+
+    def test_a_dripping_server_is_ended_at_the_deadline(self):
+        for phase, head in (("headers", b"HTTP/1.1 200 OK\r\nX-Drip: "),
+                            ("body", b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n")):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as d:
+                pin = {"url": f"https://127.0.0.1:{self.serve(head)}/f", "size": 10 ** 6, "sha256": "0" * 64}
+                dest = os.path.join(d, "f")
+                start = time.monotonic()
+                with self.assertRaises(provision.FetchError) as e:
+                    provision.fetch_pinned(pin, dest, deadline=1.5, context=ssl.create_default_context(cafile=self.cert))
+                self.assertEqual(str(e.exception), "download-timeout")
+                self.assertLess(time.monotonic() - start, 5)
+                self.assertFalse(os.path.exists(dest))
+
+    def late_proxy(self, delay):
+        """A CONNECT proxy that answers 200 after delay seconds and then sends nothing, so the TLS handshake stalls; returns the port."""
+        listener = socket.create_server(("127.0.0.1", 0))
+        listener.settimeout(10)
+        stop = threading.Event()
+
+        def answer():
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            with conn:
+                conn.settimeout(10)
+                try:
+                    request = b""
+                    while b"\r\n\r\n" not in request:
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            return
+                        request += chunk
+                    if not stop.wait(delay):
+                        conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                        stop.wait(15)
+                except OSError:
+                    return
+
+        thread = threading.Thread(target=answer, daemon=True)
+        thread.start()
+
+        def close():
+            stop.set()
+            thread.join(15)
+            listener.close()
+        self.addCleanup(close)
+        return listener.getsockname()[1]
+
+    def test_through_a_proxy_that_answers_late_the_handshake_gets_only_the_time_left(self):
+        # The reply to CONNECT arrives 1.8 s into a 2-second deadline; a handshake given the timeout set before that wait would run
+        # to about 3.8 s.
+        env = {k: v for k, v in os.environ.items() if k.lower() not in ("https_proxy", "http_proxy", "all_proxy", "no_proxy")}
+        env["https_proxy"] = f"http://127.0.0.1:{self.late_proxy(1.8)}"
+        pin = {"url": "https://127.0.0.1:9/f", "size": 10, "sha256": "0" * 64}
+        with unittest.mock.patch.dict(os.environ, env, clear=True), tempfile.TemporaryDirectory() as d:
+            start = time.monotonic()
+            with self.assertRaises(provision.FetchError) as e:
+                provision.fetch_pinned(pin, os.path.join(d, "f"), deadline=2.0,
+                                       context=ssl.create_default_context(cafile=self.cert))
+            elapsed = time.monotonic() - start
+            self.assertEqual(os.listdir(d), [])
+        self.assertEqual(str(e.exception), "download-timeout")
+        self.assertLess(elapsed, 3.0)
+
 
 class Pins(unittest.TestCase):
     """INST-REQ-117: every download and copy is pinned."""
@@ -1539,6 +1902,30 @@ class NsisScript(unittest.TestCase):
         self.assertIn('--program-data "$APPDATA\\VITechnologies\\ecosystem"', self.nsi)
         self.assertNotRegex(self.nsi, r"(?i)ni package manager|nipkg")
 
+    def test_python_is_downloaded_into_a_new_admin_only_folder_that_every_later_exit_removes(self):
+        # ecosystem#112: not the elevated user's TEMP ($PLUGINSDIR), which a process the user runs without elevation can write.
+        ps1 = (PKG / "nsis" / "bootstrap-python.ps1").read_text(encoding="utf-8")
+        self.assertNotRegex(ps1 + self.nsi, r"(?i)-Work\b|--work\b|PLUGINSDIR\\work")
+        for needle in ("[Environment]::GetFolderPath('Windows')", "$s.SetAccessRuleProtection($true, $false)", "$admins = 'S-1-5-32-544'",
+                       "$d.Create($s)", "$replaceMask = 0x100D0040"):
+            self.assertIn(needle, ps1)
+        # Only the pins check exits directly: it runs before the folder exists.
+        self.assertEqual([e.strip() for e in re.findall(r"(?m)^\s*exit\b.*$", ps1)], ["exit 40", "exit $code"])
+        # A terminating error after the folder is made (Get-FileHash, or Start-Process refused by application control) deletes it too.
+        self.assertRegex(ps1[ps1.index("Exit-Bootstrap 45"):],
+                         r"(?s)^Exit-Bootstrap 45\s*\}\s*(#[^\n]*\n\s*)*try \{.*\n    Exit-Bootstrap 0\s*\} catch \{[^{}]*\n    Exit-Bootstrap 43\s*\}\s*$")
+        self.assertIn("bootstrap exit 45", self.nsi)
+
+    @unittest.skipUnless(os.name == "nt" and not _elevated(), "a standard user's run of the bootstrap")
+    def test_the_bootstrap_downloads_nothing_when_it_cannot_make_its_admin_only_folder(self):
+        powershell = os.path.join(detect.known_folders()["System"], "WindowsPowerShell", "v1.0", "powershell.exe")
+        r = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                            str(PKG / "nsis" / "bootstrap-python.ps1"), "-Pins", str(PKG / "pins.json")],
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 45, r.stdout + r.stderr)
+        self.assertIn("No admin-only download folder could be made", r.stdout)
+        self.assertNotIn("Download attempt", r.stdout)
+
 
 class Cli(unittest.TestCase):
     def test_the_kit_is_built_only_from_the_clean_commit_that_holds_its_code_and_verified(self):
@@ -1626,7 +2013,7 @@ class Cli(unittest.TestCase):
     def test_setup_through_the_command_line(self):
         w = World(self)
         with contextlib.redirect_stdout(io.StringIO()):
-            code = cli.main(["setup", "--program-data", str(w.data), "--work", str(w.work)], machine=w.m)
+            code = cli.main(["setup", "--program-data", str(w.data)], machine=w.m)
         self.assertEqual(code, 0)
         self.assertTrue((w.data / "filing.json").is_file())
 
@@ -1636,7 +2023,7 @@ class Cli(unittest.TestCase):
         def unreached():
             raise AssertionError("the machine was built before the 32-bit check refused")
 
-        for argv in (["detect"], ["setup", "--program-data", str(w.data), "--work", str(w.work)]):
+        for argv in (["detect"], ["setup", "--program-data", str(w.data)]):
             # No machine is passed, so the refusal must come before main() builds the real one (64-bit registry view).
             with mock.patch.object(cli, "struct", mock.Mock(calcsize={"P": 4}.__getitem__)), \
                     mock.patch.object(cli, "_machine", unreached), \
@@ -1723,7 +2110,7 @@ class Cli(unittest.TestCase):
                     pins.write_text(json.dumps(doc), encoding="utf-8")
                     argv = [command, "--pins", str(pins)]
                     if command == "setup":
-                        argv += ["--program-data", str(w.data), "--work", str(w.work)]
+                        argv += ["--program-data", str(w.data)]
                     with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
                         code = cli.main(argv, machine=w.m)
                     self.assertEqual(code, provision.EXIT_USAGE)

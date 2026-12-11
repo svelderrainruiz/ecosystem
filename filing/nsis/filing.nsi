@@ -110,12 +110,14 @@ Section "Install"
     ; The kit is 32-bit, so $SYSDIR's powershell.exe would be the SysWOW64 one, which searches the user's Documents module folder
     ; first even with the PSModulePath set above (INST-REQ-124): the bootstrap runs in the 64-bit Windows PowerShell.
     ${DisableX64FSRedirection}
-    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\bootstrap-python.ps1" -Pins "$INSTDIR\filing\pins.json" -Work "$PLUGINSDIR\work"'
+    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\bootstrap-python.ps1" -Pins "$INSTDIR\filing\pins.json"'
     ${EnableX64FSRedirection}
     Pop $1
     Call ReadPython
     ${If} $1 == 44
       DetailPrint "The Python installer did not finish in time and was ended (bootstrap exit 44)."
+    ${ElseIf} $1 == 45
+      DetailPrint "No download folder only administrators can use could be made under the Windows Temp folder (bootstrap exit 45)."
     ${EndIf}
     ${If} $1 != 0
     ${OrIf} $Python == ""
@@ -128,7 +130,7 @@ Section "Install"
   DetailPrint "Detecting, installing and writing the receipt, filing.json and the machine inventory"
   SetOutPath "$INSTDIR"
   ; -E -s -B: no PYTHON* variables, no user site-packages, no bytecode written; the helper imports from the install folder (cwd).
-  nsExec::ExecToLog '"$Python" -E -s -B -m filing setup --program-data "$APPDATA\VITechnologies\ecosystem" --work "$PLUGINSDIR\work" --kit-exe "$EXEPATH" --kit-version ${VERSION}'
+  nsExec::ExecToLog '"$Python" -E -s -B -m filing setup --program-data "$APPDATA\VITechnologies\ecosystem" --kit-exe "$EXEPATH" --kit-version ${VERSION}'
   Pop $0
   ${If} $0 == 0
     DetailPrint "Filing setup complete. The receipt says whether filing is possible on this machine."

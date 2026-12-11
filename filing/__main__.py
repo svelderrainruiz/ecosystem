@@ -19,8 +19,8 @@ def main(argv=None, machine=None):
     p = argparse.ArgumentParser(prog="python -m filing", description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
     s = sub.add_parser("setup", help="detect, install, clone and write the receipt, filing.json and the inventory")
-    s.add_argument("--program-data", required=True, help="%%ProgramData%%\\VITechnologies\\ecosystem")
-    s.add_argument("--work", required=True, help="scratch folder for downloads")
+    s.add_argument("--program-data", required=True,
+                   help="%%ProgramData%%\\VITechnologies\\ecosystem; installers are downloaded into its downloads folder")
     s.add_argument("--pins", default=DEFAULT_PINS)
     s.add_argument("--kit-exe", help="the kit's own exe, hashed into subject 4")
     s.add_argument("--kit-version", default=__version__)
@@ -59,7 +59,7 @@ def main(argv=None, machine=None):
         vipm, labview = provision.detect_all(m, pins, provision.child_env(base=m.environ))
         print(json.dumps({"vipm": vipm, "labview": labview}, indent=2))
         return 0
-    return provision.setup(m, pins, os.path.abspath(args.program_data), os.path.abspath(args.work), args.kit_version, args.kit_exe)
+    return provision.setup(m, pins, os.path.abspath(args.program_data), args.kit_version, args.kit_exe)
 
 
 if __name__ == "__main__":

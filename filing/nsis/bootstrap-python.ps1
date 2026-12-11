@@ -1,12 +1,13 @@
 # Installs the pinned Python 3.14 for all users when the machine has none (the filing kit, ecosystem#106). The installer is downloaded
-# over https, kept only if its size and sha256 match filing\pins.json, and run silently without touching PATH (ops#78: no global PATH
-# rewrite). Every step is bounded: all download attempts together get -DownloadTimeoutSeconds (each wait for the headers or for one
+# over https into a new folder only Administrators and SYSTEM can use, kept only if its size and sha256 match filing\pins.json,
+# checked again just before it runs, and run silently without touching PATH (ops#78: no global PATH rewrite); the folder is deleted
+# afterwards. Every step is bounded: all download attempts together get -DownloadTimeoutSeconds (each wait for the headers or for one
 # read gets only the time that is left, so a server that sends a byte now and then cannot hold the kit), and the installer gets
 # -TimeoutSeconds. Exit codes: 0 installed, 40 bad pins, 41 download failed or not done within -DownloadTimeoutSeconds, 42 size or
-# sha256 mismatch, 43 the installer failed, 44 the installer did not finish within -TimeoutSeconds and was ended.
+# sha256 mismatch, 43 the installer could not be checked or started, or failed, 44 the installer did not finish within -TimeoutSeconds
+# and was ended, 45 no admin-only download folder could be made.
 param(
     [Parameter(Mandatory = $true)][string]$Pins,
-    [Parameter(Mandatory = $true)][string]$Work,
     [int]$TimeoutSeconds = 1800,
     [int]$DownloadTimeoutSeconds = 1800
 )
@@ -23,75 +24,138 @@ try {
     exit 40
 }
 
-New-Item -ItemType Directory -Force -Path $Work | Out-Null
-$exe = Join-Path $Work 'python-amd64.exe'
-$clock = [Diagnostics.Stopwatch]::StartNew()
-function Get-LeftMs { [int][Math]::Max([int64]0, [int64]$DownloadTimeoutSeconds * 1000 - $clock.ElapsedMilliseconds) }
-$ok = $false
-$size = [int64]0
-for ($i = 1; $i -le 3 -and -not $ok; $i++) {
-    if ((Get-LeftMs) -le 0) { break }
-    $client = $null; $response = $null; $out = $null
-    try {
-        $handler = New-Object System.Net.Http.HttpClientHandler
-        $handler.MaxAutomaticRedirections = 5
-        $client = New-Object System.Net.Http.HttpClient($handler)
-        # The waits below bound every step against the shared clock; disposing the client aborts whatever is still pending.
-        $client.Timeout = [Threading.Timeout]::InfiniteTimeSpan
-        $pending = $client.GetAsync($pin.url, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead)
-        if (-not $pending.Wait((Get-LeftMs))) { throw "no response within $DownloadTimeoutSeconds s" }
-        $response = $pending.Result
-        if ($response.RequestMessage.RequestUri.Scheme -ne 'https') { throw 'redirected away from https' }
-        [void]$response.EnsureSuccessStatusCode()
-        $body = $response.Content.ReadAsStreamAsync()
-        if (-not $body.Wait((Get-LeftMs))) { throw "no body within $DownloadTimeoutSeconds s" }
-        $stream = $body.Result
-        $out = [IO.File]::Create($exe)
-        $buffer = New-Object byte[] 65536
-        $size = [int64]0
-        while ($true) {
-            $read = $stream.ReadAsync($buffer, 0, $buffer.Length)
-            if (-not $read.Wait((Get-LeftMs))) { throw "the download did not finish within $DownloadTimeoutSeconds s" }
-            if ($read.Result -le 0) { break }
-            $size += $read.Result
-            if ($size -gt [int64]$pin.size) { break }
-            $out.Write($buffer, 0, $read.Result)
-        }
-        $ok = $true
-    } catch {
-        Write-Output "Download attempt $i failed: $($_.Exception.GetBaseException().Message)"
-    } finally {
-        if ($out) { $out.Dispose() }
-        if ($response) { $response.Dispose() }
-        if ($client) { $client.Dispose() }
+# The download folder (ecosystem#112). The elevated kit's TEMP is the user's own, where a process the user runs without elevation
+# could replace the installer between its check and its run. So the folder is new, has a random name, sits in Windows' own Temp
+# folder (from Windows, not from a variable) and gets Administrators and SYSTEM as its only entries in the call that creates it.
+# Users may add entries to Windows' Temp folder but not rename, delete or re-permission another account's: that is checked first.
+$admins = 'S-1-5-32-544'
+$system = 'S-1-5-18'
+# Administrators, SYSTEM, TrustedInstaller, as in acl.py.
+$trusted = @($admins, $system, 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+# DeleteChild, Delete, WRITE_DAC, WRITE_OWNER, GENERIC_ALL: what lets an account swap or re-permission a child.
+$replaceMask = 0x100D0040
+function New-DownloadFolder {
+    $parent = New-Object IO.DirectoryInfo ([IO.Path]::Combine([Environment]::GetFolderPath('Windows'), 'Temp'))
+    # Read again, as acl.py does, so the attributes are from now.
+    $parent.Refresh()
+    if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$($parent.FullName) is a reparse point" }
+    $acl = $parent.GetAccessControl()
+    if ($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { throw "$($parent.FullName) has another owner" }
+    foreach ($a in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($a.AccessControlType -ne 'Allow' -or $trusted -contains $a.IdentityReference.Value) { continue }
+        # An inherit-only entry does not apply to the folder itself, and the new folder inherits nothing.
+        if ($a.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
+        $rights = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int32]$a.FileSystemRights), 0)
+        if ($rights -band $replaceMask) { throw "$($parent.FullName) lets $($a.IdentityReference.Value) replace what it holds" }
     }
-    if (-not $ok) { Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue }
-}
-if (-not $ok) {
-    if ((Get-LeftMs) -le 0) { Write-Output "The download did not finish within $DownloadTimeoutSeconds s." }
-    exit 41
+    $s = New-Object Security.AccessControl.DirectorySecurity
+    $s.SetOwner((New-Object Security.Principal.SecurityIdentifier $admins))
+    $s.SetAccessRuleProtection($true, $false)
+    foreach ($sid in $admins, $system) {
+        $s.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule (New-Object Security.Principal.SecurityIdentifier $sid),
+            'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+    }
+    $d = New-Object IO.DirectoryInfo ([IO.Path]::Combine($parent.FullName, 'ecosystem-filing-' + [guid]::NewGuid().ToString('N')))
+    if ($d.Exists) { throw "$($d.FullName) already exists" }
+    $d.Create($s)
+    $script:folder = $d.FullName
+    # Create returns a folder that already exists as it is, so the result is checked: owned by Administrators, inheriting nothing,
+    # and no entry but the two above.
+    $d.Refresh()
+    $acl = $d.GetAccessControl()
+    $others = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) |
+        Where-Object { @($admins, $system) -notcontains $_.IdentityReference.Value })
+    if (($d.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $others.Count -or -not $acl.AreAccessRulesProtected -or
+        $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $admins) { throw "$($d.FullName) is not admin-only" }
+    return $d.FullName
 }
 
-$hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($size -ne [int64]$pin.size -or $hash -ne $pin.sha256) {
-    Write-Output "The download does not match the pin (size $size, sha256 $hash)."
-    Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
-    exit 42
+function Exit-Bootstrap([int]$code) {
+    if ($script:folder) {
+        try { [IO.Directory]::Delete($script:folder, $true) } catch { Write-Output "Could not delete $($script:folder)." }
+    }
+    exit $code
 }
 
-Write-Output "Installing Python $($pin.version) for all users"
-$p = Start-Process -FilePath $exe -ArgumentList @('/quiet', 'InstallAllUsers=1', 'PrependPath=0', 'Include_test=0', 'Include_launcher=1', 'Shortcuts=0') -PassThru
-# Bounded like every other external call of the kit (INST-REQ-109): a stalled installer is ended with its whole process tree.
-if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {
-    # The System folder from Windows itself, not the SystemRoot variable, which the user who starts the elevated kit can set.
-    & (Join-Path ([Environment]::SystemDirectory) 'taskkill.exe') /PID $p.Id /T /F 2>&1 | Out-Null
-    Write-Output "The Python installer did not finish within $TimeoutSeconds s and was ended."
-    Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
-    exit 44
+$script:folder = $null
+try {
+    $Work = New-DownloadFolder
+} catch {
+    Write-Output "No admin-only download folder could be made: $($_.Exception.GetBaseException().Message)"
+    Exit-Bootstrap 45
 }
-Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
-if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) {
-    Write-Output "The Python installer ended with $($p.ExitCode)."
-    exit 43
+# From here on the folder exists. A terminating error (Get-FileHash, or Start-Process refused by application control) ends in
+# the catch below, which deletes the folder like every other exit; exit itself passes through a catch.
+try {
+    $exe = Join-Path $Work 'python-amd64.exe'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    function Get-LeftMs { [int][Math]::Max([int64]0, [int64]$DownloadTimeoutSeconds * 1000 - $clock.ElapsedMilliseconds) }
+    $ok = $false
+    $size = [int64]0
+    for ($i = 1; $i -le 3 -and -not $ok; $i++) {
+        if ((Get-LeftMs) -le 0) { break }
+        $client = $null; $response = $null; $out = $null
+        try {
+            $handler = New-Object System.Net.Http.HttpClientHandler
+            $handler.MaxAutomaticRedirections = 5
+            $client = New-Object System.Net.Http.HttpClient($handler)
+            # The waits below bound every step against the shared clock; disposing the client aborts whatever is still pending.
+            $client.Timeout = [Threading.Timeout]::InfiniteTimeSpan
+            $pending = $client.GetAsync($pin.url, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead)
+            if (-not $pending.Wait((Get-LeftMs))) { throw "no response within $DownloadTimeoutSeconds s" }
+            $response = $pending.Result
+            if ($response.RequestMessage.RequestUri.Scheme -ne 'https') { throw 'redirected away from https' }
+            [void]$response.EnsureSuccessStatusCode()
+            $body = $response.Content.ReadAsStreamAsync()
+            if (-not $body.Wait((Get-LeftMs))) { throw "no body within $DownloadTimeoutSeconds s" }
+            $stream = $body.Result
+            $out = [IO.File]::Create($exe)
+            $buffer = New-Object byte[] 65536
+            $size = [int64]0
+            while ($true) {
+                $read = $stream.ReadAsync($buffer, 0, $buffer.Length)
+                if (-not $read.Wait((Get-LeftMs))) { throw "the download did not finish within $DownloadTimeoutSeconds s" }
+                if ($read.Result -le 0) { break }
+                $size += $read.Result
+                if ($size -gt [int64]$pin.size) { break }
+                $out.Write($buffer, 0, $read.Result)
+            }
+            $ok = $true
+        } catch {
+            Write-Output "Download attempt $i failed: $($_.Exception.GetBaseException().Message)"
+        } finally {
+            if ($out) { $out.Dispose() }
+            if ($response) { $response.Dispose() }
+            if ($client) { $client.Dispose() }
+        }
+        if (-not $ok) { Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue }
+    }
+    if (-not $ok) {
+        if ((Get-LeftMs) -le 0) { Write-Output "The download did not finish within $DownloadTimeoutSeconds s." }
+        Exit-Bootstrap 41
+    }
+
+    $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($size -ne [int64]$pin.size -or $hash -ne $pin.sha256) {
+        Write-Output "The download does not match the pin (size $size, sha256 $hash)."
+        Exit-Bootstrap 42
+    }
+
+    Write-Output "Installing Python $($pin.version) for all users"
+    $p = Start-Process -FilePath $exe -ArgumentList @('/quiet', 'InstallAllUsers=1', 'PrependPath=0', 'Include_test=0', 'Include_launcher=1', 'Shortcuts=0') -PassThru
+    # Bounded like every other external call of the kit (INST-REQ-109): a stalled installer is ended with its whole process tree.
+    if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {
+        # The System folder from Windows itself, not the SystemRoot variable, which the user who starts the elevated kit can set.
+        & (Join-Path ([Environment]::SystemDirectory) 'taskkill.exe') /PID $p.Id /T /F 2>&1 | Out-Null
+        Write-Output "The Python installer did not finish within $TimeoutSeconds s and was ended."
+        Exit-Bootstrap 44
+    }
+    if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) {
+        Write-Output "The Python installer ended with $($p.ExitCode)."
+        Exit-Bootstrap 43
+    }
+    Exit-Bootstrap 0
+} catch {
+    Write-Output "The Python installer could not be checked or started: $($_.Exception.GetBaseException().Message)"
+    Exit-Bootstrap 43
 }
-exit 0

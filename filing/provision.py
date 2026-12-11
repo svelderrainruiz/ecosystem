@@ -2,7 +2,10 @@
 filing.json and the machine inventory SBOM under %ProgramData%\\VITechnologies\\ecosystem.
 
 The kit installs VS Code (system installer), Node 24+ (MSI, all users) and the IE and AF plugins copies at their pinned commits;
-Python is bootstrapped by the NSIS kit before this helper runs. NI products are only detected. The LBA extension is neither installed
+Python is bootstrapped by the NSIS kit before this helper runs. Each installer is downloaded into a new folder of its own in the
+admin-only downloads folder under ProgramData, checked against its pin again just before it runs and deleted with its folder
+afterwards (ecosystem#112). NI products are only
+detected. The LBA extension is neither installed
 nor checked: VS Code extensions are per user, and this helper runs elevated (it would land in the administrator's profile).
 Without VIPM Pro, without LabVIEW or without a passing probe, the receipt says so and the kit still writes all three files. LBA after
 3.1.0 reads the receipt whenever it uses the kit's files and refuses filing unless every prerequisite is met
@@ -18,10 +21,13 @@ not be written (the log names each file that was written); 2 for bad input (pins
 """
 import hashlib
 import http.client
+import io
 import json
 import math
 import ntpath
 import os
+import socket
+import ssl
 import stat
 import tempfile
 import time
@@ -54,25 +60,106 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def fetch_pinned(pin, dest, opener=None, deadline=FETCH_DEADLINE, clock=time.monotonic):
+def _time_left(end, clock):
+    left = end - clock()
+    if left <= 0:
+        raise TimeoutError("the download's deadline has passed")
+    return min(READ_TIMEOUT, left)
+
+
+class _DeadlineReads(io.RawIOBase):
+    """A response's receives, each given only the time left before the download's deadline, so a server that drips its status line,
+    headers or body a byte at a time is ended at the deadline, not after one READ_TIMEOUT per byte."""
+
+    def __init__(self, raw, sock, end, clock):
+        super().__init__()
+        self._raw, self._sock, self._end, self._clock = raw, sock, end, clock
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        self._sock.settimeout(_time_left(self._end, self._clock))
+        return self._raw.readinto(b)
+
+    def close(self):
+        if not self.closed:
+            self._raw.close()
+        super().close()
+
+
+def _connect_within(address, end, clock, source_address=None):
+    """socket.create_connection, but every address gets only the time left (a name may resolve to many), and so does the TLS
+    handshake that follows: CPython gives a handshake one deadline, the socket's timeout when it starts."""
+    error = OSError(f"no address for {address[0]}")
+    for family, kind, proto, _, sockaddr in socket.getaddrinfo(*address, 0, socket.SOCK_STREAM):
+        sock = socket.socket(family, kind, proto)
+        try:
+            sock.settimeout(_time_left(end, clock))
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(sockaddr)
+            sock.settimeout(_time_left(end, clock))
+            return sock
+        except OSError as e:
+            error = e
+            sock.close()
+    raise error
+
+
+def _deadline_opener(end, clock, context):
+    """An https-only opener in which connecting, a proxy's reply to CONNECT, the TLS handshake and every receive of each response (a
+    redirect's too) wait at most for the time left before end."""
+
+    class Response(http.client.HTTPResponse):
+        def __init__(self, sock, *args, **kwargs):
+            super().__init__(sock, *args, **kwargs)
+            self.fp = io.BufferedReader(_DeadlineReads(self.fp.detach(), sock, end, clock))
+
+    class Connection(http.client.HTTPSConnection):
+        response_class = Response
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._create_connection = lambda address, timeout, source_address=None: \
+                _connect_within(address, end, clock, source_address)
+
+        def _tunnel(self):
+            # Through a proxy, the reply to CONNECT comes before the TLS handshake. Its last receive may have waited out most of the
+            # time left, so the handshake gets only what remains.
+            super()._tunnel()
+            self.sock.settimeout(_time_left(end, clock))
+
+    class Handler(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(Connection, req, context=context)
+
+    return urllib.request.build_opener(_HttpsOnly, Handler(context=context))
+
+
+def fetch_pinned(pin, dest, opener=None, deadline=FETCH_DEADLINE, clock=time.monotonic, context=None):
     """Download pin['url'] to dest and keep it only if its size and sha256 match the pin.
 
-    All attempts together get `deadline` seconds for the body: the socket timeout bounds one read only, so a server that sends a
-    byte now and then would otherwise hold the kit forever. The clock is checked before every read, and read1 returns what one
-    receive brought instead of waiting for a whole chunk, so the bound is the deadline plus at most one READ_TIMEOUT. Connecting,
-    the TLS handshake and the response headers are bounded per receive only."""
+    All attempts together get `deadline` seconds, however slowly the server answers: a socket timeout bounds one receive only, so a
+    server that sends a byte now and then would otherwise hold the kit forever. Connecting to each address, a proxy's reply to CONNECT,
+    the TLS handshake and every receive of the status line, the headers and the body wait at most for the time left (ecosystem#112), so
+    only resolving the name, which Windows bounds itself, is outside the deadline. Whatever is at dest is removed first, so the download
+    is always a new file. context is the TLS context: None for the default trust store."""
     if not pin["url"].lower().startswith("https://"):
         raise FetchError("url-not-https")
-    opener = opener or urllib.request.build_opener(_HttpsOnly)
     end = clock() + deadline
+    opener = opener or _deadline_opener(end, clock, context or ssl.create_default_context())
     last = "download-failed"
     for _ in range(FETCH_ATTEMPTS):
         left = end - clock()
         if left <= 0:
             raise FetchError("download-timeout")
+        # A file already at dest may have its own ACL or be a hard link to a file elsewhere; writing into it would keep either. So it
+        # is removed, and the download is a new file, which takes the folder's ACL.
+        _clear(dest)
         digest, size = hashlib.sha256(), 0
         try:
-            with opener.open(pin["url"], timeout=min(READ_TIMEOUT, left)) as response, open(dest, "wb") as out:
+            with opener.open(pin["url"], timeout=min(READ_TIMEOUT, left)) as response, open(dest, "xb") as out:
                 read = getattr(response, "read1", response.read)
                 while True:
                     if clock() >= end:
@@ -91,6 +178,10 @@ def fetch_pinned(pin, dest, opener=None, deadline=FETCH_DEADLINE, clock=time.mon
         except (OSError, http.client.HTTPException):
             # HTTPException covers protocol failures such as a truncated chunked response (IncompleteRead).
             _remove(dest)
+            # A receive cut short by the deadline is a timeout, also on the last attempt, which would otherwise end the loop with
+            # download-failed or an earlier attempt's mismatch.
+            if clock() >= end:
+                raise FetchError("download-timeout") from None
             continue
         if size != pin["size"]:
             last = "size-mismatch"
@@ -109,12 +200,46 @@ def _remove(path):
         pass
 
 
+def _new_folder(m, parent):
+    """A new, empty folder with a random name in parent, made like the root (acl.secure_dir): the allowlist with owner Administrators
+    and inheritance off is set in the call that creates it, so it never takes the creator's default owner or permissions, which
+    happens when parent's entries do not inherit. None when none can be made."""
+    join = ntpath.join if os.name == "nt" else os.path.join
+    for _ in range(8):
+        path = join(parent, os.urandom(8).hex())
+        if os.path.lexists(path):
+            continue
+        return path if m.secure(m.run, path, m.environ, m.folders) is None else None
+    return None
+
+
+def _clear(path):
+    """Remove what is at path (a link itself, never its target); FetchError("destination-not-removable") when something stays."""
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        raise FetchError("destination-not-removable") from None
+
+
 def sha256_file(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def download_problem(path, pin):
+    """None when the file at path still has the pin's size and sha256, otherwise why not: missing, size-mismatch or
+    sha256-mismatch."""
+    try:
+        if os.path.getsize(path) != pin["size"]:
+            return "size-mismatch"
+        return None if sha256_file(path) == pin["sha256"].lower() else "sha256-mismatch"
+    except OSError:
+        return "missing"
 
 
 _REPARSE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
@@ -168,6 +293,8 @@ class Machine:
     # The System, Program Files and ProgramData folders as Windows reports them: programs are never found through the environment.
     folders: dict = field(default_factory=detect.known_folders)
     fetch: object = fetch_pinned
+    # Checks a downloaded installer against its pin again just before it runs (download_problem).
+    verify: object = download_problem
     trust: object = acl.trust_problem
     secure: object = acl.secure_dir
     remove_tree: object = remove_tree_nofollow
@@ -258,14 +385,28 @@ def load_pins(path):
 
 # --- steps ----------------------------------------------------------------------------------------------------------------------------
 
-def _download_and_run(m, pin, work, name, argv_for, env, ok_codes=(0,)):
-    """Fetch a pinned installer, run it silently; returns a step dict."""
-    dest = ntpath.join(work, name) if os.name == "nt" else os.path.join(work, name)
+def _download_and_run(m, pin, downloads, name, argv_for, env, ok_codes=(0,)):
+    """Fetch a pinned installer into a new folder of its own in the admin-only downloads folder, check it against its pin again just
+    before it runs, run it silently and delete it and its folder; returns a step dict. With a folder of its own, two setup runs at
+    once never remove or replace each other's installer."""
+    folder = _new_folder(m, downloads)
+    if folder is None:
+        return {"state": "failed", "reason": "download-folder-failed"}
+    dest = ntpath.join(folder, name) if os.name == "nt" else os.path.join(folder, name)
     try:
-        m.fetch(pin, dest)
-    except FetchError as e:
-        return {"state": "failed", "reason": str(e)}
-    r = m.run(argv_for(dest), INSTALL_TIMEOUT, env=env)
+        try:
+            m.fetch(pin, dest)
+        except FetchError as e:
+            return {"state": "failed", "reason": str(e)}
+        if m.verify(dest, pin):
+            return {"state": "failed", "reason": "changed-before-run"}
+        r = m.run(argv_for(dest), INSTALL_TIMEOUT, env=env)
+    finally:
+        _remove(dest)
+        try:
+            os.rmdir(folder)
+        except OSError:
+            pass
     if r.timed_out:
         return {"state": "failed", "reason": "timeout"}
     if r.exit_code not in ok_codes:
@@ -273,24 +414,25 @@ def _download_and_run(m, pin, work, name, argv_for, env, ok_codes=(0,)):
     return {"state": "installed", "exitCode": r.exit_code}
 
 
-def ensure_vscode(m, pins, work, env):
+def ensure_vscode(m, pins, downloads, env):
     found, cli = detect.detect_vscode(m.registry, m.exists)
     if cli:
         return {"state": "present"}, found, cli
-    step = _download_and_run(m, pins["vscode"], work, "VSCodeSetup-x64.exe", lambda p: [p, *VSCODE_ARGS], env)
+    step = _download_and_run(m, pins["vscode"], downloads, "VSCodeSetup-x64.exe", lambda p: [p, *VSCODE_ARGS], env)
     found, cli = detect.detect_vscode(m.registry, m.exists)
     if step["state"] == "installed" and not cli:
         step = {"state": "failed", "reason": "not-registered"}
     return step, found, cli
 
 
-def ensure_node(m, pins, work, env):
+def ensure_node(m, pins, downloads, env):
     pin = pins["node"]
     found = detect.detect_node(m.run, env, detect.find_node(m.registry, m.folders, m.exists), pin["minimumMajor"])
     if found["meetsMinimum"]:
         return {"state": "present"}, found
     msiexec = ntpath.join(m.folders["System"], "msiexec.exe")
-    step = _download_and_run(m, pin, work, "node-x64.msi", lambda p: [msiexec, "/i", p, "/qn", "/norestart", "ALLUSERS=1"], env, MSI_OK)
+    step = _download_and_run(m, pin, downloads, "node-x64.msi", lambda p: [msiexec, "/i", p, "/qn", "/norestart", "ALLUSERS=1"], env,
+                             MSI_OK)
     found = detect.detect_node(m.run, env, detect.find_node(m.registry, m.folders, m.exists), pin["minimumMajor"])
     if step["state"] == "installed" and not found["meetsMinimum"]:
         step = {"state": "failed", "reason": "not-detected-after-install"}
@@ -443,30 +585,40 @@ def _readiness(step):
     return {"state": "ready"} if step["state"] in ("present", "installed") else step
 
 
-def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, log=print):
+def setup(m, pins, program_data, kit_version=__version__, kit_exe=None, log=print):
     """Run the whole setup; returns the exit code. program_data is %ProgramData%\\VITechnologies\\ecosystem."""
     env = child_env(base=m.environ)
-    os.makedirs(work, exist_ok=True)
     # The folder chain is checked and the root made admin-only before anything follows or writes into it.
     problem = m.secure(m.run, program_data, m.environ, m.folders)
     if problem:
         log(f"refusing to run: the ProgramData folder could not be made admin-only ({problem}); nothing was written")
         return EXIT_STEP_FAILED
     os.makedirs(program_data, exist_ok=True)
+    # downloads is not looked at here: os.path.isdir would follow a link planted in its place before it is refused (to a share, an
+    # elevated network connection). secure_dir below refuses a link there without following it.
     for sub in ("receipts", "sbom", "plugins"):
         folder = os.path.join(program_data, sub)
         problem = _trust(m, folder) if os.path.isdir(folder) else None
         if problem:
             log(f"refusing to run: {sub} is not admin-only ({problem}); nothing was written")
             return EXIT_STEP_FAILED
+    # Installers are downloaded and run here, not in the user's temporary folder, where a process the user runs without elevation
+    # could replace one between its check and its run. downloads and each download's folder are made like the root, with the
+    # allowlist set as each is created: a folder made without it would take the creator's default owner and permissions whenever the
+    # root's entries do not inherit. An existing downloads must be admin-only with inheritance off; a file or a link in its place fails.
+    downloads = os.path.join(program_data, "downloads")
+    problem = m.secure(m.run, downloads, m.environ, m.folders)
+    if problem:
+        log(f"refusing to run: downloads could not be made admin-only ({problem}); nothing was written")
+        return EXIT_STEP_FAILED
     steps = {}
 
     vipm, labview = detect_all(m, pins, env)
     log(f"VIPM: {vipm['state']}; LabVIEW {pins['labview']['label']}: {'present' if labview['present'] else labview['reason']}; "
         f"probe: {labview['probe']['state']}")
 
-    steps["vscode"], vscode, _ = ensure_vscode(m, pins, work, env)
-    steps["node"], node = ensure_node(m, pins, work, env)
+    steps["vscode"], vscode, _ = ensure_vscode(m, pins, downloads, env)
+    steps["node"], node = ensure_node(m, pins, downloads, env)
     extension = extension_receipt(pins)
     steps["extension"] = {"state": "skipped", "reason": EXTENSION_SKIPPED}
     python = detect.detect_python(m.run, env, m.registry, pins["python"], m.exists)
