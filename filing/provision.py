@@ -4,9 +4,9 @@ filing.json and the machine inventory SBOM under %ProgramData%\\VITechnologies\\
 The kit installs VS Code (system installer), Node 24+ (MSI, all users) and the IE and AF plugins copies at their pinned commits;
 Python is bootstrapped by the NSIS kit before this helper runs. NI products are only detected. The LBA extension is neither installed
 nor checked: VS Code extensions are per user, and this helper runs elevated (it would land in the administrator's profile).
-Without VIPM Pro, without LabVIEW or without a passing probe, the receipt says so and the kit still writes all three files. LBA does
-not read the receipt yet: it checks only the VIPM edition it reads itself, so it does not refuse on the LabVIEW reasons nor on an
-unactivated Pro edition (labview-benchmark-actor#259). When no plugins
+Without VIPM Pro, without LabVIEW or without a passing probe, the receipt says so and the kit still writes all three files. LBA after
+3.1.0 reads the receipt whenever it uses the kit's files and refuses filing unless every prerequisite is met
+(labview-benchmark-actor#259); earlier LBA versions check only the VIPM edition they read themselves. When no plugins
 copy is ready, filing.json is neither written nor replaced (LBA rejects an empty list): an
 existing one is left as it is and the receipt says why. The kit never writes LBA's machine.cdx.json nor VS Code user settings.
 
@@ -168,6 +168,8 @@ class Machine:
     trust: object = acl.trust_problem
     secure: object = acl.secure_dir
     remove_tree: object = remove_tree_nofollow
+    # The account name Windows records for a profile's SID, or None (detect.account_name).
+    account_name: object = detect.account_name
 
 
 def _trust(m, path, recursive=False):
@@ -429,7 +431,7 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
     for name in ("vscode", "node", "extension"):
         log(f"{name}: {steps[name]['state']}{' (' + steps[name]['reason'] + ')' if steps[name].get('reason') else ''}")
 
-    redact = sbom.Redactor.for_machine(m.registry, m.environ)
+    redact = sbom.Redactor.for_machine(m.registry, m.environ, m.account_name)
     programs = sbom.installed_programs(m.registry, redact)
     kit_sha = sha256_file(kit_exe) if kit_exe and os.path.isfile(kit_exe) else None
     inventory = sbom.build_inventory([c for c, _ in ready], programs, kit_version, kit_sha)
@@ -453,7 +455,8 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
             log(f"  {e}")
         return EXIT_STEP_FAILED
 
-    # The receipt goes last: when a write fails, the receipt left on disk still describes the files beside it.
+    # The receipt goes last, so a new receipt never precedes the files it describes. A failed write stops here and leaves the
+    # previous receipt, which can then be older than the inventory (and filing.json) written before it.
     files = (("sbom\\inventory.cdx.json", inventory), ("filing.json", filing), ("receipts\\detection.json", receipt))
     for rel, doc in files:
         if doc is None:

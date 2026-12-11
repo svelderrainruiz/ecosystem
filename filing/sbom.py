@@ -94,8 +94,8 @@ class Redactor:
         self._secrets = re.compile(r"(?i)(?:%s)" % "|".join(re.escape(s) for s in values)) if values else None
 
     @classmethod
-    def for_machine(cls, reg, environ):
-        return cls(user_names(reg, environ), profile_paths(reg, environ), machine_serials(reg))
+    def for_machine(cls, reg, environ, account_name=None):
+        return cls(user_names(reg, environ, account_name), profile_paths(reg, environ), machine_serials(reg))
 
     def __call__(self, text, names=True):
         if self._paths:
@@ -146,18 +146,35 @@ class Redactor:
 
 
 def _profiles(reg):
-    """The folder of every person's profile: every ProfileList entry except the system and service SIDs."""
+    """The SID and folder of every person's profile: every ProfileList entry except the system and service SIDs."""
     for sid in reg.subkeys(PROFILE_LIST, 64):
         if _SERVICE_SID.fullmatch(sid):
             continue
         path = (reg.values(f"{PROFILE_LIST}\\{sid}", 64) or {}).get("ProfileImagePath")
         if isinstance(path, str) and path.strip():
-            yield path.strip().rstrip("\\")
+            yield sid, path.strip().rstrip("\\")
 
 
-def user_names(reg, environ):
-    """The account names of this PC: the folder names of its people's profiles (by SID) and the name this process runs under."""
-    names = {ntpath.basename(p) for p in _profiles(reg)}
+def _unsuffixed(folder, environ):
+    """The account name in a profile folder Windows had to rename because a folder of that name existed: kwong.CONTOSO,
+    kwong.CONTOSO.000 and kwong.000 give kwong. Only .000-style counters and this PC's own domain or computer name are taken off,
+    never any text after a dot, so j.doe stays j.doe. None when the folder has no such suffix."""
+    stem = re.sub(r"(?:\.\d{3})+$", "", folder)
+    own = {v.casefold() for v in (env_get(environ, "USERDOMAIN"), env_get(environ, "COMPUTERNAME")) if v}
+    head, dot, tail = stem.rpartition(".")
+    if dot and head and tail.casefold() in own:
+        stem = head
+    return stem if stem and stem != folder else None
+
+
+def user_names(reg, environ, account_name=None):
+    """The account names of this PC: for each person's profile (by SID), its folder name, that name without a suffix Windows added
+    (_unsuffixed) and the name Windows records for the SID (account_name, such as detect.account_name: an account renamed after its
+    folder was made, or a folder with another domain's suffix); and the name this process runs under."""
+    names = set()
+    for sid, path in _profiles(reg):
+        folder = ntpath.basename(path)
+        names.update(n for n in (folder, _unsuffixed(folder, environ), account_name(sid) if account_name else None) if n)
     for var in ("USERNAME", "USER"):
         value = env_get(environ, var)
         if value:
@@ -169,7 +186,7 @@ def profile_paths(reg, environ):
     """The full folder of every user profile (ProfileList), wherever it lives (D:\\Profiles\\x as well as C:\\Users\\x), with
     %SystemDrive%-style variables expanded. System and service profiles are left out by SID."""
     paths = set()
-    for p in _profiles(reg):
+    for _, p in _profiles(reg):
         paths.add(p)
         expanded = re.sub(r"%([^%]+)%", lambda m: env_get(environ, m.group(1)) or m.group(0), p)
         if "%" not in expanded:

@@ -2,6 +2,7 @@
 filing.json, the machine inventory SBOM and its redaction, the idempotent rerun and the refusal path. Host-free: nothing here runs
 VIPM, LabVIEW, an installer or Git, and nothing is downloaded."""
 import contextlib
+import csv
 import hashlib
 import http.client
 import io
@@ -164,8 +165,10 @@ class World:
         ]
         self.run = Runner(rules)
         self.reg = reg or registry()
+        self.accounts = {}
         self.m = provision.Machine(run=self.run, registry=self.reg, exists=self.files.__contains__, environ=dict(ENV),
-                                   folders=dict(FOLDERS), fetch=self._fetch, trust=self._trust, secure=self._secure)
+                                   folders=dict(FOLDERS), fetch=self._fetch, trust=self._trust, secure=self._secure,
+                                   account_name=self.accounts.get)
         self.fetched = []
         self.untrusted = {}
         self.secured = []
@@ -339,6 +342,14 @@ class VipmDetection(unittest.TestCase):
             self.assertEqual(sorted(seen), sorted(detect.KNOWN_FOLDERS))
             self.assertFalse([p for p in seen.values() if p.casefold().startswith(planted.casefold())], seen)
 
+    @unittest.skipUnless(os.name == "nt", "LookupAccountSidW is Windows only")
+    def test_the_account_name_of_a_sid_comes_from_windows(self):
+        out = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True, timeout=60).stdout
+        account, sid = next(csv.reader([out.strip()]))
+        self.assertEqual(detect.account_name(sid).casefold(), account.rpartition("\\")[2].casefold())
+        self.assertIsNone(detect.account_name("S-1-5-21-1-2-3-424242"))
+        self.assertIsNone(detect.account_name("not a SID"))
+
 
 class LabviewDetection(unittest.TestCase):
     """INST-REQ-111, 112: LabVIEW 2025 Q3 64-bit from the registry; activation only from the 20+22=42 probe."""
@@ -484,6 +495,62 @@ class Inventory(unittest.TestCase):
         r = sbom.Redactor.for_machine(reg, ENV)
         self.assertEqual(r("D:\\Profiles\\Public\\tools\\a.exe; E:/Homes/Default/b; by Public"), "[redacted]; [redacted]; by [redacted]")
         self.assertEqual(r("D:\\Pools\\WebPool\\c.dll LocalService"), "D:\\Pools\\WebPool\\c.dll LocalService")
+
+    def test_the_bare_name_of_a_renamed_profile_folder_is_redacted_but_a_dotted_name_is_not_split(self):
+        """#121: Windows names a person's folder kwong.CONTOSO, kwong.CONTOSO.000 or kwong.000 when kwong exists already."""
+        reg = registry({
+            (64, f"{PROFILES}\\S-1-5-21-9-1101"): {"ProfileImagePath": "C:\\Users\\kwong.CONTOSO"},
+            (64, f"{PROFILES}\\S-1-5-21-9-1102"): {"ProfileImagePath": "C:\\Users\\lchen.CONTOSO.000"},
+            (64, f"{PROFILES}\\S-1-5-21-1-1103"): {"ProfileImagePath": "C:\\Users\\pdiaz.000"},
+            (64, f"{PROFILES}\\S-1-5-21-1-1104"): {"ProfileImagePath": "C:\\Users\\j.doe"},
+            (64, f"{PROFILES}\\S-1-5-21-1-1105"): {"ProfileImagePath": "C:\\Users\\mo.LAB-PC7"},
+            (64, f"{PROFILES}\\S-1-5-21-8-1106"): {"ProfileImagePath": "C:\\Users\\ann.FABRIKAM"},
+            (64, f"{UNINSTALL}\\K"): {"DisplayName": "Tool for kwong", "Publisher": "lchen, pdiaz and mo"},
+        })
+        env = dict(ENV, USERDOMAIN="contoso", COMPUTERNAME="LAB-PC7")
+        names = sbom.user_names(reg, env)
+        for name in ("kwong", "lchen", "pdiaz", "mo", "j.doe", "kwong.CONTOSO", "lchen.CONTOSO.000", "ann.FABRIKAM"):
+            self.assertIn(name, names)
+        for kept in ("j", "doe", "ann", "lchen.CONTOSO"):
+            self.assertNotIn(kept, names)
+        r = sbom.Redactor.for_machine(reg, env)
+        self.assertIn(("Tool for [redacted]", "", "[redacted], [redacted] and [redacted]"), sbom.installed_programs(reg, r))
+        self.assertEqual(r("j or doe"), "j or doe")
+        self.assertEqual(r.inventory_leaks(sbom.build_inventory([], [("Tool for kwong", "1", "")], "0.1.0")), ["Tool for kwong"])
+
+    def test_the_account_name_windows_records_for_a_profile_sid_is_redacted(self):
+        """#121: a renamed account keeps its old folder; the account name comes from the SID. A SID Windows cannot map adds none."""
+        reg = registry({
+            (64, f"{PROFILES}\\S-1-5-21-1-1201"): {"ProfileImagePath": "C:\\Users\\alyson"},
+            (64, f"{PROFILES}\\S-1-5-21-8-1106"): {"ProfileImagePath": "C:\\Users\\ann.FABRIKAM"},
+            (64, f"{PROFILES}\\S-1-5-18"): {"ProfileImagePath": "%systemroot%\\system32\\config\\systemprofile"},
+        })
+        asked = []
+        accounts = {"S-1-5-21-1-1201": "acunningham", "S-1-5-21-8-1106": "ann", "S-1-5-18": "SYSTEM"}
+
+        def lookup(sid):
+            asked.append(sid)
+            return accounts.get(sid)
+        names = sbom.user_names(reg, ENV, lookup)
+        self.assertIn("acunningham", names)
+        self.assertIn("ann", names)
+        self.assertNotIn("SYSTEM", names)
+        self.assertNotIn("S-1-5-18", asked)
+        self.assertEqual(sbom.user_names(reg, ENV, lambda sid: None), sbom.user_names(reg, ENV))
+        r = sbom.Redactor.for_machine(reg, ENV, lookup)
+        self.assertEqual(r("Tool for acunningham and ann"), "Tool for [redacted] and [redacted]")
+
+    def test_setup_redacts_the_account_name_windows_records_for_a_profile(self):
+        reg = registry({
+            (64, f"{PROFILES}\\S-1-5-21-1-1201"): {"ProfileImagePath": "C:\\Users\\alyson"},
+            (64, f"{UNINSTALL}\\Mine"): {"DisplayName": "Sync for acunningham", "DisplayVersion": "2.0", "Publisher": "Acme"},
+        })
+        w = World(self, reg=reg)
+        w.accounts["S-1-5-21-1-1201"] = "acunningham"
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_OK, log)
+        self.assertNotIn("acunningham", (w.data / "sbom" / "inventory.cdx.json").read_text(encoding="utf-8"))
+        self.assertIn("Sync for [redacted]", [c["name"] for c in w.read("sbom/inventory.cdx.json")["components"]])
 
     def test_relocated_profiles_embedded_serials_and_short_names_are_redacted(self):
         reg = registry({
@@ -1242,6 +1309,8 @@ class Cli(unittest.TestCase):
             out = Path(d) / head[:12]
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["SHA256SUMS", kit.EXE])
             self.assertEqual(seen, [own] * 4, "the index flags, the clean check, the commit and the build must all use the code's own checkout")
+            self.assertEqual(argvs[0], ["git", "-c", "core.fsmonitor=false", "ls-files", "-v", "-z"],
+                             "no fsmonitor hook runs for, or decides the tags of, the index-flag check")
             self.assertEqual(argvs[1], ["git", "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=all"],
                              "no fsmonitor hook decides what the clean check compares")
             (out / kit.EXE).write_bytes(b"MZ changed")
@@ -1305,10 +1374,16 @@ class Cli(unittest.TestCase):
 
     def test_a_32_bit_python_is_refused_with_a_message_not_a_traceback(self):
         w = World(self)
+
+        def unreached():
+            raise AssertionError("the machine was built before the 32-bit check refused")
+
         for argv in (["detect"], ["setup", "--program-data", str(w.data), "--work", str(w.work)]):
+            # No machine is passed, so the refusal must come before main() builds the real one (64-bit registry view).
             with mock.patch.object(cli, "struct", mock.Mock(calcsize={"P": 4}.__getitem__)), \
+                    mock.patch.object(cli, "_machine", unreached), \
                     contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
-                self.assertEqual(cli.main(argv, machine=w.m), provision.EXIT_USAGE, argv)
+                self.assertEqual(cli.main(argv), provision.EXIT_USAGE, argv)
             self.assertIn("needs a 64-bit Python", err.getvalue(), argv)
             self.assertEqual(out.getvalue(), "", argv)
         self.assertEqual(w.run.calls, [])

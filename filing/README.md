@@ -2,9 +2,10 @@
 
 The filing kit (ecosystem#106) is a per-machine installer that sets up a Windows PC to file LabVIEW benchmark captures with the
 LabVIEW Benchmark Actor (LBA). The LBA side, which reads `filing.json` and the inventory (labview-benchmark-actor#247), is not part
-of this kit. LBA checks only the VIPM edition it reads itself (a Pro edition, activated or not); it does not read this kit's
-receipt yet, so it does not refuse on `vipm-not-pro` for an unactivated Pro edition nor on the LabVIEW reasons. That is
-labview-benchmark-actor#259 and is not done yet; until then, check the receipt before every filing (see "The refusal path").
+of this kit. LBA after 3.1.0 also reads this kit's receipt whenever it uses the kit's files, and refuses filing unless the receipt
+records every prerequisite as met (labview-benchmark-actor#259). LBA 3.1.0 and earlier do not read the receipt, and neither does a
+later LBA whose `machineSbomCopies` setting lists the copies while no inventory exists; there, check the receipt before every
+filing (see "The refusal path").
 Requirements: INST-REQ-109 to INST-REQ-118 in
 [docs/installer-spec/srs.md](../docs/installer-spec/srs.md).
 
@@ -60,7 +61,7 @@ Before anything is written, the kit removes these values from the inventory and 
 
 - user-profile paths: `C:\Users\...`, `%USERPROFILE%`-style variables, and the full folder of every profile in the profile list, relocated ones such as `D:\Profiles\<name>` included;
 - licence-key and serial-number shapes in any case (a lower- or mixed-case one needs a digit and a letter beyond `f`, so the kit's own lower-case commits, sha256 digests and uuids stay; a licence-key shape that holds an upper-case key, such as `abcg1-ABCD-EFGH-1234`, is redacted whole), NI's serial shape (as in `M12X34567`, in any case), and every serial or licence value that the NI registry tree or the uninstall entries record;
-- the PC's account names of any length, read from the profile list and the current user. A profile is a person's unless its SID is a system or service one (LocalSystem, LocalService, NetworkService, service, IIS app pool, virtual machine, window manager and font driver accounts), so a person whose profile folder is called `Public` or `Default` has that name and folder redacted too. Account names are looked for in the values read from the machine, not in the kit's own values (reason codes, schema names and pinned ids), and never inside a `[redacted]` marker, so an account named `redacted` does not change text already redacted.
+- the PC's account names of any length, read from the profile list and the current user. A profile is a person's unless its SID is a system or service one (LocalSystem, LocalService, NetworkService, service, IIS app pool, virtual machine, window manager and font driver accounts), so a person whose profile folder is called `Public` or `Default` has that name and folder redacted too. For each person, the kit takes the folder name; the name without a suffix Windows added because the folder existed already (`kwong.CONTOSO`, `kwong.CONTOSO.000` and `kwong.000` also give `kwong`; only `.000`-style counters and this PC's own `USERDOMAIN` or `COMPUTERNAME` are taken off, so `j.doe` is never cut to `j`); and the account name Windows records for the profile's SID (`LookupAccountSidW`), which also covers an account renamed after its folder was made and a folder behind another domain's suffix (`ann.FABRIKAM` gives `ann`). For a domain account, that lookup may ask the domain controller. A SID Windows cannot map (a deleted account, or a domain account with no cached name and no reachable controller) adds no name, so a bare name behind another domain's suffix is then not found. A sign-in name that is not the account name, such as an Entra ID user principal name (`alyson@contoso.com`, whose account and folder are both `AlysonCunningham`), is not looked for. Account names are looked for in the values read from the machine, not in the kit's own values (reason codes, schema names and pinned ids), and never inside a `[redacted]` marker, so an account named `redacted` does not change text already redacted.
 
 If the inventory still fails its CycloneDX structural check, or would still carry such a value, the kit writes nothing.
 
@@ -75,18 +76,24 @@ Without VIPM Pro, without LabVIEW 2025 Q3 64-bit, or when its activation probe d
 
 - the receipt says so in `capabilities.refusalReasons`, and `capabilities.prerequisitesMet` is false;
 - the kit still completes, writes `filing.json` and the inventory, and exits 0;
-- LBA does not read the receipt yet (labview-benchmark-actor#259). It checks only the VIPM edition it reads itself: it records the
-  SBOM as absent and refuses filing when that edition is not Pro, or when it finds no VIPM or another reason of its own;
-- LBA does **not** refuse on `labview-absent`, `labview-activation-not-proven`, or `vipm-not-pro` for a Pro edition that is not
-  activated. Until labview-benchmark-actor#259 is done, check that `capabilities.prerequisitesMet` in the receipt is true before
-  every filing, whatever LBA shows.
+- LBA after 3.1.0 reads the receipt whenever it uses this kit's files (the copies come from `filing.json`, or the inventory is
+  merged): it records the SBOM as absent and refuses filing unless the receipt records every prerequisite as met, and the reason
+  names what the kit found, for example `the filing kit found: labview-absent` (labview-benchmark-actor#259). It also keeps its own
+  check of the VIPM edition;
+- LBA 3.1.0 and earlier, and a later LBA whose `machineSbomCopies` setting lists the copies while no inventory exists, do not read
+  the receipt. They check only the VIPM edition they read themselves, so they do **not** refuse on `labview-absent`,
+  `labview-activation-not-proven`, or `vipm-not-pro` for a Pro edition that is not activated. With those, check that
+  `capabilities.prerequisitesMet` in the receipt is true before every filing, whatever LBA shows;
+- the receipt is the kit's view as of its last run: after LabVIEW or VIPM is installed, removed, activated or deactivated, run
+  the kit again. When the kit could not write `filing.json` or the receipt (exit code 3), the previous receipt stays beside the
+  newer inventory (and `filing.json`); see exit code 3 below.
 
 ## Exit codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | Every step is ready. This includes the refusal path. |
-| 3 | A step failed: a download, an install or a copy. The receipt and inventory are still written, and `filing.json` too unless no copy is ready. Also 3 when the helper refused to write (a folder that is not admin-only, an inventory that fails its check) or a file could not be written: the log names each file written, and the receipt is written last, so an old receipt is never left beside new files it does not describe. Run the kit again to repair. |
+| 3 | A step failed: a download, an install or a copy. The receipt and inventory are still written, and `filing.json` too unless no copy is ready. Also 3 when the helper refused to write (a folder that is not admin-only, an inventory that fails its check) or a file could not be written: the log names each file written. The kit writes the inventory, then `filing.json`, then the receipt, and stops at the first file it cannot write, so a new receipt is never written before the files it describes; but when the receipt or `filing.json` cannot be written, the previous run's receipt stays beside newer files and can be stale. Run the kit again to repair; before filing, check that the log ends its writes with `wrote: receipts\detection.json` or `unchanged: receipts\detection.json`. |
 | 4 | The NSIS kit could not install Python 3.14. Nothing was written. |
 | 2 | Bad input: the pins (a missing key or a wrong shape) or the arguments. Also 2, with a message, when `python -m filing detect` or `setup` runs in a 32-bit Python: the helper needs the 64-bit registry view and the 64-bit Program Files, which Windows reports only to a 64-bit process. |
 
@@ -103,10 +110,12 @@ python -m filing validate %ProgramData%\VITechnologies\ecosystem\sbom\inventory.
   builds only the checkout that holds the code you run, which must be clean, refuses when its build modules are imported from another
   folder, passes `-NOCONFIG` so that no `nsisconf.nsh` outside the checkout is read, and names the kit folder after the commit. The
   clean check runs without fsmonitor, and the build refuses a tracked file that git status does not compare (skip-worktree or
-  assume-unchanged). So every tracked build input comes from that one commit; the only other input is the pinned NSIS toolchain.
-  Files git ignores are not covered: Python reads bytecode caches from the ignored `__pycache__` folders, and the code imported from
-  the checkout runs before any check. Build only from a checkout that no one else can write to, such as a fresh clone. Unlike the
-  Runner and concentrator kits, it has no `--repo` option.
+  assume-unchanged). These checks catch your own edits, not anyone else who can write to the checkout: git status compares each
+  file's stat and size, not its content, so a clean filter set in `.git\config` or `.git\info\attributes` can hide a same-size edit;
+  files git ignores (bytecode caches in `__pycache__`, or a file `.git\info\exclude` hides that shadows a module) are not checked; and
+  the code imported from the checkout runs before any check. Build only from a fresh clone that no one else can write to. The other
+  build input is the pinned NSIS toolchain on Windows; on any other host, the pinned zip is checked but the host's `makensis`
+  compiles, so that `makensis` is an input too. Unlike the Runner and concentrator kits, it has no `--repo` option.
 - `python -m filing detect` prints the VIPM and LabVIEW detection. It installs and writes nothing.
 - `python -m filing validate` checks a `filing.json` or an inventory.
 - Running the kit again is the repair: it checks every step and rewrites the files from the machine as it is now.
