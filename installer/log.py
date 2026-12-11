@@ -1,4 +1,5 @@
-"""Step log and time zone (ARCH-10, ARCH-11). Reference model of installer/nsis/log.nsh. Standard library only.
+"""Step log and time zone (ARCH-10, ARCH-11). Reference model of installer/nsis/log.nsh. Standard library only, plus the filing kit's
+licence-key rule (filing.sbom, itself standard library only), so both mask the same shapes.
 
 Step log: one JSON object per line: step, command, exit_code, output, started (UTC ISO 8601), duration_ms (INST-REQ-046/047).
 Machine timestamps are always UTC with an explicit +00:00 offset; only display_hhmm() converts, to plain HH:MM in the
@@ -18,6 +19,8 @@ from pathlib import Path
 from urllib.parse import unquote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from filing.sbom import mask_licence_keys
+
 HERE = Path(__file__).resolve().parent
 ZONES_PATH = HERE / "zones.json"
 ZONES_SHA256 = "15b4cacfbe7c996386b1eb343f2c80948ef4ecd101621629a52799d312eb108d"
@@ -26,7 +29,6 @@ _KEY = r"[\w-]*(?:password|passwd|pwd|secret|token|api[_-]?key|licen[sc]e[_-]?ke
 _VALUE = r"""(?:(?:bearer|basic)\s+)?(?:"[^"]*"|'[^']*'|\S+)"""
 _SECRET = re.compile(r"(?i)\b(" + _KEY + r")(\s*[=:]\s*|\s+)" + _VALUE)
 _USERINFO = re.compile(r"(://[^/\s:@]+:)[^@\s]+@")
-_LICENCE_SHAPE = re.compile(r"\b[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}\b")
 
 
 class LogError(Exception):
@@ -46,7 +48,7 @@ def redact(text):
     text = unquote(text)
     text = _SECRET.sub(lambda m: m.group(1) + m.group(2) + "[redacted]", text)
     text = _USERINFO.sub(lambda m: m.group(1) + "[redacted]@", text)
-    return _LICENCE_SHAPE.sub("[redacted]", text)
+    return mask_licence_keys(text)
 
 
 def utc_iso(moment=None):

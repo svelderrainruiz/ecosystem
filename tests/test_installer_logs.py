@@ -78,6 +78,14 @@ class StepLogTests(unittest.TestCase):
         self.assertIn("[redacted]", log.redact("--password hunter2"))
         self.assertEqual(log.redact("plain step ok"), "plain step ok")
 
+    def test_licence_keys_in_any_case_are_masked_and_hex_values_kept(self):
+        """#119: the filing kit's rule. A lower- or mixed-case key counts only with a digit and a letter beyond f."""
+        for key in ("abcd1-efgh2-ijkl3", "AbCd1-eFgH2-IjKl3", "ABCD-1234-EFGH-5678"):
+            self.assertEqual(log.redact(f"licence {key} end"), "licence [redacted] end", key)
+        for kept in ("3f1c2e9a7b5d4c6e8f0a1b2c3d4e5f6a7b8c9d0e", "6f1d3c52-9d0e-4c1b-8a51-0f0a6a2f1060", "build-tools-setup",
+                     "abcd-1234-ef56"):
+            self.assertEqual(log.redact(f"step {kept} ok"), f"step {kept} ok", kept)
+
     def test_non_utc_input_is_stored_as_utc(self):
         """INST-REQ-047/054: an aware time in another zone is written in UTC."""
         from datetime import timedelta
