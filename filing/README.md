@@ -103,10 +103,12 @@ python -m filing validate %ProgramData%\VITechnologies\ecosystem\sbom\inventory.
   builds only the checkout that holds the code you run, which must be clean, refuses when its build modules are imported from another
   folder, passes `-NOCONFIG` so that no `nsisconf.nsh` outside the checkout is read, and names the kit folder after the commit. The
   clean check runs without fsmonitor, and the build refuses a tracked file that git status does not compare (skip-worktree or
-  assume-unchanged). So every tracked build input comes from that one commit; the only other input is the pinned NSIS toolchain.
-  Files git ignores are not covered: Python reads bytecode caches from the ignored `__pycache__` folders, and the code imported from
-  the checkout runs before any check. Build only from a checkout that no one else can write to, such as a fresh clone. Unlike the
-  Runner and concentrator kits, it has no `--repo` option.
+  assume-unchanged). These checks catch your own edits, not anyone else who can write to the checkout: git status compares each
+  file's stat and size, not its content, so a clean filter set in `.git\config` or `.git\info\attributes` can hide a same-size edit;
+  files git ignores (bytecode caches in `__pycache__`, or a file `.git\info\exclude` hides that shadows a module) are not checked; and
+  the code imported from the checkout runs before any check. Build only from a fresh clone that no one else can write to. The other
+  build input is the pinned NSIS toolchain on Windows; on any other host, the pinned zip is checked but the host's `makensis`
+  compiles, so that `makensis` is an input too. Unlike the Runner and concentrator kits, it has no `--repo` option.
 - `python -m filing detect` prints the VIPM and LabVIEW detection. It installs and writes nothing.
 - `python -m filing validate` checks a `filing.json` or an inventory.
 - Running the kit again is the repair: it checks every step and rewrites the files from the machine as it is now.

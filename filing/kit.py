@@ -7,11 +7,13 @@ The kit holds exactly ecosystem-filing-setup.exe and SHA256SUMS. It is built onl
 be clean and whose commit names the folder: the script, the packaged helper, the NSIS pins, the version and the build code then all
 come from that one commit (there is no option to build another checkout, and the build refuses when its modules are imported from
 elsewhere). The clean check runs without fsmonitor, and the build refuses tracked files that git status does not compare
-(skip-worktree or assume-unchanged), so every tracked file is covered. Files git ignores are not: Python reads bytecode caches from the
-ignored __pycache__ folders, and code imported from the checkout runs before any check, so build only from a checkout that no one
-else can write to. It uses the same pinned zip, defines, script commands and flags as the Runner and concentrator installers, plus
+(skip-worktree or assume-unchanged). These checks catch the builder's own edits, not anyone else who can write to the checkout:
+git status compares each file's stat and size, not its content, so a clean filter set in .git/config or .git/info/attributes can
+hide a same-size edit; files git ignores (bytecode caches in __pycache__, or a file .git/info/exclude hides that shadows a module)
+are not checked; and code imported from the checkout runs before any check. So build only from a fresh clone that no one else can
+write to. It uses the same pinned zip, defines, script commands and flags as the Runner and concentrator installers, plus
 -NOCONFIG, so no nsisconf.nsh outside the checkout is read. The build installs nothing. On a host that is not Windows, the pinned zip
-is checked but the host's makensis compiles (installer/build.py).
+is checked but the host's makensis compiles (installer/build.py), so that makensis is a build input too.
 """
 import argparse
 import hashlib
