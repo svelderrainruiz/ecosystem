@@ -45,7 +45,10 @@ def _key_like(match):
     token = match.group()
     return REDACTED if re.search(r"\d", token) and re.search(r"(?i)[G-Z]", token) else token
 _SERIAL_VALUE_NAMES = {"serialno", "serialnumber", "serial", "productkey", "licensekey"}
-_NOT_PEOPLE = {"public", "default", "default user", "all users", "systemprofile", "localservice", "networkservice", "defaultapppool"}
+# ProfileList SIDs that are not people: LocalSystem, LocalService, NetworkService, and service, IIS app pool, virtual machine, window
+# manager and font driver accounts. Every other profile is a person's, whatever its folder is called (a relocated D:\Profiles\Public
+# included), so the decision is by SID, never by folder name.
+_SERVICE_SID = re.compile(r"(?i)S-1-5-(?:18|19|20|(?:80|82|83|90|96)-[\d-]+)")
 # Receipt values the kit itself writes (schema names, states, reason codes, pinned ids): user names are not looked for in them, so a
 # short account name such as "pro" cannot turn "vipm-not-pro" into nonsense. Shapes and profile paths are still removed everywhere.
 KIT_OWNED_KEYS = frozenset({"schema", "state", "reason", "refusalReasons", "capabilities", "steps", "kit", "source", "id", "name",
@@ -69,8 +72,7 @@ class Redactor:
     serial shapes in any case, the machine's recorded serial values, and the given user names (whole words, any case, any length)."""
 
     def __init__(self, user_names=(), profile_paths=(), secrets=()):
-        names = sorted({n.strip() for n in user_names if isinstance(n, str) and n.strip() and n.strip().casefold() not in _NOT_PEOPLE},
-                       key=len, reverse=True)
+        names = sorted({n.strip() for n in user_names if isinstance(n, str) and n.strip()}, key=len, reverse=True)
         self._names = re.compile(r"(?i)(?<!\w)(?:%s)(?!\w)" % "|".join(_loose(n) for n in names)) if names else None
         paths = sorted({p.strip().rstrip("\\/") for p in profile_paths if isinstance(p, str) and len(p.strip().rstrip("\\/")) > 3},
                        key=len, reverse=True)
@@ -131,14 +133,17 @@ class Redactor:
 
 
 def _profiles(reg):
+    """The folder of every person's profile: every ProfileList entry except the system and service SIDs."""
     for sid in reg.subkeys(PROFILE_LIST, 64):
+        if _SERVICE_SID.fullmatch(sid):
+            continue
         path = (reg.values(f"{PROFILE_LIST}\\{sid}", 64) or {}).get("ProfileImagePath")
         if isinstance(path, str) and path.strip():
             yield path.strip().rstrip("\\")
 
 
 def user_names(reg, environ):
-    """The account names of this PC: the folder names of its user profiles and the name this process runs under."""
+    """The account names of this PC: the folder names of its people's profiles (by SID) and the name this process runs under."""
     names = {ntpath.basename(p) for p in _profiles(reg)}
     for var in ("USERNAME", "USER"):
         value = env_get(environ, var)
@@ -149,11 +154,9 @@ def user_names(reg, environ):
 
 def profile_paths(reg, environ):
     """The full folder of every user profile (ProfileList), wherever it lives (D:\\Profiles\\x as well as C:\\Users\\x), with
-    %SystemDrive%-style variables expanded. System and service profiles are left out."""
+    %SystemDrive%-style variables expanded. System and service profiles are left out by SID."""
     paths = set()
     for p in _profiles(reg):
-        if ntpath.basename(p).casefold() in _NOT_PEOPLE:
-            continue
         paths.add(p)
         expanded = re.sub(r"%([^%]+)%", lambda m: env_get(environ, m.group(1)) or m.group(0), p)
         if "%" not in expanded:

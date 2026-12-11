@@ -421,9 +421,25 @@ class Inventory(unittest.TestCase):
             self.assertNotIn(hidden, names)
 
     def test_user_names_come_from_the_profiles_and_skip_system_ones(self):
-        self.assertEqual(sbom.user_names(registry(), ENV), ["jdoe", "mrossi", "systemprofile"])
+        self.assertEqual(sbom.user_names(registry(), ENV), ["jdoe", "mrossi"])
         r = sbom.Redactor(sbom.user_names(registry(), ENV))
         self.assertEqual(r("systemprofile JDOE C:\\Users\\Public\\x %USERPROFILE%\\y"), "systemprofile [redacted] [redacted]")
+
+    def test_a_person_whose_profile_folder_has_a_system_name_is_redacted_and_service_profiles_are_not_people(self):
+        reg = registry({
+            (64, f"{PROFILES}\\S-1-5-21-1-1006"): {"ProfileImagePath": "D:\\Profiles\\Public"},
+            (64, f"{PROFILES}\\S-1-12-1-7-1007"): {"ProfileImagePath": "E:\\Homes\\Default"},
+            (64, f"{PROFILES}\\S-1-5-19"): {"ProfileImagePath": "%systemroot%\\ServiceProfiles\\LocalService"},
+            (64, f"{PROFILES}\\S-1-5-82-3-4"): {"ProfileImagePath": "D:\\Pools\\WebPool"},
+        })
+        names, paths = sbom.user_names(reg, ENV), sbom.profile_paths(reg, ENV)
+        self.assertEqual(names, ["Default", "Public", "jdoe", "mrossi"])
+        self.assertIn("D:\\Profiles\\Public", paths)
+        self.assertIn("E:\\Homes\\Default", paths)
+        self.assertFalse([p for p in paths if "Service" in p or "Pools" in p])
+        r = sbom.Redactor.for_machine(reg, ENV)
+        self.assertEqual(r("D:\\Profiles\\Public\\tools\\a.exe; E:/Homes/Default/b; by Public"), "[redacted]; [redacted]; by [redacted]")
+        self.assertEqual(r("D:\\Pools\\WebPool\\c.dll LocalService"), "D:\\Pools\\WebPool\\c.dll LocalService")
 
     def test_relocated_profiles_embedded_serials_and_short_names_are_redacted(self):
         reg = registry({

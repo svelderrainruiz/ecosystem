@@ -55,7 +55,7 @@ Before anything is written, the kit removes these values from the inventory and 
 
 - user-profile paths: `C:\Users\...`, `%USERPROFILE%`-style variables, and the full folder of every profile in the profile list, relocated ones such as `D:\Profiles\<name>` included;
 - licence-key and serial-number shapes in any case (a lower- or mixed-case one needs a digit and a letter beyond `f`, so the kit's own lower-case commits, sha256 digests and uuids stay), NI's serial shape (as in `M12X34567`, in any case), and every serial or licence value that the NI registry tree or the uninstall entries record;
-- the PC's account names of any length, read from the profile list and the current user. They are looked for in the values read from the machine, not in the kit's own values (reason codes, schema names and pinned ids), and never inside a `[redacted]` marker, so an account named `redacted` does not change text already redacted.
+- the PC's account names of any length, read from the profile list and the current user. A profile is a person's unless its SID is a system or service one (LocalSystem, LocalService, NetworkService, service, IIS app pool, virtual machine, window manager and font driver accounts), so a person whose profile folder is called `Public` or `Default` has that name and folder redacted too. Account names are looked for in the values read from the machine, not in the kit's own values (reason codes, schema names and pinned ids), and never inside a `[redacted]` marker, so an account named `redacted` does not change text already redacted.
 
 If the inventory still fails its CycloneDX structural check, or would still carry such a value, the kit writes nothing.
 
