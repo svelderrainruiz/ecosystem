@@ -78,6 +78,20 @@ class StepLogTests(unittest.TestCase):
         self.assertIn("[redacted]", log.redact("--password hunter2"))
         self.assertEqual(log.redact("plain step ok"), "plain step ok")
 
+    def test_licence_keys_in_any_case_are_masked_and_hex_values_kept(self):
+        """#119: the filing kit's rule. A lower- or mixed-case key counts only with a digit and a letter beyond f."""
+        # The last three hold an upper-case key beside groups in another case; no group may be left.
+        for key in ("abcd1-efgh2-ijkl3", "AbCd1-eFgH2-IjKl3", "ABCD-1234-EFGH-5678", "abcg1-ABCD-EFGH-1234", "ABCD-EFGH-1234-abcg1",
+                    "abcd-1234-ABCD-5678"):
+            self.assertEqual(log.redact(f"licence {key} end"), "licence [redacted] end", key)
+        # Percent-decoding and keyword values come before the shapes: a percent-encoded key is masked, and so is the value after a
+        # keyword joined to a key.
+        self.assertEqual(log.redact("key%20abcd1%2Defgh2%2Dijkl3"), "key [redacted]")
+        self.assertEqual(log.redact("password-abcd1-efgh2-ijkl3 hunter2"), "password-[redacted] [redacted]")
+        for kept in ("3f1c2e9a7b5d4c6e8f0a1b2c3d4e5f6a7b8c9d0e", "6f1d3c52-9d0e-4c1b-8a51-0f0a6a2f1060", "build-tools-setup",
+                     "abcd-1234-ef56", "Build-Tools-Setup", "Abcd-1234-Ef56"):
+            self.assertEqual(log.redact(f"step {kept} ok"), f"step {kept} ok", kept)
+
     def test_non_utc_input_is_stored_as_utc(self):
         """INST-REQ-047/054: an aware time in another zone is written in UTC."""
         from datetime import timedelta
@@ -295,9 +309,10 @@ class DataBoundaryTests(unittest.TestCase):
                 self.assertIsNone(NET_IMPORT.search(text), f"{p.name}: network module imported")
 
     def test_diagnostics_module_has_no_network_code(self):
-        """INST-REQ-050: diagnostics.py and log.py import nothing that can reach a network."""
-        for name in ("diagnostics.py", "log.py"):
-            self.assertIsNone(NET_IMPORT.search((INSTALLER / name).read_text()), name)
+        """INST-REQ-050: diagnostics.py and log.py import nothing that can reach a network, nor do the filing modules log.py imports."""
+        filing = INSTALLER.parent / "filing"
+        for path in (INSTALLER / "diagnostics.py", INSTALLER / "log.py", filing / "__init__.py", filing / "sbom.py", filing / "detect.py"):
+            self.assertIsNone(NET_IMPORT.search(path.read_text(encoding="utf-8")), path.name)
         self.assertNotIn("subprocess", (INSTALLER / "diagnostics.py").read_text())
 
     def test_policy_rejects_a_planted_forge_destination(self):

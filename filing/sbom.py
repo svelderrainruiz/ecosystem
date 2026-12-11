@@ -31,19 +31,32 @@ REDACTED = "[redacted]"
 _PROFILE_PATH = re.compile(r"(?i)(?:(?:\b[a-z]:)?\\|\b[a-z]:/)(?:users|documents and settings)[\\/][^\"\r\n;,|<>]*")
 _PROFILE_VAR = re.compile(r"(?i)%(?:userprofile|homepath|appdata|localappdata|username)%[^\"\r\n;,|<>]*")
 _PATH_TAIL = r"(?![^\\/\"\r\n;,|<>\s)])[^\"\r\n;,|<>]*"
-# The licence-key shape of installer/log.py, a long token of capitals and digits (a serial number or product key) and the NI serial
-# number shape (a letter, two digits, a letter and five digits, as in M12X34567, in any case).
+# The licence-key shape (groups of 4 to 6 capitals and digits joined by hyphens), a long token of capitals and digits (a serial number
+# or product key) and the NI serial number shape (a letter, two digits, a letter and five digits, as in M12X34567, in any case).
 _LICENCE_SHAPE = re.compile(r"\b[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}\b")
 _SERIAL_SHAPE = re.compile(r"\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{10,}\b")
 _NI_SERIAL_SHAPE = re.compile(r"(?i)\b[A-Z]\d{2}[A-Z]\d{5}\b")
-# The same two shapes in lower or mixed case. Such a token counts only with a digit and a letter beyond f, so the kit's own lower-case
-# hex values (commits, sha256 digests, uuids) and plain hyphenated words are kept.
+# The same two shapes in lower or mixed case. Such a token counts only with a digit and a letter beyond f, or (the licence shape) when it
+# holds an upper-case licence key, so the kit's own lower-case hex values (commits, sha256 digests, uuids) and plain hyphenated words
+# are kept.
 _ANY_CASE_SHAPES = (re.compile(r"(?i)\b[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}\b"), re.compile(r"(?i)\b[A-Z0-9]{10,}\b"))
 
 
 def _key_like(match):
     token = match.group()
     return REDACTED if re.search(r"\d", token) and re.search(r"(?i)[G-Z]", token) else token
+
+
+def _licence_like(match):
+    token = match.group()
+    return REDACTED if _LICENCE_SHAPE.search(token) else _key_like(match)
+
+
+def mask_licence_keys(text):
+    """text with every licence-key shape replaced by the marker: upper case always, lower or mixed case only with a digit and a letter
+    beyond f (the rule of _ANY_CASE_SHAPES). One pass over the shape in any case masks a key whose groups differ in case whole
+    (abcg1-ABCD-EFGH-1234), never leaving the groups an upper-case pass would skip. installer/log.py masks its step log with this too."""
+    return _ANY_CASE_SHAPES[0].sub(_licence_like, text)
 _SERIAL_VALUE_NAMES = {"serialno", "serialnumber", "serial", "productkey", "licensekey"}
 # ProfileList SIDs that are not people: LocalSystem, LocalService, NetworkService, and service, IIS app pool, virtual machine, window
 # manager and font driver accounts. Every other profile is a person's, whatever its folder is called (a relocated D:\Profiles\Public
@@ -91,10 +104,10 @@ class Redactor:
         text = _PROFILE_VAR.sub(REDACTED, text)
         if self._secrets:
             text = _outside_markers(self._secrets, text)
-        for shape in (_LICENCE_SHAPE, _SERIAL_SHAPE, _NI_SERIAL_SHAPE):
+        text = mask_licence_keys(text)
+        for shape in (_SERIAL_SHAPE, _NI_SERIAL_SHAPE):
             text = shape.sub(REDACTED, text)
-        for shape in _ANY_CASE_SHAPES:
-            text = shape.sub(_key_like, text)
+        text = _ANY_CASE_SHAPES[1].sub(_key_like, text)
         return _outside_markers(self._names, text) if names and self._names else text
 
     def deep(self, obj, names=True):
