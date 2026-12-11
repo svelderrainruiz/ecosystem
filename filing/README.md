@@ -95,7 +95,7 @@ Without VIPM Pro, without LabVIEW 2025 Q3 64-bit, or when its activation probe d
 | 0 | Every step is ready. This includes the refusal path. |
 | 3 | A step failed: a download, an install or a copy. The receipt and inventory are still written, and `filing.json` too unless no copy is ready. Also 3 when the helper refused to write (a folder that is not admin-only, an inventory that fails its check) or a file could not be written: the log names each file written. The kit writes the inventory, then `filing.json`, then the receipt, and stops at the first file it cannot write, so a new receipt is never written before the files it describes; but when the receipt or `filing.json` cannot be written, the previous run's receipt stays beside newer files and can be stale. Run the kit again to repair. Before filing, check both of these: that the log ends its writes with `wrote: receipts\detection.json` or `unchanged: receipts\detection.json`, since otherwise the receipt is the previous run's and even a `filingJson.state` of `current` in it can be stale; and that the log has no `not written (no plugins copy ready; an existing file is left as it is): filing.json` line, or the receipt's `filingJson.state` is `current`, since when no copy is ready the receipt is new but `filing.json` is the previous run's (labview-benchmark-actor#263 makes LBA refuse its copies then). |
 | 4 | The NSIS kit could not install Python 3.14. Nothing was written. |
-| 2 | Bad input: the pins (a missing key or a wrong shape) or the arguments. Also 2, with a message, when `python -m filing detect` or `setup` runs in a 32-bit Python: the helper needs the 64-bit registry view and the 64-bit Program Files, which Windows reports only to a 64-bit process. |
+| 2 | Bad input: the pins or the arguments. Every pins value a command reads is checked against one declared schema (`PINS_SCHEMA` in `provision.py`) before anything runs: a missing key, a value of the wrong type, a time limit that is not a positive number of seconds up to 86400, one day (`null`, 0, `NaN`, `Infinity`, `1e308` and an integer too large for a float included; on Windows a larger limit would wrap or mean no limit at all) or a file nested too deeply to read ends with one line that names the key, for example `labview.probe.timeoutSeconds is not a positive number of seconds up to 86400`. Also 2, with a message, when `python -m filing detect` or `setup` runs in a 32-bit Python: the helper needs the 64-bit registry view and the 64-bit Program Files, which Windows reports only to a 64-bit process. |
 
 ## Build, check and run by hand
 
@@ -125,7 +125,8 @@ python -m filing validate %ProgramData%\VITechnologies\ecosystem\sbom\inventory.
   host's Python and git, and the pinned NSIS toolchain on Windows; on any other host, the pinned zip is checked but the host's
   `makensis` compiles, so that `makensis` is an input too. Unlike the Runner and concentrator kits, it has no `--repo` option.
 - `python -m filing detect` prints the VIPM and LabVIEW detection. It installs and writes nothing.
-- `python -m filing validate` checks a `filing.json` or an inventory.
+- `python -m filing validate` checks a `filing.json` or an inventory: exit 0 when it is valid, 1 with each fault, and 2 when the file
+  cannot be read or parsed (one nested too deeply included).
 - Running the kit again is the repair: it checks every step and rewrites the files from the machine as it is now.
 - Uninstalling removes the kit's program folder and its entry. The ProgramData files and the plugins copies stay.
 

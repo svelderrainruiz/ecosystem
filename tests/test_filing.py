@@ -3,10 +3,12 @@ filing.json, the machine inventory SBOM and its redaction, the idempotent rerun 
 VIPM, LabVIEW, an installer or Git, and nothing is downloaded."""
 import contextlib
 import csv
+import functools
 import hashlib
 import http.client
 import io
 import json
+import operator
 import os
 import re
 import shutil
@@ -1428,6 +1430,68 @@ class Cli(unittest.TestCase):
                     code = cli.main(["detect", "--pins", str(pins)], machine=World(self).m)
                 self.assertEqual(code, provision.EXIT_USAGE, name)
                 self.assertIn("pins:", err.getvalue(), name)
+
+    def test_every_pins_value_the_commands_read_is_checked_before_anything_runs(self):
+        good = (PKG / "pins.json").read_text(encoding="utf-8")
+        gone = object()
+        cases = [  # (key, value): a dotted path into the pins, with list indexes as parts; gone removes the key
+            ("vipm.timeoutSeconds", gone), ("vipm.timeoutSeconds", None), ("vipm.timeoutSeconds", 0), ("vipm.timeoutSeconds", -1),
+            ("vipm.timeoutSeconds", "60"), ("vipm.timeoutSeconds", True), ("vipm.timeoutSeconds", float("inf")),
+            ("labview.label", gone), ("labview.registryKey", gone), ("labview.probe", gone), ("labview.label", 2025),
+            ("labview.versionPrefix", None), ("labview.probe", "AddTwoNumbers"), ("labview.probe.timeoutSeconds", None),
+            ("labview.probe.inputs", "20 22"), ("labview.probe.inputs.0", "20"), ("labview.probe.expected", float("nan")),
+            ("vipm.timeoutSeconds", 10 ** 400), ("labview.probe.timeoutSeconds", 10 ** 400), ("labview.probe.expected", 10 ** 400),
+            ("labview.probe.inputs.1", -10 ** 400), ("vipm.timeoutSeconds", 1e308), ("labview.probe.timeoutSeconds", 1e308),
+            ("vipm.timeoutSeconds", provision.MAX_TIME_LIMIT + 0.001), ("labview.probe.timeoutSeconds", 2 ** 32 / 1000 + 0.5),
+            ("labview.probe.portNumber", 70000), ("labview.probe.viCandidates", gone),
+            ("labview.probe.viCandidates.0.base", "desktop"), ("labview.probe.viCandidates.1.path", gone),
+            ("python.registryTag", gone), ("python.registryTag", 3.14),
+            ("python.version", gone), ("node.minimumMajor", gone), ("node.minimumMajor", "24"), ("node.size", 0),
+            ("extension", {}), ("extension.source", ["marketplace"]),
+        ]
+        for key, value in cases:
+            doc = json.loads(good)
+            *parents, last = [int(p) if p.isdigit() else p for p in key.split(".")]
+            holder = functools.reduce(operator.getitem, parents, doc)
+            if value is gone:
+                del holder[last]
+            else:
+                holder[last] = value
+            named = {"extension": "extension.id"}.get(key, re.sub(r"\.(\d+)", r"[\1]", key))
+            for command in ("detect", "setup"):
+                with self.subTest(key=key, value=value, command=command):
+                    w = World(self)
+                    pins = w.root / "pins.json"
+                    pins.write_text(json.dumps(doc), encoding="utf-8")
+                    argv = [command, "--pins", str(pins)]
+                    if command == "setup":
+                        argv += ["--program-data", str(w.data), "--work", str(w.work)]
+                    with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+                        code = cli.main(argv, machine=w.m)
+                    self.assertEqual(code, provision.EXIT_USAGE)
+                    self.assertEqual(err.getvalue().count("\n"), 1, err.getvalue())
+                    self.assertIn(f"pins: {pins}: {named} is ", err.getvalue())
+                    self.assertEqual((out.getvalue(), w.run.calls, w.data.exists()), ("", [], False))
+
+    def test_a_time_limit_of_exactly_one_day_is_accepted(self):
+        doc = json.loads((PKG / "pins.json").read_text(encoding="utf-8"))
+        doc["vipm"]["timeoutSeconds"] = doc["labview"]["probe"]["timeoutSeconds"] = provision.MAX_TIME_LIMIT
+        with tempfile.TemporaryDirectory() as d:
+            pins = Path(d) / "pins.json"
+            pins.write_text(json.dumps(doc), encoding="utf-8")
+            loaded = provision.load_pins(pins)
+        self.assertEqual((loaded["vipm"]["timeoutSeconds"], loaded["labview"]["probe"]["timeoutSeconds"]), (86400, 86400))
+
+    def test_a_document_nested_too_deeply_is_bad_input_not_a_traceback(self):
+        w = World(self)
+        deep = w.root / "deep.json"
+        deep.write_text("[" * 200_000 + "]" * 200_000, encoding="utf-8")
+        for argv, said in ((["detect", "--pins", str(deep)], f"pins: {deep}: nested too deeply to read"),
+                           (["validate", str(deep)], f"{deep}: nested too deeply to read")):
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(cli.main(argv, machine=w.m), provision.EXIT_USAGE, argv)
+            self.assertEqual((err.getvalue(), out.getvalue()), (said + "\n", ""), argv)
+        self.assertEqual(w.run.calls, [])
 
 
 if __name__ == "__main__":

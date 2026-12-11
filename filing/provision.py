@@ -19,6 +19,7 @@ not be written (the log names each file that was written); 2 for bad input (pins
 import hashlib
 import http.client
 import json
+import math
 import ntpath
 import os
 import stat
@@ -178,24 +179,80 @@ def _trust(m, path, recursive=False):
     return m.trust(m.run, path, recursive, m.environ, m.folders)
 
 
+# --- pins -----------------------------------------------------------------------------------------------------------------------------
+
+def _finite(v):
+    """A number is a JSON number that is a finite float: NaN and Infinity, which Python's json reads, are not, nor is an integer too
+    large for a float (1 followed by 400 zeros), for which isfinite raises OverflowError; true and false are not numbers either."""
+    try:
+        return type(v) in (int, float) and math.isfinite(v)
+    except OverflowError:
+        return False
+
+
+# Each leaf names what the value must be. A time limit is a positive number of seconds so that every child process stays bounded
+# (INST-REQ-109), and at most a day: on Windows, Popen.wait passes int(seconds * 1000) to WaitForSingleObject as a 32-bit count of
+# milliseconds, so 2**32 - 1 ms means no limit at all, larger limits wrap (2**32 / 1000 + 0.5 seconds waits half a second) and 1e308
+# raises OverflowError after the child has started.
+MAX_TIME_LIMIT = 86400
+TIME_LIMIT = f"a positive number of seconds up to {MAX_TIME_LIMIT}"
+_KINDS = {
+    "a string": lambda v: isinstance(v, str),
+    "a number": _finite,
+    TIME_LIMIT: lambda v: _finite(v) and 0 < v <= MAX_TIME_LIMIT,
+    "a positive integer": lambda v: type(v) is int and v > 0,
+    "a port number": lambda v: type(v) is int and 0 < v < 65536,
+}
+_DOWNLOAD = {"url": "a string", "size": "a positive integer", "sha256": "a string"}
+
+# Every value the commands read, and nothing else: a dict is a JSON object with at least these keys, a one-item list is a list whose
+# every item matches that item, and a tuple lists the allowed strings.
+PINS_SCHEMA = {
+    "labview": {"label": "a string", "registryKey": "a string", "versionPrefix": "a string",
+                "probe": {"inputs": ["a number"], "expected": "a number", "timeoutSeconds": TIME_LIMIT,
+                          "portNumber": "a port number", "viCandidates": [{"base": ("cli", "labview"), "path": "a string"}]}},
+    "vipm": {"timeoutSeconds": TIME_LIMIT},
+    "python": {"version": "a string", "registryTag": "a string", **_DOWNLOAD},
+    "node": {"minimumMajor": "a positive integer", **_DOWNLOAD},
+    "vscode": _DOWNLOAD,
+    "extension": {"id": "a string", "source": "a string"},
+    "pluginsCopies": [{"name": "a string", "url": "a string", "commit": "a string"}],
+}
+
+
+def _pins_fault(value, spec, where):
+    """The first value that does not match spec, as one line naming its key (labview.probe.inputs[0]), or None."""
+    if isinstance(spec, dict):
+        if not isinstance(value, dict):
+            return f"{where} is not a JSON object"
+        for key, inner in spec.items():
+            name = f"{where}.{key}" if where else key
+            fault = f"{name} is missing" if key not in value else _pins_fault(value[key], inner, name)
+            if fault:
+                return fault
+        return None
+    if isinstance(spec, list):
+        if not isinstance(value, list):
+            return f"{where} is not a list"
+        return next(filter(None, (_pins_fault(v, spec[0], f"{where}[{i}]") for i, v in enumerate(value))), None)
+    if isinstance(spec, tuple):
+        return None if isinstance(value, str) and value in spec else f"{where} is not one of {', '.join(spec)}"
+    return None if _KINDS[spec](value) else f"{where} is not {spec}"
+
+
 def load_pins(path):
-    """Read and shape-check the pins; any malformed shape is a ValueError (exit code 2), never a traceback later on."""
-    with open(path, encoding="utf-8") as f:
-        pins = json.load(f)
+    """Read the pins and check every value the commands read against PINS_SCHEMA; any fault, a file nested too deeply to parse
+    included, is a ValueError (exit code 2) naming the key, never a traceback later on."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            pins = json.load(f)
+    except RecursionError:
+        raise ValueError(f"{path}: nested too deeply to read") from None
     if not isinstance(pins, dict) or pins.get("schema") != "ecosystem-filing-pins@1":
         raise ValueError(f"{path}: schema is not ecosystem-filing-pins@1")
-    for key in ("labview", "vipm", "python", "node", "vscode", "extension", "pluginsCopies"):
-        if key not in pins:
-            raise ValueError(f"{path}: no {key!r}")
-        if not isinstance(pins[key], list if key == "pluginsCopies" else dict):
-            raise ValueError(f"{path}: {key!r} is not a {'list' if key == 'pluginsCopies' else 'JSON object'}")
-    for key in ("python", "node", "vscode"):
-        pin = pins[key]
-        if not (isinstance(pin.get("url"), str) and type(pin.get("size")) is int and isinstance(pin.get("sha256"), str)):
-            raise ValueError(f"{path}: {key!r} needs a url, an integer size and a sha256")
-    for copy in pins["pluginsCopies"]:
-        if not (isinstance(copy, dict) and all(isinstance(copy.get(k), str) for k in ("name", "url", "commit"))):
-            raise ValueError(f"{path}: every pluginsCopies entry needs a name, a url and a commit")
+    fault = _pins_fault(pins, PINS_SCHEMA, "")
+    if fault:
+        raise ValueError(f"{path}: {fault}")
     return pins
 
 
