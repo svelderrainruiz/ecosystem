@@ -3,9 +3,9 @@
 # checked again just before it runs, and run silently without touching PATH (ops#78: no global PATH rewrite); the folder is deleted
 # afterwards. Every step is bounded: all download attempts together get -DownloadTimeoutSeconds (each wait for the headers or for one
 # read gets only the time that is left, so a server that sends a byte now and then cannot hold the kit), and the installer gets
-# -TimeoutSeconds. Exit codes: 0 installed, 40 bad pins, 41 download failed or not done within -DownloadTimeoutSeconds, 42 size or
-# sha256 mismatch, 43 the installer could not be checked or started, or failed, 44 the installer did not finish within -TimeoutSeconds
-# and was ended, 45 no admin-only download folder could be made.
+# -TimeoutSeconds, then taskkill 30 s to end its tree. Exit codes: 0 installed, 40 bad pins, 41 download failed or not done within
+# -DownloadTimeoutSeconds, 42 size or sha256 mismatch, 43 the installer could not be checked or started, or failed, 44 the installer
+# did not finish within -TimeoutSeconds and was ended, 45 no admin-only download folder could be made.
 param(
     [Parameter(Mandatory = $true)][string]$Pins,
     [int]$TimeoutSeconds = 1800,
@@ -146,7 +146,15 @@ try {
     # Bounded like every other external call of the kit (INST-REQ-109): a stalled installer is ended with its whole process tree.
     if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {
         # The System folder from Windows itself, not the SystemRoot variable, which the user who starts the elevated kit can set.
-        & (Join-Path ([Environment]::SystemDirectory) 'taskkill.exe') /PID $p.Id /T /F 2>&1 | Out-Null
+        # taskkill has a limit too (ecosystem#145) and is started as a process, not with &: under 'Stop', a line it writes to stderr
+        # (a process of the tree that ended first) would end in the catch below with exit 43, not 44.
+        $psi = New-Object Diagnostics.ProcessStartInfo (Join-Path ([Environment]::SystemDirectory) 'taskkill.exe'), "/PID $($p.Id) /T /F"
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        try {
+            $kill = [Diagnostics.Process]::Start($psi)
+            if (-not $kill.WaitForExit(30000)) { $kill.Kill() }
+        } catch { Write-Output "taskkill could not end the installer: $($_.Exception.GetBaseException().Message)" }
         Write-Output "The Python installer did not finish within $TimeoutSeconds s and was ended."
         Exit-Bootstrap 44
     }

@@ -25,7 +25,10 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
    user's Documents module folder first. The installer removes the same variables, and sets the same `PSModulePath`, before it starts
    the bootstrap ([nsis/environment.nsh](nsis/environment.nsh); INST-REQ-124), whatever the length of a name or a value. The
    installer is 32-bit, and the 32-bit Windows PowerShell searches the Documents folder first even with that value, so the installer
-   starts the bootstrap in the 64-bit one.
+   starts the bootstrap in the 64-bit one. The installer gives its two launches, of the bootstrap and of the helper, no limit of its
+   own: each of them limits every program it starts and every download (the bootstrap's taskkill included), and nsExec's `/TIMEOUT`
+   would limit only a silence and end only the child it started. The account-name lookup (below) runs inside the helper, not as a
+   program, and can wait for Windows' own network time-out.
    - **VIPM.** The kit reads the edition and activation with `vipm --json about`. Community Edition, or no VIPM, is "not Pro".
      Community answers with exit code 6, because `--json` needs Pro. Setting `VIPM_COMMUNITY_EDITION=1` forces Community, which
      is how to test this path.

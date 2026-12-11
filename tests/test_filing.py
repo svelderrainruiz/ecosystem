@@ -2010,6 +2010,12 @@ class NsisScript(unittest.TestCase):
                          r"(?s)^Exit-Bootstrap 45\s*\}\s*(#[^\n]*\n\s*)*try \{.*\n    Exit-Bootstrap 0\s*\} catch \{[^{}]*\n    Exit-Bootstrap 43\s*\}\s*$")
         self.assertIn("bootstrap exit 45", self.nsi)
 
+    def test_the_bootstrap_ends_a_stalled_installer_with_a_taskkill_that_has_a_limit(self):
+        # ecosystem#145: started as a process, not with `&`, whose stderr ends the script with exit 1 under 'Stop' (measured).
+        ps1 = (PKG / "nsis" / "bootstrap-python.ps1").read_text(encoding="utf-8")
+        self.assertIn("if (-not $kill.WaitForExit(30000)) { $kill.Kill() }", ps1)
+        self.assertNotRegex(ps1, r"(?im)^\s*&.*taskkill")
+
     @unittest.skipUnless(os.name == "nt" and not _elevated(), "a standard user's run of the bootstrap")
     def test_the_bootstrap_downloads_nothing_when_it_cannot_make_its_admin_only_folder(self):
         powershell = os.path.join(detect.known_folders()["System"], "WindowsPowerShell", "v1.0", "powershell.exe")
