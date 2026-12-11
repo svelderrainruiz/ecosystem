@@ -3,10 +3,13 @@
 Every call has a timeout, gets no standard input and writes its output to files, not pipes: a child that leaves a grandchild holding
 the output open (VIPM can hang after GUI use) cannot block the kit past its timeout. On a timeout the whole process tree is ended.
 """
+import ntpath
 import os
 import subprocess
 import tempfile
 from dataclasses import dataclass
+
+from .detect import known_folders
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 KILL_TIMEOUT = 30
@@ -35,12 +38,14 @@ def child_env(extra=None, base=None):
     return env
 
 
-def _kill_tree(proc):
-    if os.name == "nt":
+def _kill_tree(proc, windows=None):
+    if os.name == "nt" if windows is None else windows:
         try:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            # From the System folder Windows reports, not by name: the helper runs elevated with $INSTDIR as its current folder.
+            taskkill = ntpath.join(known_folders()["System"], "taskkill.exe")
+            subprocess.run([taskkill, "/T", "/F", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=KILL_TIMEOUT, creationflags=NO_WINDOW, check=False)
-        except (OSError, subprocess.TimeoutExpired):
+        except (OSError, KeyError, subprocess.TimeoutExpired):
             pass
     try:
         proc.kill()

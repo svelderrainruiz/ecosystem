@@ -240,6 +240,17 @@ class BoundedRunner(unittest.TestCase):
         self.assertTrue(r.missing)
         self.assertFalse(r.ok)
 
+    def test_a_time_out_ends_the_tree_with_taskkill_from_the_system_folder_windows_reports(self):
+        from filing import run
+        for folders, expected in ((lambda: FOLDERS, [["C:\\Windows\\System32\\taskkill.exe", "/T", "/F", "/PID", "4321"]]),
+                                  (mock.Mock(side_effect=OSError("not reported")), [])):
+            calls, proc = [], mock.Mock(pid=4321)
+            with mock.patch.object(run, "known_folders", folders), \
+                    mock.patch.object(run.subprocess, "run", lambda argv, **kw: calls.append(argv)):
+                run._kill_tree(proc, windows=True)
+            self.assertEqual(calls, expected, "never taskkill by name: the elevated helper's current folder is $INSTDIR")
+            proc.kill.assert_called_once_with()
+
     def test_every_detection_call_carries_the_flag_and_a_timeout(self):
         w = World(self)
         w.setup()
@@ -1208,11 +1219,14 @@ class Cli(unittest.TestCase):
         head = "a1b2c3d4e5f6" + "0" * 28
 
         own = Path(kit.__file__).resolve().parents[1]
-        seen = []
+        seen, argvs = [], []
 
         def git(argv, cwd):
             seen.append(Path(cwd))
-            return "" if "status" in argv else head + "\n"
+            argvs.append(argv)
+            if "status" in argv:
+                return ""
+            return "H filing/kit.py\0H installer/build.py\0" if "ls-files" in argv else head + "\n"
 
         def builder(repo, exe_):
             seen.append(Path(repo))
@@ -1224,7 +1238,9 @@ class Cli(unittest.TestCase):
                 self.assertEqual(kit.main(["build", "--out", str(Path(d) / head[:12])]), 0)
             out = Path(d) / head[:12]
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["SHA256SUMS", kit.EXE])
-            self.assertEqual(seen, [own] * 3, "the clean check, the commit and the build must all use the code's own checkout")
+            self.assertEqual(seen, [own] * 4, "the index flags, the clean check, the commit and the build must all use the code's own checkout")
+            self.assertEqual(argvs[1], ["git", "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=all"],
+                             "no fsmonitor hook decides what the clean check compares")
             (out / kit.EXE).write_bytes(b"MZ changed")
             with self.assertRaises(KitError):
                 kit.verify(out)
@@ -1240,6 +1256,31 @@ class Cli(unittest.TestCase):
                 kit.build_installer(own, Path(d) / kit.EXE)
             self.assertEqual(calls[0][0][:2], ["makensis", "-NOCONFIG"], "no nsisconf.nsh from outside the checkout")
             self.assertEqual(Path(calls[0][1]), own / "filing" / "nsis")
+
+    def test_the_kit_refuses_each_build_module_from_elsewhere_and_files_the_clean_check_skips(self):
+        from concentrator.kit import KitError
+        from filing import kit
+        own = Path(kit.__file__).resolve().parents[1]
+
+        def unreached(argv, cwd):
+            raise AssertionError("git ran before the module check refused")
+
+        with tempfile.TemporaryDirectory() as d:
+            for module in (kit, kit.build, sys.modules[kit.compile_command.__module__]):
+                with mock.patch.object(module, "__file__", str(Path(d) / "elsewhere" / "module.py")), \
+                        self.assertRaisesRegex(KitError, f"^{re.escape(module.__name__)} is not imported from the checkout"):
+                    kit.make_kit(Path(d) / "kit", repo=own, builder=unreached, git=unreached)
+            for tag, why in (("S", "skip-worktree"), ("h", "assume-unchanged"), ("s", "both")):
+                calls = []
+
+                def git(argv, cwd, tag=tag):
+                    calls.append(argv)
+                    return f"H filing/kit.py\0{tag} filing/pins.json\0" if "ls-files" in argv else ""
+
+                with self.assertRaisesRegex(KitError, f"^filing/pins.json is tracked with git tag {tag}, not H"):
+                    kit.make_kit(Path(d) / "kit", repo=own, builder=unreached, git=git)
+                self.assertEqual(len(calls), 1, why)
+            self.assertFalse((Path(d) / "kit").exists())
 
     def test_validate(self):
         with tempfile.TemporaryDirectory() as d:
@@ -1258,6 +1299,17 @@ class Cli(unittest.TestCase):
             code = cli.main(["setup", "--program-data", str(w.data), "--work", str(w.work)], machine=w.m)
         self.assertEqual(code, 0)
         self.assertTrue((w.data / "filing.json").is_file())
+
+    def test_a_32_bit_python_is_refused_with_a_message_not_a_traceback(self):
+        w = World(self)
+        for argv in (["detect"], ["setup", "--program-data", str(w.data), "--work", str(w.work)]):
+            with mock.patch.object(cli, "struct", mock.Mock(calcsize={"P": 4}.__getitem__)), \
+                    contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(cli.main(argv, machine=w.m), provision.EXIT_USAGE, argv)
+            self.assertIn("needs a 64-bit Python", err.getvalue(), argv)
+            self.assertEqual(out.getvalue(), "", argv)
+        self.assertEqual(w.run.calls, [])
+        self.assertFalse(w.data.exists())
 
     def test_malformed_pins_are_bad_input_not_a_traceback(self):
         good = json.loads((PKG / "pins.json").read_text(encoding="utf-8"))

@@ -6,7 +6,10 @@
 The kit holds exactly ecosystem-filing-setup.exe and SHA256SUMS. It is built only from the checkout that holds this code, which must
 be clean and whose commit names the folder: the script, the packaged helper, the NSIS pins, the version and the build code then all
 come from that one commit (there is no option to build another checkout, and the build refuses when its modules are imported from
-elsewhere). It uses the same pinned zip, defines, script commands and flags as the Runner and concentrator installers, plus
+elsewhere). The clean check runs without fsmonitor, and the build refuses tracked files that git status does not compare
+(skip-worktree or assume-unchanged), so every tracked file is covered. Files git ignores are not: Python reads bytecode caches from the
+ignored __pycache__ folders, and code imported from the checkout runs before any check, so build only from a checkout that no one
+else can write to. It uses the same pinned zip, defines, script commands and flags as the Runner and concentrator installers, plus
 -NOCONFIG, so no nsisconf.nsh outside the checkout is read. The build installs nothing. On a host that is not Windows, the pinned zip
 is checked but the host's makensis compiles (installer/build.py).
 """
@@ -47,7 +50,12 @@ def make_kit(out, repo=REPO, builder=None, git=None):
     for module in (sys.modules[__name__], build, sys.modules[compile_command.__module__]):
         if not Path(module.__file__).resolve().is_relative_to(repo):
             raise KitError(f"{module.__name__} is not imported from the checkout being built")
-    if git(["git", "status", "--porcelain", "--untracked-files=all"], repo):
+    # git status does not compare a skip-worktree or assume-unchanged file with the index, so an edit to it would not make it dirty.
+    for entry in filter(None, git(["git", "-c", "core.fsmonitor=false", "ls-files", "-v", "-z"], repo).split("\0")):
+        if not entry.startswith("H "):
+            raise KitError(f"{entry[2:]} is tracked with git tag {entry[0]}, not H: skip-worktree, assume-unchanged and unmerged files "
+                           "escape the clean check")
+    if git(["git", "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=all"], repo):
         raise KitError("checkout is dirty")
     head = git(["git", "rev-parse", "HEAD"], repo).strip()
     if not re.fullmatch(r"[0-9a-f]{40}", head):
