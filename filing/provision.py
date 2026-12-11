@@ -170,8 +170,20 @@ def extension_receipt(pins):
     return {"id": pins["extension"]["id"], "source": pins["extension"]["source"], "state": "skipped", "reason": EXTENSION_SKIPPED}
 
 
+# Hooks and an fsmonitor command would run as administrator: none is taken from any configuration.
+GIT_ISOLATION = ("-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false")
+
+
+def git_env(env):
+    """The environment of every provisioning Git call: no inherited GIT_* variable (GIT_DIR, GIT_WORK_TREE, GIT_CONFIG_*, GIT_TEMPLATE_DIR
+    and the like could redirect it outside the checked copy or add configuration), no global (user) configuration, no prompt."""
+    out = {k: v for k, v in env.items() if not k.upper().startswith("GIT_")}
+    out.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_CONFIG_GLOBAL=os.devnull)
+    return out
+
+
 def _git(m, git, path, args, env):
-    return m.run([git, "-c", f"safe.directory={path}", "-C", path, *args], GIT_TIMEOUT, env=env)
+    return m.run([git, "-c", f"safe.directory={path}", *GIT_ISOLATION, "-C", path, *args], GIT_TIMEOUT, env=env)
 
 
 def ensure_copy(m, git, copy, path, env):
@@ -180,7 +192,8 @@ def ensure_copy(m, git, copy, path, env):
         return {"state": "skipped", "reason": "git-missing"}
     if not m.isdir(path):
         parent = ntpath.dirname(path) if os.name == "nt" else os.path.dirname(path)
-        r = m.run([git, "-c", f"safe.directory={path}", "-C", parent, "clone", "--no-checkout", copy["url"], path], GIT_TIMEOUT, env=env)
+        r = m.run([git, "-c", f"safe.directory={path}", *GIT_ISOLATION, "-C", parent, "clone", "--no-checkout", "--template=",
+                   copy["url"], path], GIT_TIMEOUT, env=env)
         if not r.ok:
             return {"state": "failed", "reason": "timeout" if r.timed_out else "clone-failed"}
     else:
@@ -297,7 +310,6 @@ def _readiness(step):
 def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, log=print):
     """Run the whole setup; returns the exit code. program_data is %ProgramData%\\VITechnologies\\ecosystem."""
     env = child_env(base=m.environ)
-    git_env = dict(env, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
     os.makedirs(work, exist_ok=True)
     # The folder chain is checked and the root made admin-only before anything follows or writes into it.
     problem = m.secure(m.run, program_data, m.environ)
@@ -331,7 +343,7 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
     copies, ready = [], []
     for copy in pins["pluginsCopies"]:
         path = os.path.join(root, copy["name"])
-        state = ensure_copy(m, git_exe if git["present"] else None, copy, path, git_env)
+        state = ensure_copy(m, git_exe if git["present"] else None, copy, path, git_env(env))
         copies.append({"name": copy["name"], "commit": copy["commit"], **{k: v for k, v in state.items() if k != "commit"}})
         if state["state"] == "ready":
             ready.append((copy, path))

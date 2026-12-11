@@ -785,13 +785,21 @@ class Setup(unittest.TestCase):
         for c in PINS["pluginsCopies"]:
             self.assertEqual(w.heads[str(w.data / "plugins" / c["name"])], c["commit"])
 
-    def test_git_never_prompts(self):
+    def test_git_never_prompts_and_takes_no_outside_configuration(self):
         w = World(self)
+        w.m.environ.update(GIT_DIR="C:\\Users\\Public\\evil", git_work_tree="C:\\x", GIT_CONFIG_COUNT="1",
+                           GIT_CONFIG_KEY_0="core.fsmonitor", GIT_CONFIG_VALUE_0="evil.exe")
         w.setup()
-        for argv, _, env in w.run.calls:
-            if argv[0] == GIT and "--version" not in argv:
-                self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
-                self.assertTrue(argv[2].startswith("safe.directory="))
+        calls = [c for c in w.run.calls if c[0][0] == GIT and "--version" not in c[0]]
+        self.assertTrue(calls)
+        for argv, _, env in calls:
+            self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
+            self.assertEqual(env["GIT_CONFIG_GLOBAL"], os.devnull)
+            self.assertEqual(sorted(k for k in env if k.upper().startswith("GIT_")), ["GIT_CONFIG_GLOBAL", "GIT_TERMINAL_PROMPT"])
+            self.assertTrue(argv[2].startswith("safe.directory="))
+            self.assertEqual(argv[3:7], ["-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false"])
+        clone = next(c[0] for c in calls if "clone" in c[0])
+        self.assertIn("--template=", clone)
 
 
 class FetchPinned(unittest.TestCase):
