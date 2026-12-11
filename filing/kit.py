@@ -3,8 +3,10 @@
   python -m filing.kit build --out kit-filing\\<12-hex commit>
   python -m filing.kit verify kit-filing\\<12-hex commit>
 
-The kit holds exactly ecosystem-filing-setup.exe and SHA256SUMS. It is built from a clean checkout whose commit names the folder,
-with the same pinned zip, defines, script commands and flags as the Runner and concentrator installers. The build installs nothing.
+The kit holds exactly ecosystem-filing-setup.exe and SHA256SUMS. It is built only from the checkout that holds this code, which must
+be clean and whose commit names the folder: the script, the packaged helper, the NSIS pins, the version and the build code then all
+come from that one commit (there is no option to build another checkout). It uses the same pinned zip, defines, script commands and
+flags as the Runner and concentrator installers. The build installs nothing.
 """
 import argparse
 import hashlib
@@ -18,6 +20,8 @@ from filing import __version__
 from installer import build
 
 EXE = "ecosystem-filing-setup.exe"
+# The checkout this code runs from: the only one the kit is built from, so its clean check and commit cover every build input.
+REPO = Path(__file__).resolve().parents[1]
 
 
 def build_installer(repo, out):
@@ -31,7 +35,7 @@ def checksums(kit):
     return f"{hashlib.sha256((kit / EXE).read_bytes()).hexdigest()}  {EXE}\n".encode("ascii")
 
 
-def make_kit(out, repo=Path("."), builder=build_installer, git=checked_run):
+def make_kit(out, repo=REPO, builder=build_installer, git=checked_run):
     repo, out = Path(repo).resolve(), Path(out).absolute()
     if git(["git", "status", "--porcelain", "--untracked-files=all"], repo):
         raise KitError("checkout is dirty")
@@ -70,13 +74,12 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build")
     b.add_argument("--out", required=True, type=Path)
-    b.add_argument("--repo", default=Path("."), type=Path)
     v = sub.add_parser("verify")
     v.add_argument("dir", type=Path)
     args = ap.parse_args(argv)
     try:
         if args.cmd == "build":
-            kit = make_kit(args.out, args.repo)
+            kit = make_kit(args.out)
             print((kit / "SHA256SUMS").read_text(encoding="ascii").strip())
         else:
             verify(args.dir)

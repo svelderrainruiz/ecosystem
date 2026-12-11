@@ -1162,20 +1162,32 @@ class NsisScript(unittest.TestCase):
 
 
 class Cli(unittest.TestCase):
-    def test_the_kit_is_built_from_a_clean_commit_and_verified(self):
+    def test_the_kit_is_built_only_from_the_clean_commit_that_holds_its_code_and_verified(self):
         from concentrator.kit import KitError
         from filing import kit
         head = "a1b2c3d4e5f6" + "0" * 28
 
+        own = Path(kit.__file__).resolve().parents[1]
+        seen = []
+
         def git(argv, cwd):
+            seen.append(Path(cwd))
             return "" if "status" in argv else head + "\n"
 
-        with tempfile.TemporaryDirectory() as d:
-            out = kit.make_kit(Path(d) / head[:12], builder=lambda repo, exe_: exe_.write_bytes(b"MZ kit"), git=git)
+        def builder(repo, exe_):
+            seen.append(Path(repo))
+            exe_.write_bytes(b"MZ kit")
+
+        with tempfile.TemporaryDirectory() as d, contextlib.chdir(d):
+            out = kit.make_kit(Path(d) / head[:12], builder=builder, git=git)
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["SHA256SUMS", kit.EXE])
+            self.assertEqual(seen, [own] * 3, "the clean check, the commit and the build must all use the code's own checkout")
             (out / kit.EXE).write_bytes(b"MZ changed")
             with self.assertRaises(KitError):
                 kit.verify(out)
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
+                kit.main(["build", "--out", str(Path(d) / "other"), "--repo", d])
+            self.assertEqual(refused.exception.code, 2)
 
     def test_validate(self):
         with tempfile.TemporaryDirectory() as d:

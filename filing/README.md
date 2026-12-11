@@ -2,8 +2,10 @@
 
 The filing kit (ecosystem#106) is a per-machine installer that sets up a Windows PC to file LabVIEW benchmark captures with the
 LabVIEW Benchmark Actor (LBA). The LBA side, which reads `filing.json` and the inventory (labview-benchmark-actor#247), is not part
-of this kit. LBA refuses filing on its own only without VIPM Pro; refusing on the receipt's LabVIEW reasons is
-labview-benchmark-actor#259 and is not done yet (see "The refusal path"). Requirements: INST-REQ-109 to INST-REQ-118 in
+of this kit. LBA checks only the VIPM edition it reads itself (a Pro edition, activated or not); it does not read this kit's
+receipt yet, so it does not refuse on `vipm-not-pro` for an unactivated Pro edition nor on the LabVIEW reasons. That is
+labview-benchmark-actor#259 and is not done yet; until then, check the receipt before every filing (see "The refusal path").
+Requirements: INST-REQ-109 to INST-REQ-118 in
 [docs/installer-spec/srs.md](../docs/installer-spec/srs.md).
 
 ## What it does
@@ -71,9 +73,11 @@ Without VIPM Pro, without LabVIEW 2025 Q3 64-bit, or when its activation probe d
 
 - the receipt says so in `capabilities.refusalReasons`, and `capabilities.prerequisitesMet` is false;
 - the kit still completes, writes `filing.json` and the inventory, and exits 0;
-- without VIPM Pro, LBA records the SBOM as absent and refuses filing, because it checks VIPM itself;
-- with VIPM Pro but `labview-absent` or `labview-activation-not-proven`, LBA does **not** refuse yet: it does not read the receipt.
-  Until labview-benchmark-actor#259 is done, check `capabilities.prerequisitesMet` in the receipt before filing.
+- LBA does not read the receipt yet (labview-benchmark-actor#259). It checks only the VIPM edition it reads itself: it records the
+  SBOM as absent and refuses filing when that edition is not Pro, or when it finds no VIPM or another reason of its own;
+- LBA does **not** refuse on `labview-absent`, `labview-activation-not-proven`, or `vipm-not-pro` for a Pro edition that is not
+  activated. Until labview-benchmark-actor#259 is done, check that `capabilities.prerequisitesMet` in the receipt is true before
+  every filing, whatever LBA shows.
 
 ## Exit codes
 
@@ -93,7 +97,9 @@ python -m filing detect
 python -m filing validate %ProgramData%\VITechnologies\ecosystem\sbom\inventory.cdx.json
 ```
 
-- `python -m filing.kit build` compiles [nsis/filing.nsi](nsis/filing.nsi) with the pinned NSIS 3.10 of `installer/pins.json`.
+- `python -m filing.kit build` compiles [nsis/filing.nsi](nsis/filing.nsi) with the pinned NSIS 3.10 of `installer/pins.json`. It
+  builds only the checkout that holds the code you run, which must be clean, and names the kit folder after its commit, so every
+  build input comes from that one commit. Unlike the Runner and concentrator kits, it has no `--repo` option.
 - `python -m filing detect` prints the VIPM and LabVIEW detection. It installs and writes nothing.
 - `python -m filing validate` checks a `filing.json` or an inventory.
 - Running the kit again is the repair: it checks every step and rewrites the files from the machine as it is now.
