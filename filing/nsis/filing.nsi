@@ -99,6 +99,11 @@ Section "Install"
 
   ; Before the first nsExec: the bootstrap and the helper run as administrator with what is left of this environment.
   Call CleanEnvironment
+  ${If} ${Errors}
+    DetailPrint "A variable that would reach the bootstrap could not be removed: nothing was started or written."
+    SetErrorLevel 5
+    Abort "The environment could not be cleaned."
+  ${EndIf}
   Call ReadPython
   ${If} $Python == ""
     DetailPrint "Installing the pinned Python 3.14 for all users (size and sha256 checked first)"

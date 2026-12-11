@@ -276,6 +276,9 @@ DENIED_ENV = {"COR_ENABLE_PROFILING": "1", "cor_profiler": "{11111111-2222-3333-
               "node_options": "--require C:\\Users\\Public\\n.js", "GIT_DIR": "C:\\Users\\Public\\g", "GCM_TRACE": "C:\\Users\\Public\\t",
               "SSH_ASKPASS": "C:\\Users\\Public\\a.exe", "SSLKEYLOGFILE": "C:\\Users\\Public\\k.log"}
 KEPT_ENV = {"CORX": "1", "MYPYTHON": "1", "NODE_OPTIONS_X": "1", "KEEP_ME": "C:\\Users\\Public"}
+# Names longer than NSIS_MAX_STRLEN (1024): the installer removes or keeps each whole.
+DENIED_ENV["COR_" + "L" * 2000] = "1"
+KEPT_ENV["KEEP_" + "K" * 2000] = "kept"
 PS_MODULES = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules"
 
 
@@ -296,10 +299,26 @@ class ChildEnvironment(unittest.TestCase):
         self.assertEqual(env["VIPM_NONINTERACTIVE"], "1", where)
 
     def test_every_child_of_the_helper_gets_the_environment_without_a_denied_variable(self):
-        w = World(self)
+        # VS Code and Node are missing, so the downloaded VS Code installer and msiexec run too.
+        w = World(self, reg=registry({(64, detect.VSCODE_SYSTEM_KEY): None, (64, detect.NODE_KEY): None}),
+                  files={VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, PY, GIT})
+
+        def installs(key, values, path):
+            def install(argv):
+                w.reg.keys[(64, key)] = values
+                w.files.add(path)
+                return ok()
+            return install
+
+        w.run.rules[:0] = [(lambda a: a[0].endswith("VSCodeSetup-x64.exe"),
+                            installs(detect.VSCODE_SYSTEM_KEY, {"InstallLocation": CODE_DIR, "DisplayVersion": "1.150.0"}, CODE)),
+                           (has("/i"), installs(detect.NODE_KEY, {"InstallPath": "C:\\Program Files\\nodejs\\"}, NODE))]
         w.m.environ.update(DENIED_ENV, **KEPT_ENV)
-        w.setup()
-        self.assertLessEqual({VIPM, CLI, NODE, PY, GIT}, {c[0][0] for c in w.run.calls})
+        code, log = w.setup()
+        self.assertEqual(code, 0, log)
+        programs = {c[0][0] for c in w.run.calls}
+        self.assertLessEqual({VIPM, CLI, NODE, PY, GIT, FOLDERS["System"] + "\\msiexec.exe"}, programs)
+        self.assertTrue(any(p.endswith("VSCodeSetup-x64.exe") for p in programs), programs)
         for argv, _, env in w.run.calls:
             self.assert_clean(env, argv)
             self.assertNotIn("PSModulePath", env, argv)
@@ -347,6 +366,8 @@ class ChildEnvironment(unittest.TestCase):
         nsi = (PKG / "nsis" / "filing.nsi").read_text(encoding="utf-8")
         self.assertIn('!include "environment.nsh"', nsi)
         self.assertLess(nsi.index("Call CleanEnvironment"), nsi.index("nsExec::"))
+        # A name the installer could not copy, and so could not remove, stops it before its first child.
+        self.assertRegex(nsi, r"Call CleanEnvironment\r?\n\s+\$\{If\} \$\{Errors\}\r?\n\s+DetailPrint [^\r\n]+\r?\n\s+SetErrorLevel 5\r?\n\s+Abort ")
 
     @unittest.skipUnless(_makensis(), "needs Windows and makensis")
     def test_the_installer_s_children_inherit_the_cleaned_environment(self):
