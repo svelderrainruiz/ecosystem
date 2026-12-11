@@ -1385,6 +1385,16 @@ class Cli(unittest.TestCase):
             self.assertEqual(out.getvalue(), "", argv)
         self.assertFalse(w.data.exists())
 
+    def test_a_32_bit_python_still_validates_a_file(self):
+        # validate reads only the file it is given, not the registry or Program Files, so it runs before the 64-bit check.
+        with tempfile.TemporaryDirectory() as d:
+            good = Path(d) / "inventory.cdx.json"
+            good.write_text(sbom.dumps(sbom.build_inventory([], [], "0.1.0")), encoding="utf-8")
+            with mock.patch.object(cli, "struct", mock.Mock(calcsize={"P": 4}.__getitem__)), \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(cli.main(["validate", str(good)]), 0)
+            self.assertEqual(err.getvalue(), "")
+
     def test_malformed_pins_are_bad_input_not_a_traceback(self):
         good = json.loads((PKG / "pins.json").read_text(encoding="utf-8"))
         shapes = {"top level is a list": [], "a section is a list": dict(good, vipm=[]),

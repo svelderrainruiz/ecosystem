@@ -6,11 +6,11 @@ Python is bootstrapped by the NSIS kit before this helper runs. NI products are 
 nor checked: VS Code extensions are per user, and this helper runs elevated (it would land in the administrator's profile).
 Without VIPM Pro, without LabVIEW or without a passing probe, the receipt says so and the kit still writes all three files. LBA after
 3.1.0 reads the receipt whenever it uses the kit's files and refuses filing unless every prerequisite is met
-(labview-benchmark-actor#259), and for copies it takes from filing.json also unless the receipt says this run wrote it
-(labview-benchmark-actor#263). With copies listed in its machineSbomCopies setting and no inventory here, it uses none of the kit's
-files and reads no receipt; earlier LBA versions check only the VIPM edition they read themselves. When no plugins
-copy is ready, filing.json is neither written nor replaced (LBA rejects an empty list): an
-existing one is left as it is and the receipt says why. The kit never writes LBA's machine.cdx.json nor VS Code user settings.
+(labview-benchmark-actor#259), and for copies it takes from filing.json also unless the receipt says filing.json is current (this run
+wrote it or found it unchanged; labview-benchmark-actor#263). With copies listed in its machineSbomCopies setting and no inventory
+here, it uses none of the kit's files and reads no receipt; earlier LBA versions check only the VIPM edition they read themselves.
+When no plugins copy is ready, filing.json is neither written nor replaced (LBA rejects an empty list): an existing one is left as
+it is and the receipt says why. The kit never writes LBA's machine.cdx.json nor VS Code user settings.
 
 Exit codes: 0 when every step is ready (the refusal path included); 3 when a step failed (the receipt and inventory are still
 written), when the helper refused to write (a folder that is not admin-only, an inventory that fails its check) or when a file could
