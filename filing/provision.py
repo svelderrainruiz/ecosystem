@@ -250,6 +250,21 @@ def _is_link(st):
     return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & _REPARSE)
 
 
+def _entry(path):
+    """What is at path, read without following anything: None when nothing is, "folder" for a real folder, otherwise the reason it
+    is not one: reparse-point (a symbolic link, junction or other reparse point, whatever it points to), not-a-folder (a file) or
+    unreadable."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return "unreadable"
+    if _is_link(st):
+        return "reparse-point"
+    return "folder" if stat.S_ISDIR(st.st_mode) else "not-a-folder"
+
+
 def remove_tree_nofollow(path):
     """Delete the folder path and everything below it without ever following a link: None when done, otherwise a reason code
     (reparse-point when path or anything below it is a symbolic link, junction or other reparse point, so nothing is deleted;
@@ -470,15 +485,16 @@ def _existing_copy(m, git, copy, path, env):
     # The helper runs elevated: Git config and hooks in a copy a standard user could have planted or changed would run as
     # administrator, so an existing copy is used only when its metadata is its own .git folder (not a .git file or a commondir
     # pointing elsewhere) and the whole copy, worktree and .git, is admin-only (safe.directory below relies on this). A tracked
-    # file a user can still write would let the accepted pinned build change afterwards.
+    # file a user can still write would let the accepted pinned build change afterwards. The trust check comes before any lookup
+    # below the copy: until it passes, a link there could make a lookup reach a folder or host outside the secured root.
+    problem = _trust(m, path, recursive=True)
+    if problem:
+        return {"state": "failed", "reason": f"untrusted-{problem}"}
     dot_git = os.path.join(path, ".git")
     if not m.isdir(dot_git):
         return {"state": "failed", "reason": "untrusted-indirect-git" if m.isfile(dot_git) else "not-a-copy"}
     if m.isfile(os.path.join(dot_git, "commondir")):
         return {"state": "failed", "reason": "untrusted-indirect-git"}
-    problem = _trust(m, path, recursive=True)
-    if problem:
-        return {"state": "failed", "reason": f"untrusted-{problem}"}
     r = _git(m, git, path, ["remote", "get-url", "origin"], env)
     if not r.ok:
         return {"state": "failed", "reason": "not-a-copy"}
@@ -511,7 +527,12 @@ def ensure_copy(m, git, copy, path, env):
     """Clone or move one plugins copy to its pinned commit (detached). A copy with local changes or another origin is left alone."""
     if not git:
         return {"state": "skipped", "reason": "git-missing"}
-    action = _existing_copy(m, git, copy, path, env) if m.isdir(path) else "clone"
+    # A link or junction at the copy's path is refused without being followed, not even by the trust check, whose script would
+    # look at its target first; a file there is not a copy.
+    kind = _entry(path)
+    if kind not in (None, "folder"):
+        return {"state": "failed", "reason": "not-a-copy" if kind == "not-a-folder" else f"untrusted-{kind}"}
+    action = _existing_copy(m, git, copy, path, env) if kind else "clone"
     if isinstance(action, dict):
         return action
     if action == "clone":
@@ -594,11 +615,13 @@ def setup(m, pins, program_data, kit_version=__version__, kit_exe=None, log=prin
         log(f"refusing to run: the ProgramData folder could not be made admin-only ({problem}); nothing was written")
         return EXIT_STEP_FAILED
     os.makedirs(program_data, exist_ok=True)
-    # downloads is not looked at here: os.path.isdir would follow a link planted in its place before it is refused (to a share, an
-    # elevated network connection). secure_dir below refuses a link there without following it.
+    # downloads is checked only by secure_dir below, which refuses a file, a link or a folder that is not admin-only there without
+    # following a link (to a share, that would be an elevated network connection).
     for sub in ("receipts", "sbom", "plugins"):
+        # A file or a link there (dangling or not) stops the run too: only a real folder is checked and used.
         folder = os.path.join(program_data, sub)
-        problem = _trust(m, folder) if os.path.isdir(folder) else None
+        kind = _entry(folder)
+        problem = _trust(m, folder) if kind == "folder" else kind
         if problem:
             log(f"refusing to run: {sub} is not admin-only ({problem}); nothing was written")
             return EXIT_STEP_FAILED

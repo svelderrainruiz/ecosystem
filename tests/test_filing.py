@@ -1217,6 +1217,66 @@ class Setup(unittest.TestCase):
         self.assertEqual({c["reason"] for c in w.read("receipts/detection.json")["pluginsCopies"]}, {"untrusted-indirect-git"})
         self.assertFalse([c[0] for c in w.run.calls[first:] if c[0][0] == GIT and "--version" not in c[0]])
 
+    def record_lookups(self, w):
+        events = []
+        trust, isdir, isfile = w.m.trust, w.m.isdir, w.m.isfile
+        w.m.trust = lambda run, path, *a: events.append(("trust", path)) or trust(run, path, *a)
+        w.m.isdir = lambda path: events.append(("look", path)) or isdir(path)
+        w.m.isfile = lambda path: events.append(("look", path)) or isfile(path)
+        return events
+
+    def test_a_link_at_a_copy_s_path_is_refused_without_anything_behind_it_being_looked_at(self):
+        w = World(self)
+        name = PINS["pluginsCopies"][0]["name"]
+        outside = w.root / "outside"
+        (outside / ".git").mkdir(parents=True)
+        (outside / ".git" / "commondir").write_text("C:\\Users\\Public\\evil\n", encoding="utf-8")
+        (outside / ".git" / "index").write_bytes(b"DIRC")
+        (w.data / "plugins").mkdir(parents=True)
+        copy = w.data / "plugins" / name
+        _link_folder(outside, copy)
+        events = self.record_lookups(w)
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED, log)
+        copies = {c["name"]: c for c in w.read("receipts/detection.json")["pluginsCopies"]}
+        self.assertEqual(copies[name]["reason"], "untrusted-reparse-point")
+        self.assertFalse([e for e in events if e[1] == str(copy) or e[1].startswith(str(copy) + os.sep)], events)
+        self.assertFalse([c[0] for c in w.run.calls if c[0][0] == GIT and any(name in a for a in c[0])])
+        self.assertEqual(sorted(p.relative_to(outside).as_posix() for p in outside.rglob("*")),
+                         [".git", ".git/commondir", ".git/index"])
+
+    def test_an_existing_copy_is_trusted_before_anything_below_it_is_looked_at(self):
+        w = World(self)
+        w.setup()
+        events = self.record_lookups(w)
+        w.setup()
+        for copy in PINS["pluginsCopies"]:
+            path = str(w.data / "plugins" / copy["name"])
+            mine = [e for e in events if e[1] == path or e[1].startswith(path + os.sep)]
+            self.assertEqual(mine[0], ("trust", path), mine)
+            self.assertIn(("look", os.path.join(path, ".git")), mine)
+
+    def test_a_file_or_a_link_in_place_of_a_kit_folder_stops_the_run_with_its_reason(self):
+        # downloads is checked only by secure_dir: test_a_downloads_folder_that_cannot_be_made_admin_only_stops_the_run_before_anything_is_downloaded.
+        for sub in ("receipts", "sbom", "plugins"):
+            w = World(self)
+            w.data.mkdir(parents=True)
+            (w.data / sub).write_bytes(b"")
+            code, log = w.setup()
+            self.assertEqual(code, provision.EXIT_STEP_FAILED, (sub, log))
+            self.assertIn(f"refusing to run: {sub} is not admin-only (not-a-folder); nothing was written", log)
+            self.assertEqual((w.snapshot(), w.fetched), ({}, []), sub)
+        w = World(self)
+        gone = w.root / "gone"
+        gone.mkdir()
+        w.data.mkdir(parents=True)
+        _link_folder(gone, w.data / "plugins")
+        gone.rmdir()
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED, log)
+        self.assertIn("refusing to run: plugins is not admin-only (reparse-point); nothing was written", log)
+        self.assertNotIn(str(w.data / "plugins"), [p for p, _ in getattr(w, "trust_checks", [])])
+
     def test_the_programdata_folder_is_made_admin_only_and_an_untrusted_subfolder_stops_the_run(self):
         w = World(self)
         self.assertEqual(w.setup()[0], 0)
@@ -1898,7 +1958,7 @@ class AdminOnly(unittest.TestCase):
     def test_a_programdata_base_the_user_owns_is_refused_before_anything_is_created(self):
         with tempfile.TemporaryDirectory() as base:
             target = os.path.join(base, "VITechnologies", "ecosystem")
-            self.assertEqual(acl.secure_dir(run_bounded, target, folders=dict(detect.known_folders(), ProgramData=base)), "base")
+            self.assertEqual(acl.secure_dir(run_bounded, target, folders=dict(detect.known_folders(), ProgramData=base)), "base-owner")
             self.assertEqual(os.listdir(base), [])
 
     @unittest.skipUnless(os.name == "nt" and not _elevated(), "a standard user's run under the real %ProgramData%")

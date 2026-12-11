@@ -79,7 +79,9 @@ try {
     $baseInfo = New-Object IO.DirectoryInfo $base
     # The base gets the intermediate folders' check before anything is created below it: an owner or a replace right outside
     # Administrators, SYSTEM and TrustedInstaller would let that account swap the child the kit is about to secure.
-    if (-not $baseInfo.Exists -or (Get-Problem $baseInfo $replaceMask $false)) { 'refused: base'; exit 0 }
+    if (-not $baseInfo.Exists) { 'refused: base-missing'; exit 0 }
+    $problem = Get-Problem $baseInfo $replaceMask $false
+    if ($problem) { "refused: base-$problem"; exit 0 }
     # A folder the kit creates gets the allowlist in the call that creates it, so no other account can write to it, or turn it into
     # a mount point while it is empty, between its creation and its check.
     $all = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
@@ -155,7 +157,8 @@ def trust_problem(run, path, recursive=False, environ=None, folders=None):
 def secure_dir(run, path, environ=None, folders=None):
     """Create path under %ProgramData% (as Windows reports it, never the variable) if needed, each new folder with the allowlist as it
     is created, and check that every folder below %ProgramData% is admin-only (see the module docstring). None on success; otherwise a
-    reason code: outside-base, base, reparse-point, owner, writable, inherited, error or timeout."""
+    reason code: outside-base; base-missing, base-reparse-point, base-owner or base-writable (%ProgramData% itself); reparse-point,
+    owner, writable or inherited (a folder below it); error or timeout."""
     environ = dict(os.environ) if environ is None else environ
     folders = known_folders() if folders is None else folders
     last, timeout = _run_script(run, _SECURE_SCRIPT, environ, folders, FILING_ACL_BASE=folders["ProgramData"], FILING_ACL_PATH=path)
