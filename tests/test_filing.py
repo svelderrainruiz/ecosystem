@@ -461,10 +461,12 @@ class ChildEnvironment(unittest.TestCase):
                     if fault:
                         self.assertEqual(nsh.count(fault[0]), 1, fault[0])
                     Path(tmp, f"{name}.nsh").write_text(nsh.replace(*fault) if fault else nsh, encoding="utf-8")
+                    # InitPluginsDir first, as in the kit: a plugin's first load, while $PLUGINSDIR is empty, clears the error flag,
+                    # which would hide a CleanEnvironment that leaves an earlier error set.
                     Path(tmp, f"{name}.nsi").write_text(
                         f'Unicode true\nRequestExecutionLevel user\nSilentInstall silent\nOutFile "{name}.exe"\n!include "{name}.nsh"\n'
                         "Section\n" + "".join(f"  StrCpy {r} {r[1:].lower()}\n" for r in registers) +
-                        '  SetErrors\n  Push "sentinel"\n  Call CleanEnvironment\n  StrCpy $0 ok\n  IfErrors 0 +2\n    StrCpy $0 errors\n  Pop $1\n'
+                        '  InitPluginsDir\n  SetErrors\n  Push "sentinel"\n  Call CleanEnvironment\n  StrCpy $0 ok\n  IfErrors 0 +2\n    StrCpy $0 errors\n  Pop $1\n'
                         f'  FileOpen $2 "$EXEDIR\\{name}.txt" w\n  FileWrite $2 "$0|$1|{"|".join(registers)}"\n  FileClose $2\n'
                         "SectionEnd\n", encoding="utf-8")
                     subprocess.run([_makensis(), "/V1", f"{name}.nsi"], cwd=tmp, check=True, capture_output=True, timeout=120,
