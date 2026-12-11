@@ -43,6 +43,10 @@ and Node installs and the clones.
    `skipped` in the receipt).
 6. Run the kit a second time. Check that the exit code is the same and that the three files have the same bytes and the same
    modification times: the rerun is idempotent.
+7. With Git, simulate a killed checkout. In an elevated PowerShell, delete
+   `C:\ProgramData\VITechnologies\ecosystem\plugins\<copy>\.git\index` and create an empty `.git\index.lock` next to it, then run
+   the kit again. Check that the exit code is 0, that `index.lock` is gone, that the copy's `HEAD` equals its pin and that
+   `filing.json` still lists it: the copy was deleted and cloned again.
 
 ## 2. The real laptop (VIPM Pro, LabVIEW 2025 Q3 64-bit)
 

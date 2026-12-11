@@ -16,6 +16,7 @@ import http.client
 import json
 import ntpath
 import os
+import stat
 import tempfile
 import urllib.request
 from dataclasses import dataclass, field
@@ -95,6 +96,45 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+_REPARSE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+_READONLY = getattr(stat, "FILE_ATTRIBUTE_READONLY", 0x1)
+
+
+def _is_link(st):
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & _REPARSE)
+
+
+def remove_tree_nofollow(path):
+    """Delete the folder path and everything below it without ever following a link: None when done, otherwise a reason code
+    (reparse-point when path or anything below it is a symbolic link, junction or other reparse point, so nothing is deleted;
+    delete-failed when the delete itself failed, possibly part way)."""
+    try:
+        if _is_link(os.lstat(path)):
+            return "reparse-point"
+        dirs, files, todo = [path], [], [path]
+        while todo:
+            with os.scandir(todo.pop()) as it:
+                for e in it:
+                    st = e.stat(follow_symlinks=False)
+                    if _is_link(st):
+                        return "reparse-point"
+                    (dirs if stat.S_ISDIR(st.st_mode) else files).append(e.path)
+                    if stat.S_ISDIR(st.st_mode):
+                        todo.append(e.path)
+        # Git writes its objects read-only; a read-only entry is made writable before it is removed.
+        for f in files:
+            if getattr(os.lstat(f), "st_file_attributes", 0) & _READONLY:
+                os.chmod(f, stat.S_IWRITE)
+            os.remove(f)
+        for d in reversed(dirs):
+            if getattr(os.lstat(d), "st_file_attributes", 0) & _READONLY:
+                os.chmod(d, stat.S_IWRITE)
+            os.rmdir(d)
+    except OSError:
+        return "delete-failed"
+    return None
+
+
 @dataclass
 class Machine:
     """What the setup touches outside its own files; the tests replace every member."""
@@ -107,6 +147,7 @@ class Machine:
     fetch: object = fetch_pinned
     trust: object = acl.trust_problem
     secure: object = acl.secure_dir
+    remove_tree: object = remove_tree_nofollow
 
 
 def _trust(m, path, recursive=False):
@@ -186,65 +227,62 @@ def _git(m, git, path, args, env):
     return m.run([git, "-c", f"safe.directory={path}", *GIT_ISOLATION, "-C", path, *args], GIT_TIMEOUT, env=env)
 
 
+def _existing_copy(m, git, copy, path, env):
+    """Decide what to do with a folder already at a copy's path: a final step dict, "checkout" (fetched, move it to the pin) or
+    "clone" (it was an unfinished clone and is now deleted)."""
+    # The helper runs elevated: Git config and hooks in a copy a standard user could have planted or changed would run as
+    # administrator, so an existing copy is used only when its metadata is its own .git folder (not a .git file or a commondir
+    # pointing elsewhere) and the whole copy, worktree and .git, is admin-only (safe.directory below relies on this). A tracked
+    # file a user can still write would let the accepted pinned build change afterwards.
+    dot_git = os.path.join(path, ".git")
+    if not m.isdir(dot_git):
+        return {"state": "failed", "reason": "untrusted-indirect-git" if m.isfile(dot_git) else "not-a-copy"}
+    if m.isfile(os.path.join(dot_git, "commondir")):
+        return {"state": "failed", "reason": "untrusted-indirect-git"}
+    problem = _trust(m, path, recursive=True)
+    if problem:
+        return {"state": "failed", "reason": f"untrusted-{problem}"}
+    if not m.isfile(os.path.join(dot_git, "index")):
+        # No index: the kit's clone never finished its first checkout (it failed, timed out or was killed, possibly leaving
+        # .git\index.lock and part of the files). Nobody has worked in it and Git cannot repair it in place, so the admin-only copy
+        # is deleted, without following any link, and cloned again.
+        reason = m.remove_tree(path)
+        if reason or m.isdir(path):
+            return {"state": "repair-failed", "reason": reason or "delete-failed"}
+        return "clone"
+    r = _git(m, git, path, ["remote", "get-url", "origin"], env)
+    if not r.ok:
+        return {"state": "failed", "reason": "not-a-copy"}
+    if r.stdout.strip().removesuffix(".git").casefold() != copy["url"].removesuffix(".git").casefold():
+        return {"state": "failed", "reason": "other-origin"}
+    # Untracked files count as local changes too: an extra VI in the copy would otherwise be filed as the pinned commit.
+    r = _git(m, git, path, ["status", "--porcelain", "--untracked-files=all"], env)
+    if not r.ok:
+        return {"state": "failed", "reason": "status-failed"}
+    if r.stdout.strip():
+        return {"state": "failed", "reason": "local-changes"}
+    r = _git(m, git, path, ["rev-parse", "HEAD"], env)
+    if r.ok and r.stdout.strip() == copy["commit"]:
+        return {"state": "ready", "commit": copy["commit"]}
+    r = _git(m, git, path, ["fetch", "--quiet", "origin", copy["commit"]], env)
+    if not r.ok:
+        return {"state": "failed", "reason": "timeout" if r.timed_out else "fetch-failed"}
+    return "checkout"
+
+
 def ensure_copy(m, git, copy, path, env):
     """Clone or move one plugins copy to its pinned commit (detached). A copy with local changes or another origin is left alone."""
     if not git:
         return {"state": "skipped", "reason": "git-missing"}
-    if not m.isdir(path):
+    action = _existing_copy(m, git, copy, path, env) if m.isdir(path) else "clone"
+    if isinstance(action, dict):
+        return action
+    if action == "clone":
         parent = ntpath.dirname(path) if os.name == "nt" else os.path.dirname(path)
         r = m.run([git, "-c", f"safe.directory={path}", *GIT_ISOLATION, "-C", parent, "clone", "--no-checkout", "--template=",
                    copy["url"], path], GIT_TIMEOUT, env=env)
         if not r.ok:
             return {"state": "failed", "reason": "timeout" if r.timed_out else "clone-failed"}
-    else:
-        # The helper runs elevated: Git config and hooks in a copy a standard user could have planted or changed would run as
-        # administrator, so an existing copy is used only when its metadata is its own .git folder (not a .git file or a commondir
-        # pointing elsewhere) and the whole copy, worktree and .git, is admin-only (safe.directory below relies on this). A tracked
-        # file a user can still write would let the accepted pinned build change afterwards.
-        dot_git = os.path.join(path, ".git")
-        if not m.isdir(dot_git):
-            return {"state": "failed", "reason": "untrusted-indirect-git" if m.isfile(dot_git) else "not-a-copy"}
-        if m.isfile(os.path.join(dot_git, "commondir")):
-            return {"state": "failed", "reason": "untrusted-indirect-git"}
-        problem = _trust(m, path, recursive=True)
-        if problem:
-            return {"state": "failed", "reason": f"untrusted-{problem}"}
-        r = _git(m, git, path, ["remote", "get-url", "origin"], env)
-        if not r.ok:
-            return {"state": "failed", "reason": "not-a-copy"}
-        if r.stdout.strip().removesuffix(".git").casefold() != copy["url"].removesuffix(".git").casefold():
-            return {"state": "failed", "reason": "other-origin"}
-        if not m.isfile(os.path.join(path, ".git", "index")):
-            # A clone whose first checkout failed has no index, so status would list every file as a staged deletion: it is
-            # repaired by checking out the pinned commit, never taken for local changes.
-            r = _git(m, git, path, ["fetch", "--quiet", "origin", copy["commit"]], env)
-            if not r.ok:
-                return {"state": "failed", "reason": "timeout" if r.timed_out else "fetch-failed"}
-            r = _git(m, git, path, ["checkout", "--quiet", "--detach", copy["commit"]], env)
-            if not r.ok:
-                return {"state": "failed", "reason": "clone-failed"}
-            r = _git(m, git, path, ["rev-parse", "HEAD"], env)
-            if not r.ok or r.stdout.strip() != copy["commit"]:
-                return {"state": "failed", "reason": "commit-mismatch"}
-            # Files the failed checkout did not own (an extra VI) survive the repair: the copy is ready only when it is clean now.
-            r = _git(m, git, path, ["status", "--porcelain", "--untracked-files=all"], env)
-            if not r.ok:
-                return {"state": "failed", "reason": "status-failed"}
-            if r.stdout.strip():
-                return {"state": "failed", "reason": "local-changes"}
-            return {"state": "ready", "commit": copy["commit"]}
-        # Untracked files count as local changes too: an extra VI in the copy would otherwise be filed as the pinned commit.
-        r = _git(m, git, path, ["status", "--porcelain", "--untracked-files=all"], env)
-        if not r.ok:
-            return {"state": "failed", "reason": "status-failed"}
-        if r.stdout.strip():
-            return {"state": "failed", "reason": "local-changes"}
-        r = _git(m, git, path, ["rev-parse", "HEAD"], env)
-        if r.ok and r.stdout.strip() == copy["commit"]:
-            return {"state": "ready", "commit": copy["commit"]}
-        r = _git(m, git, path, ["fetch", "--quiet", "origin", copy["commit"]], env)
-        if not r.ok:
-            return {"state": "failed", "reason": "timeout" if r.timed_out else "fetch-failed"}
     r = _git(m, git, path, ["checkout", "--quiet", "--detach", copy["commit"]], env)
     if not r.ok:
         return {"state": "failed", "reason": "checkout-failed"}

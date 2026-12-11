@@ -9,6 +9,8 @@ import json
 import os
 import re
 import shutil
+import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -185,7 +187,7 @@ class World:
         return ok()
 
     def _checkout(self, argv):
-        if self.checkout_fails:
+        if self.checkout_fails or Path(self._path(argv), ".git", "index.lock").exists():
             return Result(exit_code=1)
         self.heads[self._path(argv)] = argv[-1]
         Path(self._path(argv), ".git").mkdir(exist_ok=True)
@@ -762,7 +764,7 @@ class Setup(unittest.TestCase):
         self.assertEqual(receipt["filingJson"], {"state": "not-written", "reason": "no-plugins-copy-ready"})
         self.assertEqual({c["reason"] for c in receipt["pluginsCopies"]}, {"local-changes"})
 
-    def test_a_clone_whose_checkout_failed_is_repaired_on_the_rerun(self):
+    def test_a_clone_whose_checkout_failed_is_recloned_on_the_rerun(self):
         w = World(self)
         w.checkout_fails = True
         code, _ = w.setup()
@@ -770,20 +772,60 @@ class Setup(unittest.TestCase):
         self.assertEqual({c["reason"] for c in w.read("receipts/detection.json")["pluginsCopies"]}, {"checkout-failed"})
         # Without an index, status would show every file as a staged deletion; the rerun must not read that as local changes.
         w.untracked.update(c["name"] for c in PINS["pluginsCopies"])
-        code, log = w.setup()
-        self.assertEqual(code, provision.EXIT_STEP_FAILED)
-        self.assertEqual({c["reason"] for c in w.read("receipts/detection.json")["pluginsCopies"]}, {"clone-failed"})
         w.checkout_fails = False
-        code, log = w.setup()
-        self.assertEqual(code, provision.EXIT_STEP_FAILED)
-        # The repair checked out the pin, but the untracked file survived it: still not the pinned build.
-        self.assertEqual({c["reason"] for c in w.read("receipts/detection.json")["pluginsCopies"]}, {"local-changes"})
-        w.untracked.clear()
         code, log = w.setup()
         self.assertEqual(code, 0, log)
         self.assertEqual(w.read("filing.json")["pluginsCopies"], [str(w.data / "plugins" / c["name"]) for c in PINS["pluginsCopies"]])
         for c in PINS["pluginsCopies"]:
             self.assertEqual(w.heads[str(w.data / "plugins" / c["name"])], c["commit"])
+
+    def test_a_killed_checkout_is_deleted_and_cloned_again(self):
+        # A checkout ended by the timeout (taskkill /T /F) or a crash leaves .git\index.lock, part of the files and no index:
+        # checking out in place would fail on every rerun.
+        w = World(self)
+        for c in PINS["pluginsCopies"]:
+            copy = w.data / "plugins" / c["name"]
+            (copy / ".git" / "objects").mkdir(parents=True)
+            (copy / ".git" / "index.lock").write_bytes(b"")
+            (copy / ".git" / "objects" / "pack.idx").write_bytes(b"x")
+            os.chmod(copy / ".git" / "objects" / "pack.idx", stat.S_IREAD)
+            (copy / "partial.vi").write_bytes(b"half")
+        w.untracked.update(c["name"] for c in PINS["pluginsCopies"])
+        code, log = w.setup()
+        self.assertEqual(code, 0, log)
+        clones = [c[0][-1] for c in w.run.calls if "clone" in c[0]]
+        self.assertEqual(clones, [str(w.data / "plugins" / c["name"]) for c in PINS["pluginsCopies"]])
+        for c in PINS["pluginsCopies"]:
+            copy = w.data / "plugins" / c["name"]
+            self.assertEqual(w.heads[str(copy)], c["commit"])
+            self.assertFalse((copy / "partial.vi").exists())
+            self.assertFalse((copy / ".git" / "index.lock").exists())
+        self.assertEqual(w.read("filing.json")["pluginsCopies"], clones)
+        self.assertEqual({c["state"] for c in w.read("receipts/detection.json")["pluginsCopies"]}, {"ready"})
+
+    def test_a_copy_that_cannot_be_deleted_is_repair_failed_and_not_filed(self):
+        w = World(self)
+        broken, good = PINS["pluginsCopies"]
+        (w.data / "plugins" / broken["name"] / ".git").mkdir(parents=True)
+        (w.data / "plugins" / broken["name"] / ".git" / "index.lock").write_bytes(b"")
+        w.m.remove_tree = lambda path: "delete-failed"
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED, log)
+        copies = {c["name"]: c for c in w.read("receipts/detection.json")["pluginsCopies"]}
+        self.assertEqual((copies[broken["name"]]["state"], copies[broken["name"]]["reason"]), ("repair-failed", "delete-failed"))
+        self.assertEqual(copies[good["name"]]["state"], "ready")
+        self.assertEqual(w.read("filing.json")["pluginsCopies"], [str(w.data / "plugins" / good["name"])])
+        self.assertFalse([c for c in w.run.calls if "clone" in c[0] and c[0][-1].endswith(broken["name"])])
+
+    def test_an_untrusted_index_less_copy_is_not_deleted(self):
+        w = World(self)
+        name = PINS["pluginsCopies"][0]["name"]
+        (w.data / "plugins" / name / ".git").mkdir(parents=True)
+        w.untrusted[name] = "owner"
+        w.m.remove_tree = lambda path: self.fail("an untrusted copy was deleted")
+        w.setup()
+        copies = {c["name"]: c for c in w.read("receipts/detection.json")["pluginsCopies"]}
+        self.assertEqual(copies[name]["reason"], "untrusted-owner")
 
     def test_git_never_prompts_and_takes_no_outside_configuration(self):
         w = World(self)
@@ -800,6 +842,41 @@ class Setup(unittest.TestCase):
             self.assertEqual(argv[3:7], ["-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false"])
         clone = next(c[0] for c in calls if "clone" in c[0])
         self.assertIn("--template=", clone)
+
+
+class RemoveTree(unittest.TestCase):
+    """INST-REQ-116: the repair deletes an index-less copy without ever following a link."""
+
+    def test_a_tree_with_read_only_files_is_deleted(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d, "copy")
+            (root / ".git" / "objects").mkdir(parents=True)
+            (root / ".git" / "objects" / "pack").write_bytes(b"x")
+            os.chmod(root / ".git" / "objects" / "pack", stat.S_IREAD)
+            self.assertIsNone(provision.remove_tree_nofollow(str(root)))
+            self.assertFalse(root.exists())
+
+    @unittest.skipUnless(os.name == "nt", "directory junctions are Windows only")
+    def test_a_junction_anywhere_stops_the_delete_before_anything_is_removed(self):
+        with tempfile.TemporaryDirectory() as d:
+            outside = Path(d, "outside")
+            outside.mkdir()
+            (outside / "keep.txt").write_bytes(b"keep")
+            root = Path(d, "copy")
+            (root / "sub").mkdir(parents=True)
+            (root / "a.vi").write_bytes(b"a")
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(root / "sub" / "link"), str(outside)], check=True,
+                           stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+            self.assertEqual(provision.remove_tree_nofollow(str(root)), "reparse-point")
+            self.assertTrue((root / "a.vi").exists())
+            self.assertTrue((outside / "keep.txt").exists())
+            link = Path(d, "link-root")
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(outside)], check=True,
+                           stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+            self.assertEqual(provision.remove_tree_nofollow(str(link)), "reparse-point")
+            self.assertTrue((outside / "keep.txt").exists())
+            os.rmdir(root / "sub" / "link")
+            os.rmdir(link)
 
 
 class FetchPinned(unittest.TestCase):
