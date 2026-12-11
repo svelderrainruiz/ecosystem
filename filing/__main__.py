@@ -34,6 +34,9 @@ def main(argv=None, machine=None):
         try:
             with open(args.file, encoding="utf-8") as f:
                 doc = json.load(f)
+        except RecursionError:
+            print(f"{args.file}: nested too deeply to read", file=sys.stderr)
+            return provision.EXIT_USAGE
         except (OSError, ValueError) as e:
             print(f"{args.file}: {e}", file=sys.stderr)
             return provision.EXIT_USAGE
