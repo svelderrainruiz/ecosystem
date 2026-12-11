@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -352,6 +353,54 @@ class VipmDetection(unittest.TestCase):
         self.assertIsNone(detect.account_name("S-1-5-21-1-2-3-424242"))
         self.assertIsNone(detect.account_name("not a SID"))
 
+    def test_the_account_name_lookup_frees_the_sid_once_and_retries_a_short_buffer_once(self):
+        """#131: account_name with fake advapi32 and kernel32, on any OS. The SID ConvertStringSidToSidW allocates is freed exactly once
+        whatever LookupAccountSidW does, and ERROR_INSUFFICIENT_BUFFER (122) retries once with the sizes the lookup reported."""
+        def fake(steps, converts=True):
+            seen, error = {"lookups": [], "freed": []}, [0]
+
+            def convert(sid, out):
+                if converts:
+                    out._obj.value = 4242
+                return converts
+
+            def lookup(system, psid, name, name_len, domain, domain_len, use):
+                seen["lookups"].append((len(name), len(domain)))
+                step = steps.pop(0)
+                if isinstance(step, Exception):
+                    raise step
+                if isinstance(step, str):
+                    name.value = step
+                    return True
+                error[0], needed = step
+                name_len._obj.value = domain_len._obj.value = needed
+                return False
+
+            def free(p):
+                seen["freed"].append(p.value)
+            dll = types.SimpleNamespace(ConvertStringSidToSidW=convert, LookupAccountSidW=lookup, LocalFree=free)
+            return (dll, dll, lambda: error[0]), seen
+        sid = "S-1-5-21-1-2-3-1001"
+        for steps, want, lookups in (
+            (["kwong"], "kwong", [(257, 257)]),
+            ([(1332, 0)], None, [(257, 257)]),
+            ([(122, 300), "kwong"], "kwong", [(257, 257), (301, 301)]),
+            ([(122, 300), (122, 400)], None, [(257, 257), (301, 301)]),
+            ([(122, 300), (1332, 0)], None, [(257, 257), (301, 301)]),
+            ([""], None, [(257, 257)]),
+        ):
+            winapi, seen = fake(list(steps))
+            self.assertEqual(detect.account_name(sid, winapi), want, steps)
+            self.assertEqual(seen, {"lookups": lookups, "freed": [4242]}, steps)
+        winapi, seen = fake([OSError("the lookup raised")])
+        with self.assertRaisesRegex(OSError, "the lookup raised"):
+            detect.account_name(sid, winapi)
+        self.assertEqual(seen["freed"], [4242])
+        for bad_sid, converts in ((sid, False), (1001, True)):
+            winapi, seen = fake(["kwong"], converts)
+            self.assertIsNone(detect.account_name(bad_sid, winapi))
+            self.assertEqual(seen, {"lookups": [], "freed": []})
+
 
 class LabviewDetection(unittest.TestCase):
     """INST-REQ-111, 112: LabVIEW 2025 Q3 64-bit from the registry; activation only from the 20+22=42 probe."""
@@ -519,6 +568,31 @@ class Inventory(unittest.TestCase):
         self.assertIn(("Tool for [redacted]", "", "[redacted], [redacted] and [redacted]"), sbom.installed_programs(reg, r))
         self.assertEqual(r("j or doe"), "j or doe")
         self.assertEqual(r.inventory_leaks(sbom.build_inventory([], [("Tool for kwong", "1", "")], "0.1.0")), ["Tool for kwong"])
+
+    def test_a_local_administrator_s_elevation_leaves_the_pc_s_domain_suffix_to_the_sid_lookup(self):
+        """#131: elevated by a local administrator on a domain-joined PC, USERDOMAIN is the computer name, so kwong.CONTOSO keeps its
+        suffix and the bare name comes only from the SID lookup."""
+        reg = registry({(64, f"{PROFILES}\\S-1-5-21-9-1101"): {"ProfileImagePath": "C:\\Users\\kwong.CONTOSO"}})
+        env = dict(ENV, USERDOMAIN="LAB-PC7", COMPUTERNAME="LAB-PC7")
+        self.assertNotIn("kwong", sbom.user_names(reg, env, lambda sid: None))
+        self.assertIn("kwong", sbom.user_names(reg, env, {"S-1-5-21-9-1101": "kwong"}.get))
+        self.assertIn("kwong", sbom.user_names(reg, dict(env, USERDOMAIN="CONTOSO")))
+
+    def test_a_short_bare_name_is_redacted_inside_installed_program_names_on_the_safe_side(self):
+        """#131: profiles git.000 and labview.000 make git and labview account names, so they are redacted in the inventory's program
+        names and publishers, as a folder named git always was; the kit's own values are unchanged."""
+        reg = registry({
+            (64, f"{PROFILES}\\S-1-5-21-1-1301"): {"ProfileImagePath": "C:\\Users\\git.000"},
+            (64, f"{PROFILES}\\S-1-5-21-1-1302"): {"ProfileImagePath": "C:\\Users\\labview.000"},
+            (64, f"{UNINSTALL}\\Git_is1"): {"DisplayName": "Git", "DisplayVersion": "2.47.1", "Publisher": "The Git Development Community"},
+            (64, f"{UNINSTALL}\\LV"): {"DisplayName": "NI LabVIEW 2025 Q3 (64-bit)", "DisplayVersion": "25.3", "Publisher": "NI"},
+        })
+        r = sbom.Redactor.for_machine(reg, ENV)
+        programs = sbom.installed_programs(reg, r)
+        self.assertIn(("[redacted]", "2.47.1", "The [redacted] Development Community"), programs)
+        self.assertIn(("NI [redacted] 2025 Q3 (64-bit)", "25.3", "NI"), programs)
+        receipt = {"capabilities": {"refusalReasons": ["labview-absent"]}, "labview": {"target": PINS["labview"]["label"]}}
+        self.assertEqual(r.deep(receipt), receipt)
 
     def test_the_account_name_windows_records_for_a_profile_sid_is_redacted(self):
         """#121: a renamed account keeps its old folder; the account name comes from the SID. A SID Windows cannot map adds none."""
