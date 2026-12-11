@@ -30,9 +30,11 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
      install would land in the administrator's profile. The receipt records `extension` as `skipped`. Each user installs LBA from
      their own VS Code session: `code --install-extension svelderrainruiz.labview-benchmark-actor`, or the Extensions view.
    - **Downloads.** Every download is pinned in [pins.json](pins.json) by https URL, size and sha256. The kit deletes a download
-     that does not match its pin and does not run it.
+     that does not match its pin and does not run it. Each download, all its attempts together, gets at most 30 minutes, however
+     slowly the data arrives (a 2-minute limit per read alone would let a server that sends a byte now and then hold the kit). Past
+     that the step fails with `download-timeout`. Connecting and the response headers are bounded per read only.
    - **Python.** Before the helper runs, the NSIS kit installs the pinned Python 3.14 for all users when the machine has none. The
-     script is [nsis/bootstrap-python.ps1](nsis/bootstrap-python.ps1). It does not add Python to PATH. The Python installer gets at most 30 minutes; after that the script ends its process tree and exits 44, and the kit stops.
+     script is [nsis/bootstrap-python.ps1](nsis/bootstrap-python.ps1). It does not add Python to PATH. The download gets at most 30 minutes in all (exit 41 past that), headers and every read included. The Python installer gets at most 30 minutes; after that the script ends its process tree and exits 44, and the kit stops.
 3. **Clone the plugins copies.** The kit clones the labview-icon-editor (IE) and actor-framework (AF) copies to
    `%ProgramData%\VITechnologies\ecosystem\plugins\<name>`. Each copy is checked out detached at its pinned commit.
    - The helper runs elevated, so it first walks the folder chain from `%ProgramData%` down to `VITechnologies\ecosystem`, refusing to run if any folder on it is a reparse point, is not owned by Administrators, SYSTEM or TrustedInstaller, or lets another account replace a folder below it; it then replaces the root folder's access list with a protected allowlist (owner Administrators; Administrators and SYSTEM full control, Users read and execute, inherited by everything below) and checks the result, so no earlier grant survives. It runs Git on an existing copy only when its metadata is its own `.git` folder (a `.git` file or a `.git\commondir` pointing elsewhere is refused as `untrusted-indirect-git`) and the whole copy, every worktree file and `.git` included, is owned by Administrators, SYSTEM or TrustedInstaller, grants no other account write access and holds no reparse point; otherwise the copy is left alone and not listed (`untrusted-owner`, `untrusted-writable` and so on). Every Git call runs without inherited `GIT_*` variables, without user (global) configuration, with no hooks or fsmonitor and, for the clone, no template. A copy with no index (a clone whose first checkout failed, timed out or was killed, possibly leaving `.git\index.lock` and part of the files) is deleted and cloned again only after its origin matches the pinned repository and it passes the same admin-only check; deletion never follows any link (a reparse point anywhere stops it). An index-less copy with another or no origin is left untouched. If deletion fails, the copy is `repair-failed` and is not listed. If the `receipts`, `sbom` or `plugins` folder is not admin-only, the run stops before writing anything.
@@ -75,9 +77,9 @@ Without VIPM Pro, or without LabVIEW 2025 Q3 64-bit:
 | Code | Meaning |
 |------|---------|
 | 0 | Every step is ready. This includes the refusal path. |
-| 3 | A step failed: a download, an install or a copy. The receipt and inventory are still written, and `filing.json` too unless no copy is ready. Run the kit again to repair. |
+| 3 | A step failed: a download, an install or a copy. The receipt and inventory are still written, and `filing.json` too unless no copy is ready. Also 3 when the helper refused to write (a folder that is not admin-only, an inventory that fails its check) or a file could not be written: the log names each file written, and the receipt is written last, so an old receipt is never left beside new files it does not describe. Run the kit again to repair. |
 | 4 | The NSIS kit could not install Python 3.14. Nothing was written. |
-| 2 | Bad input: the pins or the arguments. |
+| 2 | Bad input: the pins (a missing key or a wrong shape) or the arguments. |
 
 ## Build, check and run by hand
 

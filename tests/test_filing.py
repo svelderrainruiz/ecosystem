@@ -655,6 +655,15 @@ class Setup(unittest.TestCase):
         self.assertIn("failed steps: node", log)
         self.assertTrue((w.data / "sbom" / "inventory.cdx.json").is_file())
 
+    def test_a_file_that_cannot_be_written_ends_with_exit_3_and_no_new_receipt(self):
+        w = World(self)
+        (w.data / "filing.json").mkdir(parents=True)
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED, log)
+        self.assertIn("wrote: sbom\\inventory.cdx.json", log)
+        self.assertIn("could not write filing.json", log)
+        self.assertFalse((w.data / "receipts" / "detection.json").exists())
+
     def test_a_copy_with_local_changes_is_left_alone_and_not_listed(self):
         w = World(self)
         w.setup()
@@ -946,6 +955,8 @@ class FetchPinned(unittest.TestCase):
             def read(self, n=-1):
                 raise http.client.IncompleteRead(b"x" * 10, 990)
 
+            read1 = read
+
         class Flaky:
             calls = 0
 
@@ -961,6 +972,32 @@ class FetchPinned(unittest.TestCase):
                 provision.fetch_pinned(pin, dest, type("Always", (), {"open": lambda self, url, timeout: Truncated()})())
             self.assertEqual(str(e.exception), "download-failed")
             self.assertFalse(os.path.exists(dest))
+
+    def test_a_dripping_body_is_ended_at_the_deadline_and_cleaned_up(self):
+        # Every read returns one byte well inside the socket timeout, so only a wall-clock deadline ends it.
+        pin = {"url": "https://example.invalid/f", "size": 10 ** 9, "sha256": "0" * 64}
+        now = [0.0]
+
+        class Drip(io.BytesIO):
+            def read1(self, n=-1):
+                now[0] += 1.0
+                return b"x"
+
+        class Opener:
+            timeouts = []
+
+            def open(self, url, timeout):
+                Opener.timeouts.append(timeout)
+                return Drip()
+
+        with tempfile.TemporaryDirectory() as d:
+            dest = os.path.join(d, "f")
+            with self.assertRaises(provision.FetchError) as e:
+                provision.fetch_pinned(pin, dest, Opener(), deadline=30, clock=lambda: now[0])
+            self.assertEqual(str(e.exception), "download-timeout")
+            self.assertFalse(os.path.exists(dest))
+            self.assertEqual(Opener.timeouts, [min(provision.READ_TIMEOUT, 30)])
+            self.assertEqual(now[0], 30.0)
 
 
 class Pins(unittest.TestCase):
@@ -1064,6 +1101,20 @@ class Cli(unittest.TestCase):
             code = cli.main(["setup", "--program-data", str(w.data), "--work", str(w.work)], machine=w.m)
         self.assertEqual(code, 0)
         self.assertTrue((w.data / "filing.json").is_file())
+
+    def test_malformed_pins_are_bad_input_not_a_traceback(self):
+        good = json.loads((PKG / "pins.json").read_text(encoding="utf-8"))
+        shapes = {"top level is a list": [], "a section is a list": dict(good, vipm=[]),
+                  "a copy is a string": dict(good, pluginsCopies=["labview-icon-editor"]),
+                  "a download has no size": dict(good, node={k: v for k, v in good["node"].items() if k != "size"})}
+        with tempfile.TemporaryDirectory() as d:
+            for name, doc in shapes.items():
+                pins = Path(d) / "pins.json"
+                pins.write_text(json.dumps(doc), encoding="utf-8")
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    code = cli.main(["detect", "--pins", str(pins)], machine=World(self).m)
+                self.assertEqual(code, provision.EXIT_USAGE, name)
+                self.assertIn("pins:", err.getvalue(), name)
 
 
 if __name__ == "__main__":

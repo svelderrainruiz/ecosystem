@@ -121,7 +121,7 @@ Section "Install"
   ${If} $0 == 0
     DetailPrint "Filing setup complete. The receipt says whether filing is possible on this machine."
   ${ElseIf} $0 == 3
-    DetailPrint "Some steps failed (see above and receipts\detection.json); the files were written. Run the kit again to repair."
+    DetailPrint "Some steps failed, or the helper refused to write; the lines above name each file it wrote and why. Run the kit again to repair."
     SetErrorLevel 3
   ${Else}
     DetailPrint "The filing helper ended with $0."

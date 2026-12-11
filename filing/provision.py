@@ -8,8 +8,9 @@ Without VIPM Pro or without LabVIEW the receipt says so and the kit still writes
 and refuses filing. When no plugins copy is ready, filing.json is neither written nor replaced (LBA rejects an empty list): an
 existing one is left as it is and the receipt says why. The kit never writes LBA's machine.cdx.json nor VS Code user settings.
 
-Exit codes: 0 when every step is ready (the refusal path included), 3 when a step failed (the receipt and inventory are still
-written), 2 for bad input (pins or arguments).
+Exit codes: 0 when every step is ready (the refusal path included); 3 when a step failed (the receipt and inventory are still
+written), when the helper refused to write (a folder that is not admin-only, an inventory that fails its check) or when a file could
+not be written (the log names each file that was written); 2 for bad input (pins or arguments).
 """
 import hashlib
 import http.client
@@ -18,6 +19,7 @@ import ntpath
 import os
 import stat
 import tempfile
+import time
 import urllib.request
 from dataclasses import dataclass, field
 
@@ -30,6 +32,8 @@ GIT_TIMEOUT = 600
 EXTENSION_SKIPPED = "VS Code extensions are per user; install LBA from the user's own VS Code session"
 MSI_OK = (0, 3010)
 FETCH_ATTEMPTS = 3
+FETCH_DEADLINE = 1800
+READ_TIMEOUT = 120
 VSCODE_ARGS = ("/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES", "/MERGETASKS=!runcode")
 EXIT_OK, EXIT_USAGE, EXIT_STEP_FAILED = 0, 2, 3
 
@@ -45,18 +49,30 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def fetch_pinned(pin, dest, opener=None):
-    """Download pin['url'] to dest and keep it only if its size and sha256 match the pin."""
+def fetch_pinned(pin, dest, opener=None, deadline=FETCH_DEADLINE, clock=time.monotonic):
+    """Download pin['url'] to dest and keep it only if its size and sha256 match the pin.
+
+    All attempts together get `deadline` seconds for the body: the socket timeout bounds one read only, so a server that sends a
+    byte now and then would otherwise hold the kit forever. The clock is checked before every read, and read1 returns what one
+    receive brought instead of waiting for a whole chunk, so the bound is the deadline plus at most one READ_TIMEOUT. Connecting,
+    the TLS handshake and the response headers are bounded per receive only."""
     if not pin["url"].lower().startswith("https://"):
         raise FetchError("url-not-https")
     opener = opener or urllib.request.build_opener(_HttpsOnly)
+    end = clock() + deadline
     last = "download-failed"
     for _ in range(FETCH_ATTEMPTS):
+        left = end - clock()
+        if left <= 0:
+            raise FetchError("download-timeout")
         digest, size = hashlib.sha256(), 0
         try:
-            with opener.open(pin["url"], timeout=120) as response, open(dest, "wb") as out:
+            with opener.open(pin["url"], timeout=min(READ_TIMEOUT, left)) as response, open(dest, "wb") as out:
+                read = getattr(response, "read1", response.read)
                 while True:
-                    chunk = response.read(1 << 20)
+                    if clock() >= end:
+                        raise FetchError("download-timeout")
+                    chunk = read(1 << 20)
                     if not chunk:
                         break
                     size += len(chunk)
@@ -155,13 +171,23 @@ def _trust(m, path, recursive=False):
 
 
 def load_pins(path):
+    """Read and shape-check the pins; any malformed shape is a ValueError (exit code 2), never a traceback later on."""
     with open(path, encoding="utf-8") as f:
         pins = json.load(f)
-    if pins.get("schema") != "ecosystem-filing-pins@1":
+    if not isinstance(pins, dict) or pins.get("schema") != "ecosystem-filing-pins@1":
         raise ValueError(f"{path}: schema is not ecosystem-filing-pins@1")
     for key in ("labview", "vipm", "python", "node", "vscode", "extension", "pluginsCopies"):
         if key not in pins:
             raise ValueError(f"{path}: no {key!r}")
+        if not isinstance(pins[key], list if key == "pluginsCopies" else dict):
+            raise ValueError(f"{path}: {key!r} is not a {'list' if key == 'pluginsCopies' else 'JSON object'}")
+    for key in ("python", "node", "vscode"):
+        pin = pins[key]
+        if not (isinstance(pin.get("url"), str) and type(pin.get("size")) is int and isinstance(pin.get("sha256"), str)):
+            raise ValueError(f"{path}: {key!r} needs a url, an integer size and a sha256")
+    for copy in pins["pluginsCopies"]:
+        if not (isinstance(copy, dict) and all(isinstance(copy.get(k), str) for k in ("name", "url", "commit"))):
+            raise ValueError(f"{path}: every pluginsCopies entry needs a name, a url and a commit")
     return pins
 
 
@@ -415,13 +441,19 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
             log(f"  {e}")
         return EXIT_STEP_FAILED
 
-    files = (("receipts\\detection.json", receipt), ("filing.json", filing), ("sbom\\inventory.cdx.json", inventory))
+    # The receipt goes last: when a write fails, the receipt left on disk still describes the files beside it.
+    files = (("sbom\\inventory.cdx.json", inventory), ("filing.json", filing), ("receipts\\detection.json", receipt))
     for rel, doc in files:
         if doc is None:
             log(f"not written (no plugins copy ready; an existing file is left as it is): {rel}")
             continue
         path = os.path.join(program_data, *rel.split("\\"))
-        log(f"{'wrote' if write_if_changed(path, sbom.dumps(doc), lambda p: _trust(m, p)) else 'unchanged'}: {rel}")
+        try:
+            written = write_if_changed(path, sbom.dumps(doc), lambda p: _trust(m, p))
+        except OSError as e:
+            log(f"could not write {rel} ({e.strerror or e}); the files not named as written above are left as they were")
+            return EXIT_STEP_FAILED
+        log(f"{'wrote' if written else 'unchanged'}: {rel}")
     caps = receipt["capabilities"]
     log("filing prerequisites met" if caps["prerequisitesMet"] else f"filing will be refused: {', '.join(caps['refusalReasons'])}")
     failed = [k for k, v in steps.items() if v["state"] == "failed"]

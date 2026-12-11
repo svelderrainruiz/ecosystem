@@ -153,7 +153,7 @@ The filing kit is a separate per-machine installer in `filing/`. It prepares a P
 
 | Id | Requirement | Decision | Prio | Method | Test |
 |----|-------------|----------|------|--------|------|
-| INST-REQ-109 | The filing kit shall run every external program it calls with a time limit, with no console input and with `VIPM_NONINTERACTIVE=1` in its environment, and shall start VIPM, Git and Node only from a machine location (Program Files, or a folder an HKLM key names), never from a PATH search. | D-F3 | M | T | INST-TC-065 |
+| INST-REQ-109 | The filing kit shall run every external program it calls, and every download (all its attempts together, however slowly the data arrives), with a time limit, with no console input and with `VIPM_NONINTERACTIVE=1` in its environment, and shall start VIPM, Git and Node only from a machine location (Program Files, or a folder an HKLM key names), never from a PATH search. | D-F3 | M | T | INST-TC-065 |
 | INST-REQ-110 | The filing kit shall record VIPM as Pro only when `vipm --json about` reports the Professional edition with a valid activation code. | D-F3, D-F4 | M | T | INST-TC-066 |
 | INST-REQ-111 | The filing kit shall record LabVIEW 2025 Q3 64-bit as present only when the 64-bit registry key of LabVIEW 25.0 holds a version 25.3.x whose `LabVIEW.exe` exists. | D-F1 | M | T | INST-TC-067 |
 | INST-REQ-112 | The filing kit shall record the LabVIEW activation as proven only when the LabVIEW CLI's RunVI operation, given 20 and 22, exits 0 and prints 42 as a complete number on a line of its own (not -42, 42e3 or a 42 inside other text). | D-F3 | M | T | INST-TC-067 |
