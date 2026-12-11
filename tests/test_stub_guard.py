@@ -21,36 +21,50 @@ def _posix_guard(decorator):
     return any(ast.unparse(part) == "os.name == 'posix'" for part in parts)
 
 
-def _stub_names(body):
-    """The names assigned a value that holds a #!/ text, directly or through another such name (STUBS = {"gh": STUB_HEAD + ...})."""
-    names, assigns = set(), [node for node in body if isinstance(node, ast.Assign)]
+def _mark(node, names):
+    """What one node carries: "stub" for a #!/ text, "pwsh" for pwsh, and what a name in names that it reads carries."""
+    kinds = {"stub"} if _shebang(node) else set()
+    if (isinstance(node, ast.Constant) and node.value == "pwsh") or (isinstance(node, ast.Name) and node.id == "PWSH"):
+        kinds.add("pwsh")
+    if isinstance(node, ast.Name):
+        kinds |= names.get(node.id, set())
+    return kinds
+
+
+def _constants(body, outer=None):
+    """Each name assigned in body with what its value carries, directly or through another such name or, in a class body, a module
+    constant: STUBS = {"gh": STUB_HEAD + ...}, ARGS = [*PWSH_ARGS, "-File"], and STAND_IN = HEAD + ... in a class."""
+    assigns = [n for n in body if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None]
+    names = {}
     while True:
-        more = {t.id for node in assigns for t in node.targets if isinstance(t, ast.Name)
-                and any(_shebang(n) or (isinstance(n, ast.Name) and n.id in names) for n in ast.walk(node.value))} - names
-        if not more:
+        changed = False
+        for node in assigns:
+            known = {**(outer or {}), **names}
+            kinds = set().union(*(_mark(n, known) for n in ast.walk(node.value)))
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                if isinstance(target, ast.Name) and not kinds <= names.get(target.id, set()):
+                    names[target.id] = names.get(target.id, set()) | kinds
+                    changed = True
+        if not changed:
             return names
-        names |= more
 
 
 def stand_in_tests(source):
     """Each test, as (Class.test, guarded), that reaches both a #!/ stand-in and pwsh, through its own body, setUp, the self.
     methods and module functions it calls, the module's or its class's constants; guarded when it or its class has a POSIX guard."""
     tree = ast.parse(source)
-    module_stubs, functions = _stub_names(tree.body), {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    module_constants, functions = _constants(tree.body), {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
     found = []
     for cls in (n for n in tree.body if isinstance(n, ast.ClassDef)):
-        methods, class_stubs = {n.name: n for n in cls.body if isinstance(n, ast.FunctionDef)}, _stub_names(cls.body)
+        methods = {n.name: n for n in cls.body if isinstance(n, ast.FunctionDef)}
+        class_constants = _constants(cls.body, module_constants)
 
         def reach(fn, seen):
             kinds = set()
             for node in (n for statement in fn.body for n in ast.walk(statement)):
-                if _shebang(node) or (isinstance(node, ast.Name) and node.id in module_stubs):
-                    kinds.add("stub")
-                if (isinstance(node, ast.Constant) and node.value == "pwsh") or (isinstance(node, ast.Name) and node.id == "PWSH"):
-                    kinds.add("pwsh")
+                kinds |= _mark(node, module_constants)
                 if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "self":
-                    if node.attr in class_stubs:
-                        kinds.add("stub")
+                    kinds |= class_constants.get(node.attr, set())
                     callee = methods.get(node.attr)
                 elif isinstance(node, ast.Name):
                     callee = functions.get(node.id)
@@ -86,6 +100,8 @@ import os, unittest
 STUB = "#!/bin/sh\\nexit 0\\n"
 HEAD = "#!/bin/sh\\n"
 STUBS = {"git": HEAD + "exit 0\\n"}
+ARGS = ["pwsh", "-NoProfile"]
+RUN = [*ARGS, "-File"]
 def start(args):
     return ["pwsh", *args]
 def parse(path):
@@ -93,6 +109,8 @@ def parse(path):
 @unittest.skipUnless(PWSH, "pwsh absent")
 class Unguarded(unittest.TestCase):
     STAND_IN = "#!/bin/sh\\n"
+    DERIVED = HEAD + "exit 0\\n"
+    COMMAND = RUN + ["-Command"]
     def write(self):
         return STUB
     def test_through_helpers(self):
@@ -101,6 +119,12 @@ class Unguarded(unittest.TestCase):
         return self.STAND_IN, PWSH
     def test_through_a_derived_constant(self):
         return STUBS["git"], start([])
+    def test_through_a_pwsh_constant(self):
+        return RUN, STUB
+    def test_through_a_class_stand_in_from_a_module_constant(self):
+        return self.DERIVED, start([])
+    def test_through_a_class_pwsh_from_a_module_constant(self):
+        return self.COMMAND, STUB
     def test_pwsh_only(self):
         parse("x")
     def test_stub_only(self):
@@ -120,7 +144,9 @@ class Guarded(unittest.TestCase):
 '''
         self.assertEqual(stand_in_tests(source), [
             ("Unguarded.test_through_helpers", False), ("Unguarded.test_through_a_class_constant", False),
-            ("Unguarded.test_through_a_derived_constant", False),
+            ("Unguarded.test_through_a_derived_constant", False), ("Unguarded.test_through_a_pwsh_constant", False),
+            ("Unguarded.test_through_a_class_stand_in_from_a_module_constant", False),
+            ("Unguarded.test_through_a_class_pwsh_from_a_module_constant", False),
             ("Unguarded.test_guarded_itself", True), ("Unguarded.test_another_condition", False), ("Guarded.test_through_set_up", True)])
 
 
