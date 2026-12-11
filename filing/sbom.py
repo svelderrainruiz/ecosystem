@@ -33,13 +33,17 @@ _PROFILE_VAR = re.compile(r"(?i)%(?:userprofile|homepath|appdata|localappdata|us
 _PATH_TAIL = r"(?![^\\/\"\r\n;,|<>\s)])[^\"\r\n;,|<>]*"
 # The licence-key shape (groups of 4 to 6 capitals and digits joined by hyphens), a long token of capitals and digits (a serial number
 # or product key) and the NI serial number shape (a letter, two digits, a letter and five digits, as in M12X34567, in any case).
-_LICENCE_SHAPE = re.compile(r"\b[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}\b")
-_SERIAL_SHAPE = re.compile(r"\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{10,}\b")
-_NI_SERIAL_SHAPE = re.compile(r"(?i)\b[A-Z]\d{2}[A-Z]\d{5}\b")
+# Each shape ends where a letter or digit does not follow: a word boundary (\b) that also takes "_" for a separator, so a key in
+# LICENSE_KEY_ABCD1-EFGH2-IJKL3 or ABCD1-EFGH2-IJKL3_activation.lic is masked and the "_" and the text beyond it stay.
+_START, _END = r"(?<![^\W_])", r"(?![^\W_])"
+_LICENCE_SHAPE = re.compile(_START + r"[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}" + _END)
+_SERIAL_SHAPE = re.compile(_START + r"(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{10,}" + _END)
+_NI_SERIAL_SHAPE = re.compile(r"(?i)" + _START + r"[A-Z]\d{2}[A-Z]\d{5}" + _END)
 # The same two shapes in lower or mixed case. Such a token counts only with a digit and a letter beyond f, or (the licence shape) when it
 # holds an upper-case licence key, so the kit's own lower-case hex values (commits, sha256 digests, uuids) and plain hyphenated words
 # are kept.
-_ANY_CASE_SHAPES = (re.compile(r"(?i)\b[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}\b"), re.compile(r"(?i)\b[A-Z0-9]{10,}\b"))
+_ANY_CASE_SHAPES = (re.compile(r"(?i)" + _START + r"[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}" + _END),
+                    re.compile(r"(?i)" + _START + r"[A-Z0-9]{10,}" + _END))
 
 
 def _key_like(match):
