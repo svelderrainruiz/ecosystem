@@ -10,7 +10,8 @@ elsewhere). The clean check runs without fsmonitor, and the build refuses tracke
 (skip-worktree or assume-unchanged). These checks catch the builder's own edits, not anyone else who can write to the checkout.
 git status trusts each file's cached stat data (size and times) and reads its content only when those changed, through any clean
 filter. So a clean filter set in .git/config or .git/info/attributes can hide an edit, and so can an edit that keeps the size and
-restores the modification time where git does not also compare the change time (core.trustctime=false or core.checkStat=minimal).
+restores the modification time. On Windows, git's change time is the file's creation time, which an edit in place leaves as it is,
+so Git for Windows hides such an edit with its default settings; where any write sets the change time, it takes core.trustctime=false.
 Files git ignores are not checked: bytecode caches in __pycache__, or a file that shadows a module and is hidden by .git/info/exclude
 or by an untracked .gitignore that also ignores itself (installer/build/.gitignore holding *). And code imported from the checkout
 runs before any check. So build only from a fresh clone that no one else can write to. It uses the same pinned zip, defines, script
