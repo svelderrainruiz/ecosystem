@@ -1424,6 +1424,8 @@ class Cli(unittest.TestCase):
             ("labview.label", gone), ("labview.registryKey", gone), ("labview.probe", gone), ("labview.label", 2025),
             ("labview.versionPrefix", None), ("labview.probe", "AddTwoNumbers"), ("labview.probe.timeoutSeconds", None),
             ("labview.probe.inputs", "20 22"), ("labview.probe.inputs.0", "20"), ("labview.probe.expected", float("nan")),
+            ("vipm.timeoutSeconds", 10 ** 400), ("labview.probe.timeoutSeconds", 10 ** 400), ("labview.probe.expected", 10 ** 400),
+            ("labview.probe.inputs.1", -10 ** 400),
             ("labview.probe.portNumber", 70000), ("labview.probe.viCandidates", gone),
             ("labview.probe.viCandidates.0.base", "desktop"), ("labview.probe.viCandidates.1.path", gone),
             ("python.registryTag", gone), ("python.registryTag", 3.14),

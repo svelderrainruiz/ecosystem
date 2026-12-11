@@ -181,12 +181,20 @@ def _trust(m, path, recursive=False):
 
 # --- pins -----------------------------------------------------------------------------------------------------------------------------
 
-# Each leaf names what the value must be; JSON's NaN and Infinity, which Python's json reads, are not numbers here, and true and false
-# are not numbers either. A time limit must be positive so that every child process stays bounded (INST-REQ-109).
+def _finite(v):
+    """A number is a JSON number that is a finite float: NaN and Infinity, which Python's json reads, are not, nor is an integer too
+    large for a float (1 followed by 400 zeros), for which isfinite raises OverflowError; true and false are not numbers either."""
+    try:
+        return type(v) in (int, float) and math.isfinite(v)
+    except OverflowError:
+        return False
+
+
+# Each leaf names what the value must be. A time limit must be positive so that every child process stays bounded (INST-REQ-109).
 _KINDS = {
     "a string": lambda v: isinstance(v, str),
-    "a number": lambda v: type(v) in (int, float) and math.isfinite(v),
-    "a positive number": lambda v: type(v) in (int, float) and math.isfinite(v) and v > 0,
+    "a number": _finite,
+    "a positive number": lambda v: _finite(v) and v > 0,
     "a positive integer": lambda v: type(v) is int and v > 0,
     "a port number": lambda v: type(v) is int and 0 < v < 65536,
 }
