@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import struct
 import sys
 
 from . import __version__, provision, sbom
@@ -41,6 +42,10 @@ def main(argv=None, machine=None):
             print(f"{args.file}: {e}", file=sys.stderr)
         return 1 if errors else 0
 
+    if struct.calcsize("P") != 8:
+        # The known folders include the 64-bit Program Files, which Windows does not report to a 32-bit process.
+        print("the filing kit needs a 64-bit Python: it reads the 64-bit registry view and the 64-bit Program Files", file=sys.stderr)
+        return provision.EXIT_USAGE
     try:
         pins = provision.load_pins(args.pins)
     except (OSError, ValueError) as e:

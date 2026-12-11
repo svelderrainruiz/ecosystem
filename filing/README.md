@@ -88,7 +88,7 @@ Without VIPM Pro, without LabVIEW 2025 Q3 64-bit, or when its activation probe d
 | 0 | Every step is ready. This includes the refusal path. |
 | 3 | A step failed: a download, an install or a copy. The receipt and inventory are still written, and `filing.json` too unless no copy is ready. Also 3 when the helper refused to write (a folder that is not admin-only, an inventory that fails its check) or a file could not be written: the log names each file written, and the receipt is written last, so an old receipt is never left beside new files it does not describe. Run the kit again to repair. |
 | 4 | The NSIS kit could not install Python 3.14. Nothing was written. |
-| 2 | Bad input: the pins (a missing key or a wrong shape) or the arguments. |
+| 2 | Bad input: the pins (a missing key or a wrong shape) or the arguments. Also 2, with a message, when `python -m filing detect` or `setup` runs in a 32-bit Python: the helper needs the 64-bit registry view and the 64-bit Program Files, which Windows reports only to a 64-bit process. |
 
 ## Build, check and run by hand
 
@@ -101,9 +101,12 @@ python -m filing validate %ProgramData%\VITechnologies\ecosystem\sbom\inventory.
 
 - `python -m filing.kit build` compiles [nsis/filing.nsi](nsis/filing.nsi) with the pinned NSIS 3.10 of `installer/pins.json`. It
   builds only the checkout that holds the code you run, which must be clean, refuses when its build modules are imported from another
-  folder, passes `-NOCONFIG` so that no `nsisconf.nsh` outside the checkout is read, and names the kit folder after the commit. So
-  every build input except the pinned NSIS toolchain comes from that one commit. Unlike the Runner and concentrator kits, it has no
-  `--repo` option.
+  folder, passes `-NOCONFIG` so that no `nsisconf.nsh` outside the checkout is read, and names the kit folder after the commit. The
+  clean check runs without fsmonitor, and the build refuses a tracked file that git status does not compare (skip-worktree or
+  assume-unchanged). So every tracked build input comes from that one commit; the only other input is the pinned NSIS toolchain.
+  Files git ignores are not covered: Python reads bytecode caches from the ignored `__pycache__` folders, and the code imported from
+  the checkout runs before any check. Build only from a checkout that no one else can write to, such as a fresh clone. Unlike the
+  Runner and concentrator kits, it has no `--repo` option.
 - `python -m filing detect` prints the VIPM and LabVIEW detection. It installs and writes nothing.
 - `python -m filing validate` checks a `filing.json` or an inventory.
 - Running the kit again is the repair: it checks every step and rewrites the files from the machine as it is now.

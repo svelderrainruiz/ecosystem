@@ -6,7 +6,8 @@ SHA256SUMS line. Do not attach the receipt from a real laptop to a public issue:
 
 ## Before you start
 
-Build the kit from a clean checkout and verify it:
+Build the kit from a fresh clone that no one else can write to, and verify it (the build checks the tracked files, not the
+bytecode caches git ignores):
 
 ```
 python -m filing.kit build --out kit-filing\<12-hex commit>
