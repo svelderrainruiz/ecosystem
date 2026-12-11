@@ -80,7 +80,9 @@ class StepLogTests(unittest.TestCase):
 
     def test_licence_keys_in_any_case_are_masked_and_hex_values_kept(self):
         """#119: the filing kit's rule. A lower- or mixed-case key counts only with a digit and a letter beyond f."""
-        for key in ("abcd1-efgh2-ijkl3", "AbCd1-eFgH2-IjKl3", "ABCD-1234-EFGH-5678"):
+        # The last three hold an upper-case key beside groups in another case; no group may be left.
+        for key in ("abcd1-efgh2-ijkl3", "AbCd1-eFgH2-IjKl3", "ABCD-1234-EFGH-5678", "abcg1-ABCD-EFGH-1234", "ABCD-EFGH-1234-abcg1",
+                    "abcd-1234-ABCD-5678"):
             self.assertEqual(log.redact(f"licence {key} end"), "licence [redacted] end", key)
         for kept in ("3f1c2e9a7b5d4c6e8f0a1b2c3d4e5f6a7b8c9d0e", "6f1d3c52-9d0e-4c1b-8a51-0f0a6a2f1060", "build-tools-setup",
                      "abcd-1234-ef56"):
