@@ -36,6 +36,14 @@ _PATH_TAIL = r"(?![^\\/\"\r\n;,|<>\s)])[^\"\r\n;,|<>]*"
 _LICENCE_SHAPE = re.compile(r"\b[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}\b")
 _SERIAL_SHAPE = re.compile(r"\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{10,}\b")
 _NI_SERIAL_SHAPE = re.compile(r"(?i)\b[A-Z]\d{2}[A-Z]\d{5}\b")
+# The same two shapes in lower or mixed case. Such a token counts only with a digit and a letter beyond f, so the kit's own lower-case
+# hex values (commits, sha256 digests, uuids) and plain hyphenated words are kept.
+_ANY_CASE_SHAPES = (re.compile(r"(?i)\b[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}\b"), re.compile(r"(?i)\b[A-Z0-9]{10,}\b"))
+
+
+def _key_like(match):
+    token = match.group()
+    return REDACTED if re.search(r"\d", token) and re.search(r"(?i)[G-Z]", token) else token
 _SERIAL_VALUE_NAMES = {"serialno", "serialnumber", "serial", "productkey", "licensekey"}
 _NOT_PEOPLE = {"public", "default", "default user", "all users", "systemprofile", "localservice", "networkservice", "defaultapppool"}
 # Receipt values the kit itself writes (schema names, states, reason codes, pinned ids): user names are not looked for in them, so a
@@ -50,9 +58,15 @@ def _loose(text):
                    for part in re.split(r"(\s+|[\\/])", text) if part)
 
 
+def _outside_markers(pattern, text):
+    """text with pattern's matches replaced by the marker, but not inside a marker already there: an account or a recorded value
+    named "redacted" leaves redacted text as it is, so redacting it again changes nothing and is not taken for a leak."""
+    return REDACTED.join(pattern.sub(REDACTED, part) for part in text.split(REDACTED))
+
+
 class Redactor:
     """Removes user-profile paths (under Users and every profile folder of the machine, relocated ones included), licence-key and
-    serial shapes, the machine's recorded serial values, and the given user names (whole words, any case, any length)."""
+    serial shapes in any case, the machine's recorded serial values, and the given user names (whole words, any case, any length)."""
 
     def __init__(self, user_names=(), profile_paths=(), secrets=()):
         names = sorted({n.strip() for n in user_names if isinstance(n, str) and n.strip() and n.strip().casefold() not in _NOT_PEOPLE},
@@ -74,11 +88,12 @@ class Redactor:
         text = _PROFILE_PATH.sub(REDACTED, text)
         text = _PROFILE_VAR.sub(REDACTED, text)
         if self._secrets:
-            text = self._secrets.sub(REDACTED, text)
-        text = _LICENCE_SHAPE.sub(REDACTED, text)
-        text = _SERIAL_SHAPE.sub(REDACTED, text)
-        text = _NI_SERIAL_SHAPE.sub(REDACTED, text)
-        return self._names.sub(REDACTED, text) if names and self._names else text
+            text = _outside_markers(self._secrets, text)
+        for shape in (_LICENCE_SHAPE, _SERIAL_SHAPE, _NI_SERIAL_SHAPE):
+            text = shape.sub(REDACTED, text)
+        for shape in _ANY_CASE_SHAPES:
+            text = shape.sub(_key_like, text)
+        return _outside_markers(self._names, text) if names and self._names else text
 
     def deep(self, obj, names=True):
         """A copy of obj with every string value redacted. Keys are the kit's own and stay as they are; under KIT_OWNED_KEYS only
