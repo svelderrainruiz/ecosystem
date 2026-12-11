@@ -200,17 +200,17 @@ def _remove(path):
         pass
 
 
-def _new_folder(parent):
-    """A new, empty folder with a random name in parent, which takes parent's ACL; OSError when none can be made."""
+def _new_folder(m, parent):
+    """A new, empty folder with a random name in parent, made like the root (acl.secure_dir): the allowlist with owner Administrators
+    and inheritance off is set in the call that creates it, so it never takes the creator's default owner or permissions, which
+    happens when parent's entries do not inherit. None when none can be made."""
     join = ntpath.join if os.name == "nt" else os.path.join
     for _ in range(8):
         path = join(parent, os.urandom(8).hex())
-        try:
-            os.mkdir(path)
-        except FileExistsError:
+        if os.path.lexists(path):
             continue
-        return path
-    raise FileExistsError(parent)
+        return path if m.secure(m.run, path, m.environ, m.folders) is None else None
+    return None
 
 
 def _clear(path):
@@ -389,9 +389,8 @@ def _download_and_run(m, pin, downloads, name, argv_for, env, ok_codes=(0,)):
     """Fetch a pinned installer into a new folder of its own in the admin-only downloads folder, check it against its pin again just
     before it runs, run it silently and delete it and its folder; returns a step dict. With a folder of its own, two setup runs at
     once never remove or replace each other's installer."""
-    try:
-        folder = _new_folder(downloads)
-    except OSError:
+    folder = _new_folder(m, downloads)
+    if folder is None:
         return {"state": "failed", "reason": "download-folder-failed"}
     dest = ntpath.join(folder, name) if os.name == "nt" else os.path.join(folder, name)
     try:
@@ -602,13 +601,13 @@ def setup(m, pins, program_data, kit_version=__version__, kit_exe=None, log=prin
             log(f"refusing to run: {sub} is not admin-only ({problem}); nothing was written")
             return EXIT_STEP_FAILED
     # Installers are downloaded and run here, not in the user's temporary folder, where a process the user runs without elevation
-    # could replace one between its check and its run; a new folder inherits the root's allowlist.
+    # could replace one between its check and its run. downloads and each download's folder are made like the root, with the
+    # allowlist set as each is created: a folder made without it would take the creator's default owner and permissions whenever the
+    # root's entries do not inherit. An existing downloads must be admin-only with inheritance off; a file or a link in its place fails.
     downloads = os.path.join(program_data, "downloads")
-    try:
-        os.makedirs(downloads, exist_ok=True)
-    except OSError as e:
-        # A file or a dangling link in its place, for one.
-        log(f"refusing to run: downloads could not be made a folder ({type(e).__name__}); nothing was written")
+    problem = m.secure(m.run, downloads, m.environ, m.folders)
+    if problem:
+        log(f"refusing to run: downloads could not be made admin-only ({problem}); nothing was written")
         return EXIT_STEP_FAILED
     steps = {}
 

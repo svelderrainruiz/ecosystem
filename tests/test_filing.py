@@ -139,6 +139,16 @@ def exe(path):
     return lambda argv: argv[0] == path
 
 
+def secure_by_mkdir(run, path, environ, folders):
+    """acl.secure_dir's verdicts without Windows: it makes the folder and any missing parent, accepts one that is already a folder,
+    and refuses (error) when something else is in its place."""
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError:
+        return "error"
+    return None if os.path.isdir(path) and not os.path.islink(path) else "error"
+
+
 class World:
     """A fake machine with a real ProgramData folder. Every external program answers like the laptop's (VIPM Pro, LabVIEW active)."""
 
@@ -180,6 +190,7 @@ class World:
         self.changed = None
         self.untrusted = {}
         self.secured = []
+        self.unsecurable = {}
         self.acl_folders = []
         self.secure_ok = True
         self.checkout_fails = False
@@ -193,7 +204,11 @@ class World:
     def _secure(self, run, path, environ, folders):
         self.secured.append(path)
         self.acl_folders.append(folders)
-        return None if self.secure_ok else "owner"
+        if not self.secure_ok:
+            return "owner"
+        if Path(path).name in self.unsecurable:
+            return self.unsecurable[Path(path).name]
+        return secure_by_mkdir(run, path, environ, folders)
 
     def _path(self, argv):
         return argv[argv.index("-C") + 1]
@@ -1059,6 +1074,8 @@ class Setup(unittest.TestCase):
         self.assertEqual([f.parent for f in folders], [downloads, downloads])
         self.assertNotEqual(folders[0], folders[1])
         self.assertTrue(all(re.fullmatch(r"[0-9a-f]{16}", f.name) for f in folders), folders)
+        # Each is made like the root, with the allowlist set as it is created, never with a plain mkdir (Copilot on 7dd21a2).
+        self.assertEqual([Path(p) for p in w.secured], [w.data, downloads, *folders])
         self.assertEqual(os.listdir(downloads), [])
         self.assertEqual(w.verified, w.fetched_to)
         steps = w.read("receipts/detection.json")["steps"]
@@ -1153,7 +1170,7 @@ class Setup(unittest.TestCase):
     def test_the_programdata_folder_is_made_admin_only_and_an_untrusted_subfolder_stops_the_run(self):
         w = World(self)
         self.assertEqual(w.setup()[0], 0)
-        self.assertEqual(w.secured, [str(w.data)])
+        self.assertEqual([Path(p) for p in w.secured], [w.data, w.data / "downloads"])
         before = w.snapshot()
         w.untrusted["receipts"] = "writable"
         code, log = w.setup()
@@ -1175,15 +1192,22 @@ class Setup(unittest.TestCase):
         self.assertEqual(w.fetched, [])
         self.assertFalse((w.data / "receipts").exists())
 
-    def test_a_file_in_place_of_the_downloads_folder_stops_the_run_before_anything_is_downloaded(self):
-        w = World(self, reg=registry({(64, detect.NODE_KEY): None}), files={VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, PY, GIT, CODE})
-        w.data.mkdir(parents=True, exist_ok=True)
-        (w.data / "downloads").write_bytes(b"not a folder")
-        code, log = w.setup()
-        self.assertEqual(code, provision.EXIT_STEP_FAILED)
-        self.assertIn("refusing to run: downloads could not be made a folder (FileExistsError); nothing was written", log)
-        self.assertEqual(w.fetched, [])
-        self.assertFalse((w.data / "receipts").exists())
+    def test_a_downloads_folder_that_cannot_be_made_admin_only_stops_the_run_before_anything_is_downloaded(self):
+        for case, problem in (("a file in its place", "error"), ("an existing folder with inherited entries", "inherited")):
+            with self.subTest(case):
+                w = World(self, reg=registry({(64, detect.NODE_KEY): None}),
+                          files={VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, PY, GIT, CODE})
+                w.data.mkdir(parents=True, exist_ok=True)
+                if problem == "error":
+                    (w.data / "downloads").write_bytes(b"not a folder")
+                else:
+                    (w.data / "downloads").mkdir()
+                    w.unsecurable["downloads"] = problem
+                code, log = w.setup()
+                self.assertEqual(code, provision.EXIT_STEP_FAILED)
+                self.assertIn(f"refusing to run: downloads could not be made admin-only ({problem}); nothing was written", log)
+                self.assertEqual(w.fetched, [])
+                self.assertFalse((w.data / "receipts").exists())
 
     def test_an_installer_that_changed_after_its_download_is_not_run(self):
         w = World(self, reg=registry({(64, detect.NODE_KEY): None}), files={VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, PY, GIT, CODE})
@@ -1549,7 +1573,8 @@ class DownloadedInstaller(unittest.TestCase):
             if found is not None:
                 Path(dest).write_bytes(found)
             return dest
-        m = provision.Machine(run=runner, registry=registry(), environ=dict(ENV), folders=dict(FOLDERS), fetch=fetch)
+        m = provision.Machine(run=runner, registry=registry(), environ=dict(ENV), folders=dict(FOLDERS), fetch=fetch,
+                              secure=secure_by_mkdir)
         with tempfile.TemporaryDirectory() as d:
             step = provision._download_and_run(m, self.PIN, d, "setup.exe", lambda p: [p, "/S"], {})
             self.assertEqual(os.listdir(d), [])
@@ -1566,7 +1591,7 @@ class DownloadedInstaller(unittest.TestCase):
         # first one's download and its run, would otherwise delete the first one's file.
         def machine(fetch):
             return provision.Machine(run=Runner([(lambda a: True, ok())]), registry=registry(), environ=dict(ENV),
-                                     folders=dict(FOLDERS), fetch=fetch)
+                                     folders=dict(FOLDERS), fetch=fetch, secure=secure_by_mkdir)
 
         def fetch_second(pin, dest):
             Path(dest).write_bytes(self.BODY)
@@ -1584,8 +1609,24 @@ class DownloadedInstaller(unittest.TestCase):
             ran = [c[0][0] for c in first.run.calls + second.run.calls]
             self.assertEqual(len(set(ran)), 2, ran)
             self.assertEqual(os.listdir(d), [])
-            self.assertEqual(provision._download_and_run(first, self.PIN, os.path.join(d, "gone"), "setup.exe", lambda p: [p], {}),
+
+    def test_a_download_folder_that_cannot_be_made_admin_only_fails_the_step_before_the_download(self):
+        # Copilot on 7dd21a2: a plain mkdir under a root whose entries do not inherit takes the creator's default owner and
+        # permissions, so each download's folder is made by acl.secure_dir, and its refusal fails the step.
+        made, fetched, runner = [], [], Runner([(lambda a: True, ok())])
+
+        def refuse(run, path, environ, folders):
+            made.append(path)
+            return "owner"
+        m = provision.Machine(run=runner, registry=registry(), environ=dict(ENV), folders=dict(FOLDERS),
+                              fetch=lambda pin, dest: fetched.append(dest), secure=refuse)
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(provision._download_and_run(m, self.PIN, d, "setup.exe", lambda p: [p], {}),
                              {"state": "failed", "reason": "download-folder-failed"})
+            self.assertEqual(os.listdir(d), [])
+        self.assertEqual(len(made), 1)
+        self.assertRegex(os.path.basename(made[0]), r"^[0-9a-f]{16}$")
+        self.assertEqual((fetched, runner.calls), ([], []))
 
     def test_download_problem_names_what_changed(self):
         with tempfile.TemporaryDirectory() as d:

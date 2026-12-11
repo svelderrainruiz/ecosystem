@@ -49,8 +49,11 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
      that the step fails with `download-timeout`, also when the time runs out inside the last attempt. Connecting, a proxy's reply to CONNECT, the TLS handshake and every read of the status line, the headers and
      the body wait at most for the time left; only resolving the server's name is outside the 30 minutes, and Windows bounds that
      itself. The helper downloads each installer into a new folder with a random name in `%ProgramData%\VITechnologies\ecosystem\downloads`,
-     which only administrators can change (an existing `downloads` folder that is not admin-only, or a file or dangling link in its
-     place, stops the run, like `receipts`), not into the user's temporary folder, where
+     which only administrators can change. Like the root, `downloads` and each download's folder get the kit's allowlist (owner
+     Administrators, inheritance off) in the call that creates them, so neither takes the creator's default owner and permissions
+     when the root's entries do not inherit. An existing `downloads` folder that is not admin-only with inheritance off, or a file or
+     dangling link in its place, stops the run, like `receipts`; a download's folder that cannot be made so fails the step with
+     `download-folder-failed` before anything is downloaded. Installers are not downloaded into the user's temporary folder, where
      a process the user runs without elevation could swap the file between its check and its run. Just before an installer runs, the
      helper checks its size and sha256 again (the step fails with `changed-before-run` if they differ), and it deletes the installer
      and its folder afterwards, whether it ran or not. With a folder of its own, two setup runs at once never remove or replace each
