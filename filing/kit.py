@@ -7,13 +7,16 @@ The kit holds exactly ecosystem-filing-setup.exe and SHA256SUMS. It is built onl
 be clean and whose commit names the folder: the script, the packaged helper, the NSIS pins, the version and the build code then all
 come from that one commit (there is no option to build another checkout, and the build refuses when its modules are imported from
 elsewhere). The clean check runs without fsmonitor, and the build refuses tracked files that git status does not compare
-(skip-worktree or assume-unchanged). These checks catch the builder's own edits, not anyone else who can write to the checkout:
-git status compares each file's stat and size, not its content, so a clean filter set in .git/config or .git/info/attributes can
-hide a same-size edit; files git ignores (bytecode caches in __pycache__, or a file .git/info/exclude hides that shadows a module)
-are not checked; and code imported from the checkout runs before any check. So build only from a fresh clone that no one else can
-write to. It uses the same pinned zip, defines, script commands and flags as the Runner and concentrator installers, plus
--NOCONFIG, so no nsisconf.nsh outside the checkout is read. The build installs nothing. On a host that is not Windows, the pinned zip
-is checked but the host's makensis compiles (installer/build.py), so that makensis is a build input too.
+(skip-worktree or assume-unchanged). These checks catch the builder's own edits, not anyone else who can write to the checkout.
+git status trusts each file's cached stat data (size and times) and reads its content only when those changed, through any clean
+filter. So a clean filter set in .git/config or .git/info/attributes can hide an edit, and so can an edit that keeps the size and
+restores the modification time where git does not also compare the change time (core.trustctime=false or core.checkStat=minimal).
+Files git ignores are not checked: bytecode caches in __pycache__, or a file that shadows a module and is hidden by .git/info/exclude
+or by an untracked .gitignore that also ignores itself (installer/build/.gitignore holding *). And code imported from the checkout
+runs before any check. So build only from a fresh clone that no one else can write to. It uses the same pinned zip, defines, script
+commands and flags as the Runner and concentrator installers, plus -NOCONFIG, so no nsisconf.nsh outside the checkout is read. The
+build installs nothing. The host's Python and git are build inputs too; on a host that is not Windows, the pinned zip is checked but
+the host's makensis compiles (installer/build.py), so that makensis is a build input as well.
 """
 import argparse
 import hashlib

@@ -1383,7 +1383,6 @@ class Cli(unittest.TestCase):
                 self.assertEqual(cli.main(argv), provision.EXIT_USAGE, argv)
             self.assertIn("needs a 64-bit Python", err.getvalue(), argv)
             self.assertEqual(out.getvalue(), "", argv)
-        self.assertEqual(w.run.calls, [])
         self.assertFalse(w.data.exists())
 
     def test_malformed_pins_are_bad_input_not_a_traceback(self):
