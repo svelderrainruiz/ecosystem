@@ -1475,6 +1475,25 @@ class FetchPinned(unittest.TestCase):
             self.assertEqual(Opener.timeouts, [min(provision.READ_TIMEOUT, 30)])
             self.assertEqual(now[0], 30.0)
 
+    def test_what_is_already_at_the_destination_is_removed_never_written_through(self):
+        # ecosystem#112: a file left where the installer goes keeps its own ACL if written into, and a hard link would carry the
+        # download into a file elsewhere.
+        body = b"x" * 1000
+        pin = {"url": "https://example.invalid/f", "size": 1000, "sha256": hashlib.sha256(body).hexdigest()}
+        with tempfile.TemporaryDirectory() as d:
+            other, dest = os.path.join(d, "other"), os.path.join(d, "f")
+            Path(other).write_bytes(b"keep")
+            os.link(other, dest)
+            self.assertEqual(provision.fetch_pinned(pin, dest, self.Opener(body)), dest)
+            self.assertEqual(Path(other).read_bytes(), b"keep")
+            self.assertEqual((Path(dest).read_bytes(), os.stat(dest).st_nlink), (body, 1))
+            os.remove(dest)
+            os.mkdir(dest)
+            with self.assertRaises(provision.FetchError) as e:
+                provision.fetch_pinned(pin, dest, self.Opener(body))
+            self.assertEqual(str(e.exception), "destination-not-removable")
+            self.assertTrue(os.path.isdir(dest))
+
 
 class DownloadedInstaller(unittest.TestCase):
     """INST-REQ-117 (ecosystem#112): a downloaded installer is checked against its pin again just before it runs, runs only when
@@ -1592,6 +1611,58 @@ class DeadlineOverTls(unittest.TestCase):
                 self.assertLess(time.monotonic() - start, 5)
                 self.assertFalse(os.path.exists(dest))
 
+    def late_proxy(self, delay):
+        """A CONNECT proxy that answers 200 after delay seconds and then sends nothing, so the TLS handshake stalls; returns the port."""
+        listener = socket.create_server(("127.0.0.1", 0))
+        listener.settimeout(10)
+        stop = threading.Event()
+
+        def answer():
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            with conn:
+                conn.settimeout(10)
+                try:
+                    request = b""
+                    while b"\r\n\r\n" not in request:
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            return
+                        request += chunk
+                    if not stop.wait(delay):
+                        conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                        stop.wait(15)
+                except OSError:
+                    return
+
+        thread = threading.Thread(target=answer, daemon=True)
+        thread.start()
+
+        def close():
+            stop.set()
+            thread.join(15)
+            listener.close()
+        self.addCleanup(close)
+        return listener.getsockname()[1]
+
+    def test_through_a_proxy_that_answers_late_the_handshake_gets_only_the_time_left(self):
+        # The reply to CONNECT arrives 1.8 s into a 2-second deadline; a handshake given the timeout set before that wait would run
+        # to about 3.8 s.
+        env = {k: v for k, v in os.environ.items() if k.lower() not in ("https_proxy", "http_proxy", "all_proxy", "no_proxy")}
+        env["https_proxy"] = f"http://127.0.0.1:{self.late_proxy(1.8)}"
+        pin = {"url": "https://127.0.0.1:9/f", "size": 10, "sha256": "0" * 64}
+        with unittest.mock.patch.dict(os.environ, env, clear=True), tempfile.TemporaryDirectory() as d:
+            start = time.monotonic()
+            with self.assertRaises(provision.FetchError) as e:
+                provision.fetch_pinned(pin, os.path.join(d, "f"), deadline=2.0,
+                                       context=ssl.create_default_context(cafile=self.cert))
+            elapsed = time.monotonic() - start
+            self.assertEqual(os.listdir(d), [])
+        self.assertEqual(str(e.exception), "download-timeout")
+        self.assertLess(elapsed, 3.0)
+
 
 class Pins(unittest.TestCase):
     """INST-REQ-117: every download and copy is pinned."""
@@ -1698,6 +1769,9 @@ class NsisScript(unittest.TestCase):
             self.assertIn(needle, ps1)
         # Only the pins check exits directly: it runs before the folder exists.
         self.assertEqual([e.strip() for e in re.findall(r"(?m)^\s*exit\b.*$", ps1)], ["exit 40", "exit $code"])
+        # A terminating error after the folder is made (Get-FileHash, or Start-Process refused by application control) deletes it too.
+        self.assertRegex(ps1[ps1.index("Exit-Bootstrap 45"):],
+                         r"(?s)^Exit-Bootstrap 45\s*\}\s*(#[^\n]*\n\s*)*try \{.*\n    Exit-Bootstrap 0\s*\} catch \{[^{}]*\n    Exit-Bootstrap 43\s*\}\s*$")
         self.assertIn("bootstrap exit 45", self.nsi)
 
     @unittest.skipUnless(os.name == "nt" and not _elevated(), "a standard user's run of the bootstrap")

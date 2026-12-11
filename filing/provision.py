@@ -107,8 +107,8 @@ def _connect_within(address, end, clock, source_address=None):
 
 
 def _deadline_opener(end, clock, context):
-    """An https-only opener in which connecting, the TLS handshake and every receive of each response (a redirect's too) wait at most
-    for the time left before end."""
+    """An https-only opener in which connecting, a proxy's reply to CONNECT, the TLS handshake and every receive of each response (a
+    redirect's too) wait at most for the time left before end."""
 
     class Response(http.client.HTTPResponse):
         def __init__(self, sock, *args, **kwargs):
@@ -123,6 +123,12 @@ def _deadline_opener(end, clock, context):
             self._create_connection = lambda address, timeout, source_address=None: \
                 _connect_within(address, end, clock, source_address)
 
+        def _tunnel(self):
+            # Through a proxy, the reply to CONNECT comes before the TLS handshake. Its last receive may have waited out most of the
+            # time left, so the handshake gets only what remains.
+            super()._tunnel()
+            self.sock.settimeout(_time_left(end, clock))
+
     class Handler(urllib.request.HTTPSHandler):
         def https_open(self, req):
             return self.do_open(Connection, req, context=context)
@@ -134,9 +140,10 @@ def fetch_pinned(pin, dest, opener=None, deadline=FETCH_DEADLINE, clock=time.mon
     """Download pin['url'] to dest and keep it only if its size and sha256 match the pin.
 
     All attempts together get `deadline` seconds, however slowly the server answers: a socket timeout bounds one receive only, so a
-    server that sends a byte now and then would otherwise hold the kit forever. Connecting to each address, the TLS handshake and
-    every receive of the status line, the headers and the body wait at most for the time left (ecosystem#112), so only resolving the
-    name, which Windows bounds itself, is outside the deadline. context is the TLS context: None for the default trust store."""
+    server that sends a byte now and then would otherwise hold the kit forever. Connecting to each address, a proxy's reply to CONNECT,
+    the TLS handshake and every receive of the status line, the headers and the body wait at most for the time left (ecosystem#112), so
+    only resolving the name, which Windows bounds itself, is outside the deadline. Whatever is at dest is removed first, so the download
+    is always a new file. context is the TLS context: None for the default trust store."""
     if not pin["url"].lower().startswith("https://"):
         raise FetchError("url-not-https")
     end = clock() + deadline
@@ -146,9 +153,12 @@ def fetch_pinned(pin, dest, opener=None, deadline=FETCH_DEADLINE, clock=time.mon
         left = end - clock()
         if left <= 0:
             raise FetchError("download-timeout")
+        # A file already at dest may have its own ACL or be a hard link to a file elsewhere; writing into it would keep either. So it
+        # is removed, and the download is a new file, which takes the folder's ACL.
+        _clear(dest)
         digest, size = hashlib.sha256(), 0
         try:
-            with opener.open(pin["url"], timeout=min(READ_TIMEOUT, left)) as response, open(dest, "wb") as out:
+            with opener.open(pin["url"], timeout=min(READ_TIMEOUT, left)) as response, open(dest, "xb") as out:
                 read = getattr(response, "read1", response.read)
                 while True:
                     if clock() >= end:
@@ -183,6 +193,16 @@ def _remove(path):
         os.remove(path)
     except OSError:
         pass
+
+
+def _clear(path):
+    """Remove what is at path (a link itself, never its target); FetchError("destination-not-removable") when something stays."""
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        raise FetchError("destination-not-removable") from None
 
 
 def sha256_file(path):
