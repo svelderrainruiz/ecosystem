@@ -1,6 +1,6 @@
-"""The filing kit (ecosystem#106, INST-REQ-109 to INST-REQ-123): detection through a fake registry and a fake runner, the receipt,
+"""The filing kit (ecosystem#106, INST-REQ-109 to INST-REQ-124): detection through a fake registry and a fake runner, the receipt,
 filing.json, the machine inventory SBOM and its redaction, the idempotent rerun and the refusal path. Host-free: nothing here runs
-VIPM, LabVIEW, an installer or Git, and nothing is downloaded."""
+VIPM, LabVIEW, the kit's installer or Git, and nothing is downloaded."""
 import contextlib
 import csv
 import functools
@@ -266,6 +266,171 @@ class BoundedRunner(unittest.TestCase):
             self.assertTrue(isinstance(timeout, (int, float)) and 0 < timeout <= 1800, argv)
         vipm = [c for c in w.run.calls if c[0][0] == VIPM]
         self.assertEqual([(c[0][1:], c[1]) for c in vipm], [(["--json", "about"], PINS["vipm"]["timeoutSeconds"])])
+
+
+# Variables the user who starts the elevated kit could set, each making a child load or run code from a folder they control.
+DENIED_ENV = {"COR_ENABLE_PROFILING": "1", "cor_profiler": "{11111111-2222-3333-4444-555555555555}",
+              "COR_PROFILER_PATH_64": "C:\\Users\\Public\\p.dll", "CORECLR_ENABLE_PROFILING": "1",
+              "COMPlus_InstallRoot": "C:\\Users\\Public\\clr", "DOTNET_STARTUP_HOOKS": "C:\\Users\\Public\\h.dll",
+              "PYTHONPATH": "C:\\Users\\Public\\py", "PSModulePath": "C:\\Users\\Public\\mods",
+              "node_options": "--require C:\\Users\\Public\\n.js", "GIT_DIR": "C:\\Users\\Public\\g", "GCM_TRACE": "C:\\Users\\Public\\t",
+              "SSH_ASKPASS": "C:\\Users\\Public\\a.exe", "SSLKEYLOGFILE": "C:\\Users\\Public\\k.log",
+              "OPENSSL_CONF": "C:\\Users\\Public\\o.cnf", "openssl_modules": "C:\\Users\\Public\\m"}
+KEPT_ENV = {"CORX": "1", "MYPYTHON": "1", "NODE_OPTIONS_X": "1", "MY_OPENSSL_CONF": "1", "KEEP_ME": "C:\\Users\\Public"}
+# Names longer than NSIS_MAX_STRLEN (1024): the installer removes or keeps each whole.
+DENIED_ENV["COR_" + "L" * 2000] = "1"
+KEPT_ENV["KEEP_" + "K" * 2000] = "kept"
+PS_MODULES = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules"
+
+
+def _makensis():
+    found = shutil.which("makensis") or "C:\\Program Files (x86)\\NSIS\\makensis.exe"
+    return found if os.name == "nt" and os.path.isfile(found) else None
+
+
+class ChildEnvironment(unittest.TestCase):
+    """INST-REQ-124: no child of the elevated kit inherits a variable that makes it load or run code the user chose, and a PowerShell
+    child searches only Windows PowerShell's own module folders."""
+
+    def assert_clean(self, env, where):
+        denied = {k.upper() for k in DENIED_ENV}
+        self.assertEqual([k for k in env if k.upper() in denied and not (k.upper() == "PSMODULEPATH" and env[k] == PS_MODULES)], [],
+                         where)
+        self.assertEqual({k: env.get(k) for k in KEPT_ENV}, KEPT_ENV, where)
+        self.assertEqual(env["VIPM_NONINTERACTIVE"], "1", where)
+
+    def test_every_child_of_the_helper_gets_the_environment_without_a_denied_variable(self):
+        # VS Code and Node are missing, so the downloaded VS Code installer and msiexec run too.
+        w = World(self, reg=registry({(64, detect.VSCODE_SYSTEM_KEY): None, (64, detect.NODE_KEY): None}),
+                  files={VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, PY, GIT})
+
+        def installs(key, values, path):
+            def install(argv):
+                w.reg.keys[(64, key)] = values
+                w.files.add(path)
+                return ok()
+            return install
+
+        w.run.rules[:0] = [(lambda a: a[0].endswith("VSCodeSetup-x64.exe"),
+                            installs(detect.VSCODE_SYSTEM_KEY, {"InstallLocation": CODE_DIR, "DisplayVersion": "1.150.0"}, CODE)),
+                           (has("/i"), installs(detect.NODE_KEY, {"InstallPath": "C:\\Program Files\\nodejs\\"}, NODE))]
+        w.m.environ.update(DENIED_ENV, **KEPT_ENV)
+        code, log = w.setup()
+        self.assertEqual(code, 0, log)
+        programs = {c[0][0] for c in w.run.calls}
+        self.assertLessEqual({VIPM, CLI, NODE, PY, GIT, FOLDERS["System"] + "\\msiexec.exe"}, programs)
+        self.assertTrue(any(p.endswith("VSCodeSetup-x64.exe") for p in programs), programs)
+        for argv, _, env in w.run.calls:
+            self.assert_clean(env, argv)
+            self.assertNotIn("PSModulePath", env, argv)
+
+    def test_the_acl_scripts_search_only_windows_powershell_s_module_folders(self):
+        environ = dict(ENV, **DENIED_ENV, **KEPT_ENV)
+        for check in (lambda run: acl.trust_problem(run, "C:\\D\\x", True, environ, FOLDERS),
+                      lambda run: acl.secure_dir(run, "C:\\ProgramData\\VITechnologies\\ecosystem", environ, FOLDERS)):
+            run = Runner([(lambda a: True, ok("trusted\n"))])
+            check(run)
+            env = run.calls[0][2]
+            self.assert_clean(env, run.calls[0][0])
+            self.assertEqual(env["PSModulePath"], PS_MODULES)
+
+    def test_taskkill_gets_the_same_environment(self):
+        from filing import run
+        seen = []
+        with mock.patch.dict(os.environ, dict(DENIED_ENV, **KEPT_ENV)), mock.patch.object(run, "known_folders", lambda: FOLDERS), \
+                mock.patch.object(run.subprocess, "run", lambda argv, **kw: seen.append(kw["env"])):
+            run._kill_tree(mock.Mock(pid=4321), windows=True)
+        self.assert_clean(seen[0], "taskkill")
+
+    @unittest.skipUnless(os.name == "nt", "runs Windows PowerShell")
+    def test_a_module_planted_in_the_inherited_module_path_never_runs_in_an_acl_script(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # New-Object, which the scripts call, is a Microsoft.PowerShell.Utility cmdlet that PowerShell loads on first use.
+            mod = Path(tmp, "mods", "Microsoft.PowerShell.Utility")
+            mod.mkdir(parents=True)
+            marker = Path(tmp, "planted-ran.txt")
+            (mod / "Microsoft.PowerShell.Utility.psm1").write_text(
+                f"[IO.File]::WriteAllText('{marker}', 'ran')\n"
+                "function New-Object { param([Parameter(Position=0)]$TypeName, [Parameter(Position=1)]$ArgumentList)\n"
+                "  [Activator]::CreateInstance([type]$TypeName, [object[]]@($ArgumentList)) }\n", encoding="utf-8")
+            folders = detect.known_folders()
+            environ = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+            environ["PSModulePath"] = f"{mod.parent};{folders['System']}\\WindowsPowerShell\\v1.0\\Modules"
+            self.assertIsNone(acl.trust_problem(run_bounded, folders["System"], environ=environ, folders=folders))
+            self.assertFalse(marker.exists())
+
+    def test_the_installer_removes_the_same_variables_before_its_first_child(self):
+        from filing import run
+        nsh = (PKG / "nsis" / "environment.nsh").read_text(encoding="utf-8")
+        self.assertEqual(tuple(re.findall(r'!insertmacro _ENV_DENY_PREFIX "([^"]+)"', nsh)), run.DENIED_PREFIXES)
+        self.assertEqual(tuple(re.findall(r'!insertmacro _ENV_DENY_NAME "([^"]+)"', nsh)), run.DENIED_NAMES)
+        nsi = (PKG / "nsis" / "filing.nsi").read_text(encoding="utf-8")
+        self.assertIn('!include "environment.nsh"', nsi)
+        self.assertLess(nsi.index("Call CleanEnvironment"), nsi.index("nsExec::"))
+        # A name the installer could not copy, and so could not remove, stops it before its first child.
+        self.assertRegex(nsi, r"Call CleanEnvironment\r?\n\s+\$\{If\} \$\{Errors\}\r?\n\s+DetailPrint [^\r\n]+\r?\n\s+SetErrorLevel 5\r?\n\s+Abort ")
+        # The kit is 32-bit, and the SysWOW64 PowerShell searches the user's Documents module folder first even with that PSModulePath:
+        # the bootstrap starts with WOW64 file system redirection off, so $SYSDIR's powershell.exe is the 64-bit one.
+        self.assertRegex(nsi, r"\$\{DisableX64FSRedirection\}\r?\n\s+nsExec::ExecToLog '\"\$SYSDIR\\WindowsPowerShell\\v1\.0\\powershell\.exe\""
+                              r"[^\r\n]+\r?\n\s+\$\{EnableX64FSRedirection\}\r?\n")
+        self.assertEqual((nsi.count("${DisableX64FSRedirection}"), nsi.count("${EnableX64FSRedirection}")), (1, 1))
+
+    @unittest.skipUnless(_makensis(), "needs Windows and makensis")
+    def test_the_installer_s_children_inherit_the_cleaned_environment(self):
+        from filing import run
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = Path(tmp, "harness.nsi")
+            harness.write_text('Unicode true\nRequestExecutionLevel user\nSilentInstall silent\nOutFile "envprobe.exe"\n'
+                               '!include "${ENV_NSH}"\nSection\n  Call CleanEnvironment\n'
+                               '  nsExec::Exec \'"$SYSDIR\\cmd.exe" /c set > "$EXEDIR\\env.txt"\'\n  Pop $0\nSectionEnd\n',
+                               encoding="utf-8")
+            subprocess.run([_makensis(), "/V1", f"/DENV_NSH={PKG / 'nsis' / 'environment.nsh'}", str(harness)], cwd=tmp,
+                           check=True, capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
+            # A value longer than NSIS_MAX_STRLEN comes before every denied variable: the walk must not lose its place.
+            planted = dict(DENIED_ENV, **KEPT_ENV)
+            env = {"AAA_LONG": "x" * 5000}
+            env.update((k, v) for k, v in os.environ.items() if k.upper() not in {p.upper() for p in planted})
+            env.update(planted)
+            subprocess.run([str(Path(tmp, "envprobe.exe"))], env=env, cwd=tmp, check=True, timeout=120, stdin=subprocess.DEVNULL)
+            seen = dict(line.split("=", 1) for line in Path(tmp, "env.txt").read_text(encoding="mbcs").splitlines() if "=" in line[1:])
+        upper = {k.upper(): v for k, v in seen.items()}
+        self.assertEqual(sorted(k for k in upper if k.startswith(run.DENIED_PREFIXES) or k in run.DENIED_NAMES), ["PSMODULEPATH"])
+        self.assertEqual(sorted(k.upper() for k in DENIED_ENV if k.upper() in upper), ["PSMODULEPATH"])
+        self.assertEqual(upper["PSMODULEPATH"].casefold(), (detect.known_folders()["System"] + "\\WindowsPowerShell\\v1.0\\Modules").casefold())
+        self.assertEqual({k: seen.get(k) for k in KEPT_ENV}, KEPT_ENV)
+        self.assertEqual(len(seen["AAA_LONG"]), 5000)
+
+    @unittest.skipUnless(_makensis(), "needs Windows and makensis")
+    def test_the_installer_reports_every_failure_to_clean_and_restores_what_it_used(self):
+        nsh = (PKG / "nsis" / "environment.nsh").read_text(encoding="utf-8")
+        # Each fault gives one call the result Windows returns when it fails. The error flag is set before the call: an earlier
+        # instruction's error must not read as a failure to clean.
+        faults = {"none": None,
+                  "snapshot": ("System::Call 'kernel32::GetEnvironmentStringsW()p.R0'", "StrCpy $R0 0"),
+                  "copy": ("System::Call 'kernel32::LocalAlloc(i 0, i R7)p.R7'", "StrCpy $R7 0"),
+                  "removal": ("System::Call 'kernel32::SetEnvironmentVariableW(p R7, p 0)i.R4'", "StrCpy $R4 0"),
+                  "PSModulePath": ("System::Call 'kernel32::SetEnvironmentVariableW(w \"PSModulePath\", "
+                                   "w \"$SYSDIR\\WindowsPowerShell\\v1.0\\Modules\")i.R4'", "StrCpy $R4 0")}
+        registers = [f"$R{i}" for i in range(9)]
+        env = {k: v for k, v in os.environ.items() if k.upper() not in {p.upper() for p in DENIED_ENV}}
+        env.update(DENIED_ENV)
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, fault in faults.items():
+                with self.subTest(fault=name):
+                    if fault:
+                        self.assertEqual(nsh.count(fault[0]), 1, fault[0])
+                    Path(tmp, f"{name}.nsh").write_text(nsh.replace(*fault) if fault else nsh, encoding="utf-8")
+                    Path(tmp, f"{name}.nsi").write_text(
+                        f'Unicode true\nRequestExecutionLevel user\nSilentInstall silent\nOutFile "{name}.exe"\n!include "{name}.nsh"\n'
+                        "Section\n" + "".join(f"  StrCpy {r} {r[1:].lower()}\n" for r in registers) +
+                        '  SetErrors\n  Push "sentinel"\n  Call CleanEnvironment\n  StrCpy $0 ok\n  IfErrors 0 +2\n    StrCpy $0 errors\n  Pop $1\n'
+                        f'  FileOpen $2 "$EXEDIR\\{name}.txt" w\n  FileWrite $2 "$0|$1|{"|".join(registers)}"\n  FileClose $2\n'
+                        "SectionEnd\n", encoding="utf-8")
+                    subprocess.run([_makensis(), "/V1", f"{name}.nsi"], cwd=tmp, check=True, capture_output=True, timeout=120,
+                                   stdin=subprocess.DEVNULL)
+                    subprocess.run([str(Path(tmp, f"{name}.exe"))], env=env, cwd=tmp, check=True, timeout=120, stdin=subprocess.DEVNULL)
+                    self.assertEqual(Path(tmp, f"{name}.txt").read_text(encoding="mbcs").split("|"),
+                                     ["ok" if fault is None else "errors", "sentinel", *(r[1:].lower() for r in registers)])
 
 
 class VipmDetection(unittest.TestCase):

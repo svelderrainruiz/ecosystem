@@ -35,6 +35,7 @@ VIAddVersionKey /LANG=0 "LegalCopyright" "BSD Zero Clause License (see LICENSE)"
 
 !include "LogicLib.nsh"
 !include "x64.nsh"
+!include "environment.nsh"
 
 Var Python
 
@@ -96,10 +97,21 @@ Section "Install"
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
 
+  ; Before the first nsExec: the bootstrap and the helper run as administrator with what is left of this environment.
+  Call CleanEnvironment
+  ${If} ${Errors}
+    DetailPrint "The environment the bootstrap would inherit could not be cleaned: nothing was started, and no receipt, filing.json or inventory was written (the kit files and its uninstall entry are in place)."
+    SetErrorLevel 5
+    Abort "The environment could not be cleaned."
+  ${EndIf}
   Call ReadPython
   ${If} $Python == ""
     DetailPrint "Installing the pinned Python 3.14 for all users (size and sha256 checked first)"
+    ; The kit is 32-bit, so $SYSDIR's powershell.exe would be the SysWOW64 one, which searches the user's Documents module folder
+    ; first even with the PSModulePath set above (INST-REQ-124): the bootstrap runs in the 64-bit Windows PowerShell.
+    ${DisableX64FSRedirection}
     nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\bootstrap-python.ps1" -Pins "$INSTDIR\filing\pins.json" -Work "$PLUGINSDIR\work"'
+    ${EnableX64FSRedirection}
     Pop $1
     Call ReadPython
     ${If} $1 == 44

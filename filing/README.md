@@ -17,7 +17,15 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
    hang after GUI use. The helper runs elevated, so VIPM, Git and Node are started only from Program Files or a folder an HKLM key
    names, never found through PATH. Program Files, the System folder (PowerShell, msiexec, taskkill) and ProgramData are the folders
    Windows reports (known folders), never `ProgramW6432`, `ProgramFiles`, `SystemRoot` or `ProgramData` from the environment, which
-   the user who starts the kit can set.
+   the user who starts the kit can set. For the same reason no child, taskkill included, gets a variable that makes it load or run
+   code the user chose: .NET profilers, runtime settings and startup hooks (`COR_*`, `CORECLR_*`, `COMPLUS_*`, `DOTNET_*`),
+   `PYTHON*`, `NODE_OPTIONS`, OpenSSL's (`OPENSSL_*`: the file `OPENSSL_CONF` names can load any DLL, at `import hashlib` even under
+   `python -E`) and Git's (`GIT_*`, `GCM_*`, `SSH_ASKPASS`, `SSLKEYLOGFILE`). A Windows PowerShell child gets `PSModulePath` set to
+   its own module folder under the System folder, because without it, or with the machine's default, Windows PowerShell searches the
+   user's Documents module folder first. The installer removes the same variables, and sets the same `PSModulePath`, before it starts
+   the bootstrap ([nsis/environment.nsh](nsis/environment.nsh); INST-REQ-124), whatever the length of a name or a value. The
+   installer is 32-bit, and the 32-bit Windows PowerShell searches the Documents folder first even with that value, so the installer
+   starts the bootstrap in the 64-bit one.
    - **VIPM.** The kit reads the edition and activation with `vipm --json about`. Community Edition, or no VIPM, is "not Pro".
      Community answers with exit code 6, because `--json` needs Pro. Setting `VIPM_COMMUNITY_EDITION=1` forces Community, which
      is how to test this path.
@@ -94,7 +102,8 @@ Without VIPM Pro, without LabVIEW 2025 Q3 64-bit, or when its activation probe d
 |------|---------|
 | 0 | Every step is ready. This includes the refusal path. |
 | 3 | A step failed: a download, an install or a copy. The receipt and inventory are still written, and `filing.json` too unless no copy is ready. Also 3 when the helper refused to write (a folder that is not admin-only, an inventory that fails its check) or a file could not be written: the log names each file written. The kit writes the inventory, then `filing.json`, then the receipt, and stops at the first file it cannot write, so a new receipt is never written before the files it describes; but when the receipt or `filing.json` cannot be written, the previous run's receipt stays beside newer files and can be stale. Run the kit again to repair. Before filing, check both of these: that the log ends its writes with `wrote: receipts\detection.json` or `unchanged: receipts\detection.json`, since otherwise the receipt is the previous run's and even a `filingJson.state` of `current` in it can be stale; and that the log has no `not written (no plugins copy ready; an existing file is left as it is): filing.json` line, or the receipt's `filingJson.state` is `current`, since when no copy is ready the receipt is new but `filing.json` is the previous run's (labview-benchmark-actor#263 makes LBA refuse its copies then). |
-| 4 | The NSIS kit could not install Python 3.14. Nothing was written. |
+| 4 | The NSIS kit could not install Python 3.14. No receipt, `filing.json` or inventory was written, but the kit's files and its uninstall entry are already in place: run the kit again, or remove it with its uninstaller. |
+| 5 | The NSIS kit could not clean the environment its children inherit (INST-REQ-124): Windows refused it the environment, the memory for a copy of a denied name, the removal of a denied name or the `PSModulePath` value. No child was started and no receipt, `filing.json` or inventory was written; as after exit 4, the kit's files and its uninstall entry are already in place. |
 | 2 | Bad input: the pins or the arguments. Every pins value a command reads is checked against one declared schema (`PINS_SCHEMA` in `provision.py`) before anything runs: a missing key, a value of the wrong type, a time limit that is not a positive number of seconds up to 86400, one day (`null`, 0, `NaN`, `Infinity`, `1e308` and an integer too large for a float included; on Windows a larger limit would wrap or mean no limit at all) or a file nested too deeply to read ends with one line that names the key, for example `labview.probe.timeoutSeconds is not a positive number of seconds up to 86400`. Also 2, with a message, when `python -m filing detect` or `setup` runs in a 32-bit Python: the helper needs the 64-bit registry view and the 64-bit Program Files, which Windows reports only to a 64-bit process. |
 
 ## Build, check and run by hand
