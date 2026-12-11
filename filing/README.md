@@ -1,8 +1,9 @@
 # The filing kit
 
 The filing kit (ecosystem#106) is a per-machine installer that sets up a Windows PC to file LabVIEW benchmark captures with the
-LabVIEW Benchmark Actor (LBA). The LBA side, which reads the files below and refuses filing when a prerequisite is missing, is
-labview-benchmark-actor#247 and is not part of this kit. Requirements: INST-REQ-109 to INST-REQ-118 in
+LabVIEW Benchmark Actor (LBA). The LBA side, which reads `filing.json` and the inventory (labview-benchmark-actor#247), is not part
+of this kit. LBA refuses filing on its own only without VIPM Pro; refusing on the receipt's LabVIEW reasons is
+labview-benchmark-actor#259 and is not done yet (see "The refusal path"). Requirements: INST-REQ-109 to INST-REQ-118 in
 [docs/installer-spec/srs.md](../docs/installer-spec/srs.md).
 
 ## What it does
@@ -66,11 +67,13 @@ inventory into it. The kit never writes VS Code user settings either.
 
 ### The refusal path
 
-Without VIPM Pro, or without LabVIEW 2025 Q3 64-bit:
+Without VIPM Pro, without LabVIEW 2025 Q3 64-bit, or when its activation probe did not pass:
 
-- the receipt says so in `refusalReasons`;
+- the receipt says so in `capabilities.refusalReasons`, and `capabilities.prerequisitesMet` is false;
 - the kit still completes, writes `filing.json` and the inventory, and exits 0;
-- LBA then records the SBOM as absent and refuses filing.
+- without VIPM Pro, LBA records the SBOM as absent and refuses filing, because it checks VIPM itself;
+- with VIPM Pro but `labview-absent` or `labview-activation-not-proven`, LBA does **not** refuse yet: it does not read the receipt.
+  Until labview-benchmark-actor#259 is done, check `capabilities.prerequisitesMet` in the receipt before filing.
 
 ## Exit codes
 

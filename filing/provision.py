@@ -4,8 +4,9 @@ filing.json and the machine inventory SBOM under %ProgramData%\\VITechnologies\\
 The kit installs VS Code (system installer), Node 24+ (MSI, all users) and the IE and AF plugins copies at their pinned commits;
 Python is bootstrapped by the NSIS kit before this helper runs. NI products are only detected. The LBA extension is neither installed
 nor checked: VS Code extensions are per user, and this helper runs elevated (it would land in the administrator's profile).
-Without VIPM Pro or without LabVIEW the receipt says so and the kit still writes all three files: LBA then records the SBOM as absent
-and refuses filing. When no plugins copy is ready, filing.json is neither written nor replaced (LBA rejects an empty list): an
+Without VIPM Pro, without LabVIEW or without a passing probe, the receipt says so and the kit still writes all three files. LBA refuses
+filing on its own only without VIPM Pro; refusing on the receipt's LabVIEW reasons is labview-benchmark-actor#259. When no plugins
+copy is ready, filing.json is neither written nor replaced (LBA rejects an empty list): an
 existing one is left as it is and the receipt says why. The kit never writes LBA's machine.cdx.json nor VS Code user settings.
 
 Exit codes: 0 when every step is ready (the refusal path included); 3 when a step failed (the receipt and inventory are still
@@ -463,7 +464,7 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
             return EXIT_STEP_FAILED
         log(f"{'wrote' if written else 'unchanged'}: {rel}")
     caps = receipt["capabilities"]
-    log("filing prerequisites met" if caps["prerequisitesMet"] else f"filing will be refused: {', '.join(caps['refusalReasons'])}")
+    log("filing prerequisites met" if caps["prerequisitesMet"] else f"filing prerequisites not met: {', '.join(caps['refusalReasons'])}")
     failed = [k for k, v in steps.items() if v["state"] == "failed"]
     if failed:
         log(f"failed steps: {', '.join(failed)}")

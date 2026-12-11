@@ -52,7 +52,7 @@ _SERVICE_SID = re.compile(r"(?i)S-1-5-(?:18|19|20|(?:80|82|83|90|96)-[\d-]+)")
 # Receipt values the kit itself writes (schema names, states, reason codes, pinned ids): user names are not looked for in them, so a
 # short account name such as "pro" cannot turn "vipm-not-pro" into nonsense. Shapes and profile paths are still removed everywhere.
 KIT_OWNED_KEYS = frozenset({"schema", "state", "reason", "refusalReasons", "capabilities", "steps", "kit", "source", "id", "name",
-                            "commit", "key", "bitness", "expected", "inputs", "label"})
+                            "commit", "key", "bitness", "expected", "inputs", "label", "target", "pinned", "scope"})
 
 
 def _loose(text):

@@ -516,12 +516,14 @@ class Inventory(unittest.TestCase):
         self.assertEqual(r.inventory_leaks(sbom.build_inventory([], [("C:/Users/x/Tool", "", "")], "0.1.0")), ["C:/Users/x/Tool"])
 
     def test_short_account_names_do_not_corrupt_the_kit_s_own_values(self):
-        r = sbom.Redactor(["pro", "vcs", "kit"])
+        r = sbom.Redactor(["pro", "vcs", "kit", "machine", "Q3", "14"])
         receipt = {"schema": "ecosystem-filing-detection@1", "kit": {"name": sbom.KIT_NAME},
-                   "capabilities": {"refusalReasons": ["vipm-not-pro"]}, "vipm": {"state": "pro", "edition": "Pro by pro"}}
+                   "capabilities": {"refusalReasons": ["vipm-not-pro"]}, "vipm": {"state": "pro", "edition": "Pro by pro"},
+                   "labview": {"target": PINS["labview"]["label"]}, "python": {"pinned": "3.14.4"}, "vscode": {"scope": "machine"}}
         out = r.deep(receipt)
         self.assertEqual(out["capabilities"]["refusalReasons"], ["vipm-not-pro"])
         self.assertEqual((out["vipm"]["state"], out["kit"]["name"]), ("pro", sbom.KIT_NAME))
+        self.assertEqual((out["labview"], out["python"], out["vscode"]), (receipt["labview"], receipt["python"], receipt["vscode"]))
         self.assertEqual(out["vipm"]["edition"], "[redacted] by [redacted]")
         doc = sbom.build_inventory(PINS["pluginsCopies"], [("App", "1", "Vendor")], "0.1.0")
         self.assertEqual(r.inventory_leaks(doc), [])
@@ -638,7 +640,7 @@ class Setup(unittest.TestCase):
                                 "refusalReasons": ["vipm-not-pro", "labview-absent"]})
         self.assertEqual(sbom.validate_filing(w.read("filing.json"), "2025 Q3 64-bit"), [])
         self.assertEqual(sbom.validate_inventory(w.read("sbom/inventory.cdx.json")), [])
-        self.assertIn("filing will be refused: vipm-not-pro, labview-absent", log)
+        self.assertIn("filing prerequisites not met: vipm-not-pro, labview-absent", log)
         self.assertFalse([c for c in w.run.calls if c[0][0] == CLI])
 
     def test_refusal_reasons_for_an_absent_vipm_and_an_unproven_activation(self):

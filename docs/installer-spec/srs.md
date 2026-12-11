@@ -149,7 +149,7 @@ Priority: M = must, S = should. Method: T = test, I = inspection, D = demonstrat
 
 ## 8. Filing kit (ecosystem#106)
 
-The filing kit is a separate per-machine installer in `filing/`. It prepares a PC for filing with the LabVIEW Benchmark Actor (LBA). Its outputs are the detection receipt, `filing.json` and the machine inventory under the machine's program-data folder `VITechnologies\ecosystem`. The LBA side, which merges the inventory into its own machine SBOM and refuses filing, is labview-benchmark-actor#247 and is not specified here.
+The filing kit is a separate per-machine installer in `filing/`. It prepares a PC for filing with the LabVIEW Benchmark Actor (LBA). Its outputs are the detection receipt, `filing.json` and the machine inventory under the machine's program-data folder `VITechnologies\ecosystem`. The LBA side, which merges the inventory into its own machine SBOM and refuses filing, is labview-benchmark-actor#247 and is not specified here; LBA refusing on the receipt's LabVIEW reasons is labview-benchmark-actor#259 (D-F4).
 
 | Id | Requirement | Decision | Prio | Method | Test |
 |----|-------------|----------|------|--------|------|
