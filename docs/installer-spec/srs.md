@@ -168,5 +168,6 @@ The filing kit is a separate per-machine installer in `filing/`. It prepares a P
 | INST-REQ-121 | A rerun of the filing kit on an unchanged machine shall leave the receipt, `filing.json` and the inventory byte-identical and unwritten; the receipt records each step's final readiness, not whether this run installed it. | D-F3 | M | T | INST-TC-075 |
 | INST-REQ-122 | Without VIPM Pro or without LabVIEW 2025 Q3 64-bit, the filing kit shall still complete with exit code 0 and write all three files, with the missing prerequisites named in the receipt's refusal reasons. | D-F4 | M | T | INST-TC-076 |
 | INST-REQ-123 | The filing kit shall never write LBA's per-user machine SBOM (`machine.cdx.json`) or any VS Code user setting. | D-F3 | M | T | INST-TC-077 |
+| INST-REQ-124 | The filing kit shall start every child process (from the installer, the Python bootstrap and the helper; from the helper, every program it calls, taskkill included) with no variable whose name, compared without regard to case, starts with `COR_`, `CORECLR_`, `COMPLUS_`, `DOTNET_`, `PYTHON`, `GIT_` or `GCM_` or is `NODE_OPTIONS`, `SSH_ASKPASS` or `SSLKEYLOGFILE`, other than one the kit sets itself, and with `PSModulePath` either absent or set to Windows PowerShell's own module folder under the System folder Windows reports, which is what every Windows PowerShell child gets. | D-F1 | M | T | INST-TC-078 |
 
-Requirement count: 123.
+Requirement count: 124.

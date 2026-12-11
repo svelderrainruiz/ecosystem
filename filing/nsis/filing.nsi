@@ -35,6 +35,7 @@ VIAddVersionKey /LANG=0 "LegalCopyright" "BSD Zero Clause License (see LICENSE)"
 
 !include "LogicLib.nsh"
 !include "x64.nsh"
+!include "environment.nsh"
 
 Var Python
 
@@ -96,6 +97,8 @@ Section "Install"
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
 
+  ; Before the first nsExec: the bootstrap and the helper run as administrator with what is left of this environment.
+  Call CleanEnvironment
   Call ReadPython
   ${If} $Python == ""
     DetailPrint "Installing the pinned Python 3.14 for all users (size and sha256 checked first)"

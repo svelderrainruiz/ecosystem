@@ -17,7 +17,12 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
    hang after GUI use. The helper runs elevated, so VIPM, Git and Node are started only from Program Files or a folder an HKLM key
    names, never found through PATH. Program Files, the System folder (PowerShell, msiexec, taskkill) and ProgramData are the folders
    Windows reports (known folders), never `ProgramW6432`, `ProgramFiles`, `SystemRoot` or `ProgramData` from the environment, which
-   the user who starts the kit can set.
+   the user who starts the kit can set. For the same reason no child, taskkill included, gets a variable that makes it load or run
+   code the user chose: .NET profilers, runtime settings and startup hooks (`COR_*`, `CORECLR_*`, `COMPLUS_*`, `DOTNET_*`),
+   `PYTHON*`, `NODE_OPTIONS`, and Git's (`GIT_*`, `GCM_*`, `SSH_ASKPASS`, `SSLKEYLOGFILE`). A Windows PowerShell child gets
+   `PSModulePath` set to its own module folder under the System folder, because without it, or with the machine's default, Windows
+   PowerShell searches the user's Documents module folder first. The installer removes the same variables, and sets the same
+   `PSModulePath`, before it starts the bootstrap ([nsis/environment.nsh](nsis/environment.nsh); INST-REQ-124).
    - **VIPM.** The kit reads the edition and activation with `vipm --json about`. Community Edition, or no VIPM, is "not Pro".
      Community answers with exit code 6, because `--json` needs Pro. Setting `VIPM_COMMUNITY_EDITION=1` forces Community, which
      is how to test this path.

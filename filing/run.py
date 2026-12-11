@@ -13,6 +13,11 @@ from .detect import known_folders
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 KILL_TIMEOUT = 30
+# Variables that make a child load or run code the user chose, so it would run as administrator (INST-REQ-124): .NET Framework and
+# .NET profilers (MITRE ATT&CK T1574.012), runtime settings and startup hooks, Python's and Node's, PowerShell's module path (a
+# PowerShell child gets the System folder's instead) and Git's. Windows variable names ignore case.
+DENIED_PREFIXES = ("COR_", "CORECLR_", "COMPLUS_", "DOTNET_", "PYTHON", "GIT_", "GCM_")
+DENIED_NAMES = ("PSMODULEPATH", "NODE_OPTIONS", "SSH_ASKPASS", "SSLKEYLOGFILE")
 
 
 @dataclass(frozen=True)
@@ -31,8 +36,10 @@ class Result:
 
 
 def child_env(extra=None, base=None):
-    """The caller's environment plus `extra`; VIPM_NONINTERACTIVE=1 is always set, so VIPM never waits for a dialog."""
-    env = dict(os.environ if base is None else base)
+    """The caller's environment without any denied variable, plus `extra`; VIPM_NONINTERACTIVE=1 is always set, so VIPM never waits
+    for a dialog."""
+    env = {k: v for k, v in (os.environ if base is None else base).items()
+           if not k.upper().startswith(DENIED_PREFIXES) and k.upper() not in DENIED_NAMES}
     env.update(extra or {})
     env["VIPM_NONINTERACTIVE"] = "1"
     return env
@@ -44,7 +51,7 @@ def _kill_tree(proc, windows=None):
             # From the System folder Windows reports, not by name: the helper runs elevated with $INSTDIR as its current folder.
             taskkill = ntpath.join(known_folders()["System"], "taskkill.exe")
             subprocess.run([taskkill, "/T", "/F", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=KILL_TIMEOUT, creationflags=NO_WINDOW, check=False)
+                           stderr=subprocess.DEVNULL, env=child_env(), timeout=KILL_TIMEOUT, creationflags=NO_WINDOW, check=False)
         except (OSError, KeyError, subprocess.TimeoutExpired):
             pass
     try:

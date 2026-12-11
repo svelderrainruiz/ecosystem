@@ -1,6 +1,6 @@
-"""The filing kit (ecosystem#106, INST-REQ-109 to INST-REQ-123): detection through a fake registry and a fake runner, the receipt,
+"""The filing kit (ecosystem#106, INST-REQ-109 to INST-REQ-124): detection through a fake registry and a fake runner, the receipt,
 filing.json, the machine inventory SBOM and its redaction, the idempotent rerun and the refusal path. Host-free: nothing here runs
-VIPM, LabVIEW, an installer or Git, and nothing is downloaded."""
+VIPM, LabVIEW, the kit's installer or Git, and nothing is downloaded."""
 import contextlib
 import csv
 import functools
@@ -266,6 +266,111 @@ class BoundedRunner(unittest.TestCase):
             self.assertTrue(isinstance(timeout, (int, float)) and 0 < timeout <= 1800, argv)
         vipm = [c for c in w.run.calls if c[0][0] == VIPM]
         self.assertEqual([(c[0][1:], c[1]) for c in vipm], [(["--json", "about"], PINS["vipm"]["timeoutSeconds"])])
+
+
+# Variables the user who starts the elevated kit could set, each making a child load or run code from a folder they control.
+DENIED_ENV = {"COR_ENABLE_PROFILING": "1", "cor_profiler": "{11111111-2222-3333-4444-555555555555}",
+              "COR_PROFILER_PATH_64": "C:\\Users\\Public\\p.dll", "CORECLR_ENABLE_PROFILING": "1",
+              "COMPlus_InstallRoot": "C:\\Users\\Public\\clr", "DOTNET_STARTUP_HOOKS": "C:\\Users\\Public\\h.dll",
+              "PYTHONPATH": "C:\\Users\\Public\\py", "PSModulePath": "C:\\Users\\Public\\mods",
+              "node_options": "--require C:\\Users\\Public\\n.js", "GIT_DIR": "C:\\Users\\Public\\g", "GCM_TRACE": "C:\\Users\\Public\\t",
+              "SSH_ASKPASS": "C:\\Users\\Public\\a.exe", "SSLKEYLOGFILE": "C:\\Users\\Public\\k.log"}
+KEPT_ENV = {"CORX": "1", "MYPYTHON": "1", "NODE_OPTIONS_X": "1", "KEEP_ME": "C:\\Users\\Public"}
+PS_MODULES = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules"
+
+
+def _makensis():
+    found = shutil.which("makensis") or "C:\\Program Files (x86)\\NSIS\\makensis.exe"
+    return found if os.name == "nt" and os.path.isfile(found) else None
+
+
+class ChildEnvironment(unittest.TestCase):
+    """INST-REQ-124: no child of the elevated kit inherits a variable that makes it load or run code the user chose, and a PowerShell
+    child searches only Windows PowerShell's own module folders."""
+
+    def assert_clean(self, env, where):
+        denied = {k.upper() for k in DENIED_ENV}
+        self.assertEqual([k for k in env if k.upper() in denied and not (k.upper() == "PSMODULEPATH" and env[k] == PS_MODULES)], [],
+                         where)
+        self.assertEqual({k: env.get(k) for k in KEPT_ENV}, KEPT_ENV, where)
+        self.assertEqual(env["VIPM_NONINTERACTIVE"], "1", where)
+
+    def test_every_child_of_the_helper_gets_the_environment_without_a_denied_variable(self):
+        w = World(self)
+        w.m.environ.update(DENIED_ENV, **KEPT_ENV)
+        w.setup()
+        self.assertLessEqual({VIPM, CLI, NODE, PY, GIT}, {c[0][0] for c in w.run.calls})
+        for argv, _, env in w.run.calls:
+            self.assert_clean(env, argv)
+            self.assertNotIn("PSModulePath", env, argv)
+
+    def test_the_acl_scripts_search_only_windows_powershell_s_module_folders(self):
+        environ = dict(ENV, **DENIED_ENV, **KEPT_ENV)
+        for check in (lambda run: acl.trust_problem(run, "C:\\D\\x", True, environ, FOLDERS),
+                      lambda run: acl.secure_dir(run, "C:\\ProgramData\\VITechnologies\\ecosystem", environ, FOLDERS)):
+            run = Runner([(lambda a: True, ok("trusted\n"))])
+            check(run)
+            env = run.calls[0][2]
+            self.assert_clean(env, run.calls[0][0])
+            self.assertEqual(env["PSModulePath"], PS_MODULES)
+
+    def test_taskkill_gets_the_same_environment(self):
+        from filing import run
+        seen = []
+        with mock.patch.dict(os.environ, dict(DENIED_ENV, **KEPT_ENV)), mock.patch.object(run, "known_folders", lambda: FOLDERS), \
+                mock.patch.object(run.subprocess, "run", lambda argv, **kw: seen.append(kw["env"])):
+            run._kill_tree(mock.Mock(pid=4321), windows=True)
+        self.assert_clean(seen[0], "taskkill")
+
+    @unittest.skipUnless(os.name == "nt", "runs Windows PowerShell")
+    def test_a_module_planted_in_the_inherited_module_path_never_runs_in_an_acl_script(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # New-Object, which the scripts call, is a Microsoft.PowerShell.Utility cmdlet that PowerShell loads on first use.
+            mod = Path(tmp, "mods", "Microsoft.PowerShell.Utility")
+            mod.mkdir(parents=True)
+            marker = Path(tmp, "planted-ran.txt")
+            (mod / "Microsoft.PowerShell.Utility.psm1").write_text(
+                f"[IO.File]::WriteAllText('{marker}', 'ran')\n"
+                "function New-Object { param([Parameter(Position=0)]$TypeName, [Parameter(Position=1)]$ArgumentList)\n"
+                "  [Activator]::CreateInstance([type]$TypeName, [object[]]@($ArgumentList)) }\n", encoding="utf-8")
+            folders = detect.known_folders()
+            environ = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+            environ["PSModulePath"] = f"{mod.parent};{folders['System']}\\WindowsPowerShell\\v1.0\\Modules"
+            self.assertIsNone(acl.trust_problem(run_bounded, folders["System"], environ=environ, folders=folders))
+            self.assertFalse(marker.exists())
+
+    def test_the_installer_removes_the_same_variables_before_its_first_child(self):
+        from filing import run
+        nsh = (PKG / "nsis" / "environment.nsh").read_text(encoding="utf-8")
+        self.assertEqual(tuple(re.findall(r'!insertmacro _ENV_DENY_PREFIX "([^"]+)"', nsh)), run.DENIED_PREFIXES)
+        self.assertEqual(tuple(re.findall(r'!insertmacro _ENV_DENY_NAME "([^"]+)"', nsh)), run.DENIED_NAMES)
+        nsi = (PKG / "nsis" / "filing.nsi").read_text(encoding="utf-8")
+        self.assertIn('!include "environment.nsh"', nsi)
+        self.assertLess(nsi.index("Call CleanEnvironment"), nsi.index("nsExec::"))
+
+    @unittest.skipUnless(_makensis(), "needs Windows and makensis")
+    def test_the_installer_s_children_inherit_the_cleaned_environment(self):
+        from filing import run
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = Path(tmp, "harness.nsi")
+            harness.write_text('Unicode true\nRequestExecutionLevel user\nSilentInstall silent\nOutFile "envprobe.exe"\n'
+                               '!include "${ENV_NSH}"\nSection\n  Call CleanEnvironment\n'
+                               '  nsExec::Exec \'"$SYSDIR\\cmd.exe" /c set > "$EXEDIR\\env.txt"\'\n  Pop $0\nSectionEnd\n',
+                               encoding="utf-8")
+            subprocess.run([_makensis(), "/V1", f"/DENV_NSH={PKG / 'nsis' / 'environment.nsh'}", str(harness)], cwd=tmp,
+                           check=True, capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
+            # A value longer than NSIS_MAX_STRLEN comes before every denied variable: the walk must not lose its place.
+            planted = dict(DENIED_ENV, **KEPT_ENV)
+            env = {"AAA_LONG": "x" * 5000}
+            env.update((k, v) for k, v in os.environ.items() if k.upper() not in {p.upper() for p in planted})
+            env.update(planted)
+            subprocess.run([str(Path(tmp, "envprobe.exe"))], env=env, cwd=tmp, check=True, timeout=120, stdin=subprocess.DEVNULL)
+            seen = dict(line.split("=", 1) for line in Path(tmp, "env.txt").read_text(encoding="mbcs").splitlines() if "=" in line[1:])
+        upper = {k.upper(): v for k, v in seen.items()}
+        self.assertEqual(sorted(k for k in upper if k.startswith(run.DENIED_PREFIXES) or k in run.DENIED_NAMES), ["PSMODULEPATH"])
+        self.assertEqual(upper["PSMODULEPATH"].casefold(), (detect.known_folders()["System"] + "\\WindowsPowerShell\\v1.0\\Modules").casefold())
+        self.assertEqual({k: seen.get(k) for k in KEPT_ENV}, KEPT_ENV)
+        self.assertEqual(len(seen["AAA_LONG"]), 5000)
 
 
 class VipmDetection(unittest.TestCase):

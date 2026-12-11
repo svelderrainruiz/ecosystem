@@ -12,8 +12,9 @@ or hooks run commands, or plant a junction where the kit writes. So the kit:
   inheritance off and is admin-only, inheritable entries included; nothing is ever re-permissioned;
 - trusts an existing folder below the root only when it passes the same owner, write-access and reparse-point checks.
 
-All of it is .NET called from Windows PowerShell (no Get-Acl or other module cmdlet, whose autoload can fail when a PowerShell 7
-PSModulePath is inherited), bounded like every other external call.
+All of it is .NET called from Windows PowerShell, bounded like every other external call. Its one module cmdlet, New-Object, is loaded
+from Windows PowerShell's own module folders only: `PSModulePath` names its folder under the System folder (INST-REQ-124), so neither
+an inherited PowerShell 7 path nor a module in the user's Documents folder is searched. Get-Acl is not used.
 """
 import ntpath
 import os
@@ -115,13 +116,20 @@ try {
 """
 
 
+def _ps_home(folders):
+    """Windows PowerShell's folder under the System folder Windows reports (known_folders), not under SystemRoot, which the user can set."""
+    return ntpath.join(folders["System"], "WindowsPowerShell", "v1.0")
+
+
 def _powershell(folders):
-    """Windows PowerShell from the System folder Windows reports (known_folders), not from SystemRoot, which the user can set."""
-    return ntpath.join(folders["System"], "WindowsPowerShell", "v1.0", "powershell.exe")
+    return ntpath.join(_ps_home(folders), "powershell.exe")
 
 
 def _run_script(run, script, environ, folders, **variables):
-    env = dict(child_env(base=environ), **variables)
+    # New-Object comes from the first folder in PSModulePath that holds its module, and without the variable (or with the machine's
+    # default) Windows PowerShell puts the user's Documents module folder first: only its own module folder is named (it adds Program
+    # Files' admin-only one).
+    env = dict(child_env(base=environ), PSModulePath=ntpath.join(_ps_home(folders), "Modules"), **variables)
     r = run([_powershell(folders), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
             ACL_TIMEOUT, env=env)
     if r.timed_out:
