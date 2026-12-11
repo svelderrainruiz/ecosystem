@@ -3,9 +3,9 @@
 The helper runs elevated. ProgramData lets standard users create folders, so a user could pre-create a plugins copy whose Git config
 or hooks run commands, or plant a junction where the kit writes. So the kit:
 
-- walks the path from %ProgramData% down to its root folder, creating what is missing, and refuses to go on when a folder on the
-  way is a reparse point, is not owned by Administrators, SYSTEM or TrustedInstaller, or lets another account delete, rename or
-  re-permission what it holds;
+- walks the path from %ProgramData% (itself included) down to its root folder, creating what is missing, and refuses to go on when
+  a folder on the way is a reparse point, is not owned by Administrators, SYSTEM or TrustedInstaller, or lets another account delete,
+  rename or re-permission what it holds; %ProgramData% is checked before anything is created below it;
 - replaces the root folder's permissions with an allowlist (owner Administrators, inheritance off, Administrators and SYSTEM full
   control, Users read and execute) and checks the result, inheritable entries included;
 - trusts an existing folder below the root only when it passes the same owner, write-access and reparse-point checks.
@@ -72,7 +72,9 @@ try {
     $target = [IO.Path]::GetFullPath($env:FILING_ACL_PATH).TrimEnd('\')
     if (-not $target.StartsWith($base + '\', [StringComparison]::OrdinalIgnoreCase)) { 'refused: outside-base'; exit 0 }
     $baseInfo = New-Object IO.DirectoryInfo $base
-    if (-not $baseInfo.Exists -or ($baseInfo.Attributes -band [IO.FileAttributes]::ReparsePoint)) { 'refused: base'; exit 0 }
+    # The base gets the intermediate folders' check before anything is created below it: an owner or a replace right outside
+    # Administrators, SYSTEM and TrustedInstaller would let that account swap the child the kit is about to secure.
+    if (-not $baseInfo.Exists -or (Get-Problem $baseInfo $replaceMask $false)) { 'refused: base'; exit 0 }
     $parts = $target.Substring($base.Length + 1).Split('\')
     $cur = $base
     for ($k = 0; $k -lt $parts.Length; $k++) {

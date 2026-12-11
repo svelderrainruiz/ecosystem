@@ -1087,6 +1087,13 @@ class AdminOnly(unittest.TestCase):
         env = run.calls[0][2]
         self.assertEqual((env["FILING_ACL_BASE"], env["FILING_ACL_PATH"]), ("C:\\ProgramData", "C:\\ProgramData\\VITechnologies\\ecosystem"))
 
+    @unittest.skipUnless(os.name == "nt", "the ACL scripts run in Windows PowerShell")
+    def test_a_programdata_base_the_user_owns_is_refused_before_anything_is_created(self):
+        with tempfile.TemporaryDirectory() as base:
+            target = os.path.join(base, "VITechnologies", "ecosystem")
+            self.assertEqual(acl.secure_dir(run_bounded, target, dict(os.environ, ProgramData=base)), "base")
+            self.assertEqual(os.listdir(base), [])
+
 
 class NsisScript(unittest.TestCase):
     """INST-REQ-114, 115: the kit is per-machine and ships every module of the helper."""
