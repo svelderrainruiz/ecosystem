@@ -803,6 +803,41 @@ class Setup(unittest.TestCase):
         self.assertEqual(w.read("filing.json")["pluginsCopies"], clones)
         self.assertEqual({c["state"] for c in w.read("receipts/detection.json")["pluginsCopies"]}, {"ready"})
 
+    def test_an_indexless_copy_without_the_pinned_origin_is_left_untouched(self):
+        w = World(self)
+        first, second = PINS["pluginsCopies"]
+        origins = {
+            first["name"]: ok("https://example.invalid/another-origin.git\n"),
+            second["name"]: Result(exit_code=1, stderr="fatal: No such remote 'origin'"),
+        }
+        w.run.rules.insert(0, (has("remote", "get-url"), lambda a: origins[Path(w._path(a)).name]))
+        before = {}
+        for copy in (first, second):
+            folder = w.data / "plugins" / copy["name"]
+            (folder / ".git").mkdir(parents=True)
+            (folder / ".git" / "index.lock").write_bytes(b"unfinished")
+            (folder / "operator.vi").write_bytes(b"keep")
+            before[copy["name"]] = {
+                path.relative_to(folder).as_posix(): path.read_bytes()
+                for path in folder.rglob("*") if path.is_file()
+            }
+
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED, log)
+        receipt = w.read("receipts/detection.json")
+        copies = {c["name"]: c for c in receipt["pluginsCopies"]}
+        self.assertEqual(copies[first["name"]]["reason"], "other-origin")
+        self.assertEqual(copies[second["name"]]["reason"], "not-a-copy")
+        for copy in (first, second):
+            folder = w.data / "plugins" / copy["name"]
+            after = {
+                path.relative_to(folder).as_posix(): path.read_bytes()
+                for path in folder.rglob("*") if path.is_file()
+            }
+            self.assertEqual(after, before[copy["name"]])
+        self.assertFalse([c for c in w.run.calls if "clone" in c[0] or "checkout" in c[0]])
+        self.assertFalse((w.data / "filing.json").exists())
+
     def test_a_copy_that_cannot_be_deleted_is_repair_failed_and_not_filed(self):
         w = World(self)
         broken, good = PINS["pluginsCopies"]

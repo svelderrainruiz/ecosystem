@@ -242,19 +242,19 @@ def _existing_copy(m, git, copy, path, env):
     problem = _trust(m, path, recursive=True)
     if problem:
         return {"state": "failed", "reason": f"untrusted-{problem}"}
-    if not m.isfile(os.path.join(dot_git, "index")):
-        # No index: the kit's clone never finished its first checkout (it failed, timed out or was killed, possibly leaving
-        # .git\index.lock and part of the files). Nobody has worked in it and Git cannot repair it in place, so the admin-only copy
-        # is deleted, without following any link, and cloned again.
-        reason = m.remove_tree(path)
-        if reason or m.isdir(path):
-            return {"state": "repair-failed", "reason": reason or "delete-failed"}
-        return "clone"
     r = _git(m, git, path, ["remote", "get-url", "origin"], env)
     if not r.ok:
         return {"state": "failed", "reason": "not-a-copy"}
     if r.stdout.strip().removesuffix(".git").casefold() != copy["url"].removesuffix(".git").casefold():
         return {"state": "failed", "reason": "other-origin"}
+    if not m.isfile(os.path.join(dot_git, "index")):
+        # No index: the pinned clone never finished its first checkout (it failed, timed out or was killed, possibly leaving
+        # .git\index.lock and part of the files). Only after verifying its origin and the admin-only trust above can this copy
+        # be treated as an unfinished clone and deleted, without following any link, before cloning it again.
+        reason = m.remove_tree(path)
+        if reason or m.isdir(path):
+            return {"state": "repair-failed", "reason": reason or "delete-failed"}
+        return "clone"
     # Untracked files count as local changes too: an extra VI in the copy would otherwise be filed as the pinned commit.
     r = _git(m, git, path, ["status", "--porcelain", "--untracked-files=all"], env)
     if not r.ok:
