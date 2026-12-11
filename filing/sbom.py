@@ -238,8 +238,9 @@ def _component_errors(where, comp, refs):
     errors = []
     if not isinstance(comp, dict):
         return [f"{where} is not an object"]
-    if comp.get("type") not in COMPONENT_TYPES:
-        errors.append(f"{where} has no valid CycloneDX 1.5 type: {comp.get('type')!r}")
+    kind = comp.get("type")
+    if not isinstance(kind, str) or kind not in COMPONENT_TYPES:
+        errors.append(f"{where} has no valid CycloneDX 1.5 type: {kind!r}")
     name = comp.get("name")
     if not isinstance(name, str) or not name.strip():
         errors.append(f"{where} has no name")

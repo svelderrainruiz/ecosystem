@@ -399,7 +399,8 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
     steps["extension"] = {"state": "skipped", "reason": EXTENSION_SKIPPED}
     python = detect.detect_python(m.run, env, m.registry, pins["python"], m.exists)
     git_exe = detect.find_git(m.environ, m.exists)
-    git = detect.detect_git(m.run, env, git_exe)
+    genv = git_env(env)
+    git = detect.detect_git(m.run, genv, git_exe)
 
     root = os.path.join(program_data, "plugins")
     if git["present"]:
@@ -407,7 +408,7 @@ def setup(m, pins, program_data, work, kit_version=__version__, kit_exe=None, lo
     copies, ready = [], []
     for copy in pins["pluginsCopies"]:
         path = os.path.join(root, copy["name"])
-        state = ensure_copy(m, git_exe if git["present"] else None, copy, path, git_env(env))
+        state = ensure_copy(m, git_exe if git["present"] else None, copy, path, genv)
         copies.append({"name": copy["name"], "commit": copy["commit"], **{k: v for k, v in state.items() if k != "commit"}})
         if state["state"] == "ready":
             ready.append((copy, path))

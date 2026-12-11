@@ -513,6 +513,9 @@ class Inventory(unittest.TestCase):
             "metadata": dict(good, metadata=[]),
             "components is not a list": dict(good, components={}),
             "type": dict(good, components=[{"type": "program", "name": "x"}]),
+            "type: []": dict(good, components=[{"type": [], "name": "x"}]),
+            "type: {}": dict(good, components=[{"type": {}, "name": "x"}]),
+            "metadata.component has no valid": dict(good, metadata=dict(good["metadata"], component={"type": [], "name": "m"})),
             "no name": dict(good, components=[{"type": "application", "name": " "}]),
             "repeats the bom-ref": dict(good, components=[{"type": "file", "name": "a", "bom-ref": "r"}, {"type": "file", "name": "b", "bom-ref": "r"}]),
             "serialNumber": dict(good, serialNumber="12"),
@@ -874,14 +877,18 @@ class Setup(unittest.TestCase):
     def test_git_never_prompts_and_takes_no_outside_configuration(self):
         w = World(self)
         w.m.environ.update(GIT_DIR="C:\\Users\\Public\\evil", git_work_tree="C:\\x", GIT_CONFIG_COUNT="1",
-                           GIT_CONFIG_KEY_0="core.fsmonitor", GIT_CONFIG_VALUE_0="evil.exe")
+                           GIT_CONFIG_KEY_0="core.fsmonitor", GIT_CONFIG_VALUE_0="evil.exe",
+                           GIT_TRACE2_EVENT="C:\\Users\\Public\\trace.json")
         w.setup()
-        calls = [c for c in w.run.calls if c[0][0] == GIT and "--version" not in c[0]]
-        self.assertTrue(calls)
-        for argv, _, env in calls:
+        every = [c for c in w.run.calls if c[0][0] == GIT]
+        self.assertTrue(any("--version" in c[0] for c in every))
+        for _, _, env in every:
             self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
             self.assertEqual(env["GIT_CONFIG_GLOBAL"], os.devnull)
             self.assertEqual(sorted(k for k in env if k.upper().startswith("GIT_")), ["GIT_CONFIG_GLOBAL", "GIT_TERMINAL_PROMPT"])
+        calls = [c for c in every if "--version" not in c[0]]
+        self.assertTrue(calls)
+        for argv, _, _ in calls:
             self.assertTrue(argv[2].startswith("safe.directory="))
             self.assertEqual(argv[3:7], ["-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false"])
         clone = next(c[0] for c in calls if "clone" in c[0])
