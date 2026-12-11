@@ -1417,6 +1417,25 @@ class Cli(unittest.TestCase):
                 self.assertEqual(cli.main(["validate", str(good)]), 0)
             self.assertEqual(err.getvalue(), "")
 
+    def test_a_32_bit_python_still_validates_a_file_through_python_m_filing(self):
+        # Through the entry point (ecosystem#137): a 64-bit check placed before main(), at module level or in the __main__ guard,
+        # would refuse `python -m filing validate` in a 32-bit Python although main() itself still validates. A child Python keeps
+        # the patched struct.calcsize out of this process; detect is the control that the patch reaches the real check.
+        child = ("import runpy, struct, sys\n"
+                 "real = struct.calcsize\n"
+                 "struct.calcsize = lambda fmt: 4 if fmt == 'P' else real(fmt)\n"
+                 "sys.argv = ['filing', *sys.argv[1:]]\n"
+                 "runpy.run_module('filing', run_name='__main__', alter_sys=True)\n")
+        with tempfile.TemporaryDirectory() as d:
+            good = Path(d) / "inventory.cdx.json"
+            good.write_text(sbom.dumps(sbom.build_inventory([], [], "0.1.0")), encoding="utf-8")
+            for argv, code, said in ((["validate", str(good)], 0, ""), (["detect"], provision.EXIT_USAGE, "needs a 64-bit Python")):
+                r = subprocess.run([sys.executable, "-c", child, *argv], cwd=ROOT, capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, code, (argv, r.stderr))
+                self.assertIn(said, r.stderr, argv)
+                if not said:
+                    self.assertEqual(r.stderr, "", argv)
+
     def test_malformed_pins_are_bad_input_not_a_traceback(self):
         good = json.loads((PKG / "pins.json").read_text(encoding="utf-8"))
         shapes = {"top level is a list": [], "a section is a list": dict(good, vipm=[]),

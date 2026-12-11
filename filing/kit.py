@@ -10,7 +10,9 @@ elsewhere). The clean check runs without fsmonitor, and the build refuses tracke
 (skip-worktree or assume-unchanged). These checks catch the builder's own edits, not anyone else who can write to the checkout.
 git status trusts each file's cached stat data (size, times, and the inode and owner where the system reports them) and reads its
 content, through any clean filter, only when those changed or when the entry is racily clean (its cached modification time is not
-older than the index file). So a clean filter set in .git/config or .git/info/attributes can hide an edit that keeps the size, and
+older than the index file, in whole seconds unless git was built with USE_NSEC, which git's own build files at 2.53 do not set, Git
+for Windows' included). So a clean filter set in .git/config or .git/info/attributes can hide an edit that keeps the size, or any
+edit to a file committed empty (git reads such a file through the filter even when its size changed), and
 so can an edit that keeps the size and restores the modification time. On Windows, git's change time is the file's creation time,
 which an edit in place leaves as it is, so Git for Windows hides such an edit with its default settings; where any write sets the
 change time, it takes core.trustctime=false or core.checkStat=minimal. In git 2.53's code (statinfo.c), minimal stops comparing the
