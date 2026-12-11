@@ -113,7 +113,13 @@ class Redactor:
         for shape in (_SERIAL_SHAPE, _NI_SERIAL_SHAPE):
             text = shape.sub(REDACTED, text)
         text = _ANY_CASE_SHAPES[1].sub(_key_like, text)
-        return _outside_markers(self._names, text) if names and self._names else text
+        if names and self._names:
+            # A marker is an edge, so taking one name off can end another name at it (accounts jdoe_ and admin: jdoe_jdoe_admin gives
+            # jdoe_jdoe_[redacted], then jdoe_[redacted][redacted]). Names are taken off until nothing changes; a pass that changes
+            # the text replaces at least one character outside the markers, so this ends.
+            while (masked := _outside_markers(self._names, text)) != text:
+                text = masked
+        return text
 
     def deep(self, obj, names=True):
         """A copy of obj with every string value redacted. Keys are the kit's own and stay as they are; under KIT_OWNED_KEYS only

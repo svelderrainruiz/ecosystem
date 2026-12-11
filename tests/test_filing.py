@@ -918,6 +918,18 @@ class Inventory(unittest.TestCase):
         doc = sbom.build_inventory(PINS["pluginsCopies"], [("Tool for x_jdoe_y", "1", "")], "0.1.0", "ab" * 32)
         self.assertEqual(r.inventory_leaks(doc), ["Tool for x_jdoe_y"])
 
+    def test_a_name_that_only_a_redaction_next_to_it_separates_is_redacted_in_the_same_call(self):
+        """Copilot on ccd0742: with the accounts jdoe_ and admin, taking admin off jdoe_jdoe_admin ends the second jdoe_ at a marker,
+        and taking that off ends the first one at a marker. One call takes off all three, so the inventory is written, not refused."""
+        reg = registry({(64, f"{UNINSTALL}\\U"): {"DisplayName": "jdoe_jdoe_admin", "DisplayVersion": "1.0", "Publisher": "x_jdoe_"}})
+        r = sbom.Redactor(["jdoe_", "admin"])
+        self.assertEqual(r("jdoe_jdoe_admin"), "[redacted]" * 3)
+        self.assertEqual(r("jdoe_admin jdoe_x"), "[redacted][redacted] jdoe_x")
+        programs = sbom.installed_programs(reg, r)
+        self.assertIn(("[redacted]" * 3, "1.0", "x_[redacted]"), programs)
+        doc = sbom.build_inventory(PINS["pluginsCopies"], programs, "0.1.0", "ab" * 32)
+        self.assertEqual(r.inventory_leaks(doc), [])
+
     def test_an_account_or_recorded_value_named_redacted_leaves_redacted_text_as_it_is(self):
         r = sbom.Redactor(["redacted"], secrets=["Redacted"])
         self.assertEqual(r("[redacted] by redacted"), "[redacted] by [redacted]")
