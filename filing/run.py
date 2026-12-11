@@ -14,9 +14,10 @@ from .detect import known_folders
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 KILL_TIMEOUT = 30
 # Variables that make a child load or run code the user chose, so it would run as administrator (INST-REQ-124): .NET Framework and
-# .NET profilers (MITRE ATT&CK T1574.012), runtime settings and startup hooks, Python's and Node's, PowerShell's module path (a
-# PowerShell child gets the System folder's instead) and Git's. Windows variable names ignore case.
-DENIED_PREFIXES = ("COR_", "CORECLR_", "COMPLUS_", "DOTNET_", "PYTHON", "GIT_", "GCM_")
+# .NET profilers (MITRE ATT&CK T1574.012), runtime settings and startup hooks, Python's and Node's, OpenSSL's (the file OPENSSL_CONF
+# names can load any DLL, at `import hashlib` even under `python -E`), PowerShell's module path (a PowerShell child gets the System
+# folder's instead) and Git's. Windows variable names ignore case.
+DENIED_PREFIXES = ("COR_", "CORECLR_", "COMPLUS_", "DOTNET_", "PYTHON", "GIT_", "GCM_", "OPENSSL_")
 DENIED_NAMES = ("PSMODULEPATH", "NODE_OPTIONS", "SSH_ASKPASS", "SSLKEYLOGFILE")
 
 

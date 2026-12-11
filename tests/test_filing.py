@@ -274,8 +274,9 @@ DENIED_ENV = {"COR_ENABLE_PROFILING": "1", "cor_profiler": "{11111111-2222-3333-
               "COMPlus_InstallRoot": "C:\\Users\\Public\\clr", "DOTNET_STARTUP_HOOKS": "C:\\Users\\Public\\h.dll",
               "PYTHONPATH": "C:\\Users\\Public\\py", "PSModulePath": "C:\\Users\\Public\\mods",
               "node_options": "--require C:\\Users\\Public\\n.js", "GIT_DIR": "C:\\Users\\Public\\g", "GCM_TRACE": "C:\\Users\\Public\\t",
-              "SSH_ASKPASS": "C:\\Users\\Public\\a.exe", "SSLKEYLOGFILE": "C:\\Users\\Public\\k.log"}
-KEPT_ENV = {"CORX": "1", "MYPYTHON": "1", "NODE_OPTIONS_X": "1", "KEEP_ME": "C:\\Users\\Public"}
+              "SSH_ASKPASS": "C:\\Users\\Public\\a.exe", "SSLKEYLOGFILE": "C:\\Users\\Public\\k.log",
+              "OPENSSL_CONF": "C:\\Users\\Public\\o.cnf", "openssl_modules": "C:\\Users\\Public\\m"}
+KEPT_ENV = {"CORX": "1", "MYPYTHON": "1", "NODE_OPTIONS_X": "1", "MY_OPENSSL_CONF": "1", "KEEP_ME": "C:\\Users\\Public"}
 # Names longer than NSIS_MAX_STRLEN (1024): the installer removes or keeps each whole.
 DENIED_ENV["COR_" + "L" * 2000] = "1"
 KEPT_ENV["KEEP_" + "K" * 2000] = "kept"
@@ -368,6 +369,11 @@ class ChildEnvironment(unittest.TestCase):
         self.assertLess(nsi.index("Call CleanEnvironment"), nsi.index("nsExec::"))
         # A name the installer could not copy, and so could not remove, stops it before its first child.
         self.assertRegex(nsi, r"Call CleanEnvironment\r?\n\s+\$\{If\} \$\{Errors\}\r?\n\s+DetailPrint [^\r\n]+\r?\n\s+SetErrorLevel 5\r?\n\s+Abort ")
+        # The kit is 32-bit, and the SysWOW64 PowerShell searches the user's Documents module folder first even with that PSModulePath:
+        # the bootstrap starts with WOW64 file system redirection off, so $SYSDIR's powershell.exe is the 64-bit one.
+        self.assertRegex(nsi, r"\$\{DisableX64FSRedirection\}\r?\n\s+nsExec::ExecToLog '\"\$SYSDIR\\WindowsPowerShell\\v1\.0\\powershell\.exe\""
+                              r"[^\r\n]+\r?\n\s+\$\{EnableX64FSRedirection\}\r?\n")
+        self.assertEqual((nsi.count("${DisableX64FSRedirection}"), nsi.count("${EnableX64FSRedirection}")), (1, 1))
 
     @unittest.skipUnless(_makensis(), "needs Windows and makensis")
     def test_the_installer_s_children_inherit_the_cleaned_environment(self):
@@ -389,6 +395,7 @@ class ChildEnvironment(unittest.TestCase):
             seen = dict(line.split("=", 1) for line in Path(tmp, "env.txt").read_text(encoding="mbcs").splitlines() if "=" in line[1:])
         upper = {k.upper(): v for k, v in seen.items()}
         self.assertEqual(sorted(k for k in upper if k.startswith(run.DENIED_PREFIXES) or k in run.DENIED_NAMES), ["PSMODULEPATH"])
+        self.assertEqual(sorted(k.upper() for k in DENIED_ENV if k.upper() in upper), ["PSMODULEPATH"])
         self.assertEqual(upper["PSMODULEPATH"].casefold(), (detect.known_folders()["System"] + "\\WindowsPowerShell\\v1.0\\Modules").casefold())
         self.assertEqual({k: seen.get(k) for k in KEPT_ENV}, KEPT_ENV)
         self.assertEqual(len(seen["AAA_LONG"]), 5000)

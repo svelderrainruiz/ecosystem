@@ -107,7 +107,11 @@ Section "Install"
   Call ReadPython
   ${If} $Python == ""
     DetailPrint "Installing the pinned Python 3.14 for all users (size and sha256 checked first)"
+    ; The kit is 32-bit, so $SYSDIR's powershell.exe would be the SysWOW64 one, which searches the user's Documents module folder
+    ; first even with the PSModulePath set above (INST-REQ-124): the bootstrap runs in the 64-bit Windows PowerShell.
+    ${DisableX64FSRedirection}
     nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\bootstrap-python.ps1" -Pins "$INSTDIR\filing\pins.json" -Work "$PLUGINSDIR\work"'
+    ${EnableX64FSRedirection}
     Pop $1
     Call ReadPython
     ${If} $1 == 44

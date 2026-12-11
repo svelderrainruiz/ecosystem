@@ -68,6 +68,7 @@ Function CleanEnvironment
       !insertmacro _ENV_DENY_PREFIX "PYTHON"
       !insertmacro _ENV_DENY_PREFIX "GIT_"
       !insertmacro _ENV_DENY_PREFIX "GCM_"
+      !insertmacro _ENV_DENY_PREFIX "OPENSSL_"
       !insertmacro _ENV_DENY_NAME "PSMODULEPATH"
       !insertmacro _ENV_DENY_NAME "NODE_OPTIONS"
       !insertmacro _ENV_DENY_NAME "SSH_ASKPASS"
