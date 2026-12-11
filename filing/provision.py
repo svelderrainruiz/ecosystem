@@ -594,7 +594,9 @@ def setup(m, pins, program_data, kit_version=__version__, kit_exe=None, log=prin
         log(f"refusing to run: the ProgramData folder could not be made admin-only ({problem}); nothing was written")
         return EXIT_STEP_FAILED
     os.makedirs(program_data, exist_ok=True)
-    for sub in ("receipts", "sbom", "plugins", "downloads"):
+    # downloads is not looked at here: os.path.isdir would follow a link planted in its place before it is refused (to a share, an
+    # elevated network connection). secure_dir below refuses a link there without following it.
+    for sub in ("receipts", "sbom", "plugins"):
         folder = os.path.join(program_data, sub)
         problem = _trust(m, folder) if os.path.isdir(folder) else None
         if problem:

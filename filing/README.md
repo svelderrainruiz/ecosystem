@@ -52,9 +52,11 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
      which only administrators can change. Like the root, `downloads` and each download's folder get the kit's allowlist (owner
      Administrators, inheritance off) in the call that creates them, so neither takes the creator's default owner and permissions
      when the root's entries do not inherit. An existing `downloads` folder that is not admin-only with inheritance off, or a file or
-     dangling link in its place, stops the run, like `receipts`; a download's folder that cannot be made so fails the step with
-     `download-folder-failed` before anything is downloaded. Installers are not downloaded into the user's temporary folder, where
-     a process the user runs without elevation could swap the file between its check and its run. Just before an installer runs, the
+     link in its place, stops the run before anything is downloaded; only that admin-only check looks at `downloads`, and it refuses a
+     link before reading anything through it, so a link to a share is never followed. A download's folder that cannot be made so
+     fails the step with `download-folder-failed` before anything is downloaded. Installers are not downloaded into the user's
+     temporary folder, where a process the user runs without elevation could swap the file between its check and its run. Just
+     before an installer runs, the
      helper checks its size and sha256 again (the step fails with `changed-before-run` if they differ), and it deletes the installer
      and its folder afterwards, whether it ran or not. With a folder of its own, two setup runs at once never remove or replace each
      other's installer; a folder left by a run that was stopped stays until it is removed by hand. Each download is written to a new file: whatever is at its path is removed first, so a hard link or a

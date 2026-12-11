@@ -140,13 +140,20 @@ def exe(path):
 
 
 def secure_by_mkdir(run, path, environ, folders):
-    """acl.secure_dir's verdicts without Windows: it makes the folder and any missing parent, accepts one that is already a folder,
-    and refuses (error) when something else is in its place."""
+    """acl.secure_dir's verdicts without Windows: a link or junction in place is refused as reparse-point without being followed;
+    otherwise it makes the folder and any missing parent, accepts one that is already a folder, and refuses (error) when something
+    else is in its place."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        st = None
+    if st is not None and (stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        return "reparse-point"
     try:
         os.makedirs(path, exist_ok=True)
     except OSError:
         return "error"
-    return None if os.path.isdir(path) and not os.path.islink(path) else "error"
+    return None if os.path.isdir(path) else "error"
 
 
 class World:
@@ -311,6 +318,15 @@ PS_MODULES = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules"
 def _makensis():
     found = shutil.which("makensis") or "C:\\Program Files (x86)\\NSIS\\makensis.exe"
     return found if os.name == "nt" and os.path.isfile(found) else None
+
+
+def _link_folder(target, link):
+    """A link to the folder target that needs no privilege: a junction on Windows, a symbolic link elsewhere."""
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
 
 
 class ChildEnvironment(unittest.TestCase):
@@ -1182,32 +1198,52 @@ class Setup(unittest.TestCase):
         self.assertEqual(fresh.setup()[0], provision.EXIT_STEP_FAILED)
         self.assertFalse(fresh.data.joinpath("filing.json").exists())
 
-    def test_an_untrusted_downloads_folder_stops_the_run_before_anything_is_downloaded(self):
-        w = World(self, reg=registry({(64, detect.NODE_KEY): None}), files={VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, PY, GIT, CODE})
-        (w.data / "downloads").mkdir(parents=True)
-        w.untrusted["downloads"] = "writable"
-        code, log = w.setup()
-        self.assertEqual(code, provision.EXIT_STEP_FAILED)
-        self.assertIn("downloads is not admin-only (writable)", log)
-        self.assertEqual(w.fetched, [])
-        self.assertFalse((w.data / "receipts").exists())
-
     def test_a_downloads_folder_that_cannot_be_made_admin_only_stops_the_run_before_anything_is_downloaded(self):
-        for case, problem in (("a file in its place", "error"), ("an existing folder with inherited entries", "inherited")):
+        for case, problem in (("writable by others", "writable"), ("an existing folder with inherited entries", "inherited"),
+                              ("a file in its place", "error"), ("a link in its place", "reparse-point")):
             with self.subTest(case):
                 w = World(self, reg=registry({(64, detect.NODE_KEY): None}),
                           files={VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, PY, GIT, CODE})
                 w.data.mkdir(parents=True, exist_ok=True)
+                downloads, elsewhere = w.data / "downloads", w.root / "elsewhere"
                 if problem == "error":
-                    (w.data / "downloads").write_bytes(b"not a folder")
+                    downloads.write_bytes(b"not a folder")
+                elif problem == "reparse-point":
+                    elsewhere.mkdir()
+                    _link_folder(elsewhere, downloads)
                 else:
-                    (w.data / "downloads").mkdir()
+                    downloads.mkdir()
                     w.unsecurable["downloads"] = problem
-                code, log = w.setup()
+                # Copilot on 04fe41e: nothing looks behind a link in place of downloads before it is refused (os.path.isdir
+                # would follow it, to a share as an elevated network connection); secure_dir is the only check of downloads. The
+                # real one runs in PowerShell, so lookups made by the fake one in this process are not counted.
+                looked, inside = [], []
+                fake_secure = w.m.secure
+
+                def secure(*args):
+                    inside.append(True)
+                    try:
+                        return fake_secure(*args)
+                    finally:
+                        inside.pop()
+                w.m.secure = secure
+
+                def spy(real):
+                    def call(path, *args, **kwargs):
+                        if not inside and os.path.normcase(os.fspath(path)) == os.path.normcase(str(downloads)):
+                            looked.append(real.__name__)
+                        return real(path, *args, **kwargs)
+                    return call
+                with mock.patch.object(os.path, "isdir", spy(os.path.isdir)), \
+                        mock.patch.object(os.path, "exists", spy(os.path.exists)), mock.patch.object(os, "stat", spy(os.stat)):
+                    code, log = w.setup()
                 self.assertEqual(code, provision.EXIT_STEP_FAILED)
                 self.assertIn(f"refusing to run: downloads could not be made admin-only ({problem}); nothing was written", log)
-                self.assertEqual(w.fetched, [])
+                self.assertEqual((looked, w.fetched), ([], []))
+                self.assertNotIn(str(downloads), [p for p, _ in getattr(w, "trust_checks", [])])
                 self.assertFalse((w.data / "receipts").exists())
+                if elsewhere.exists():
+                    self.assertEqual(os.listdir(elsewhere), [])
 
     def test_an_installer_that_changed_after_its_download_is_not_run(self):
         w = World(self, reg=registry({(64, detect.NODE_KEY): None}), files={VIPM, LV_DIR + "LabVIEW.exe", CLI, VI, PY, GIT, CODE})
