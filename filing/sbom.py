@@ -84,6 +84,30 @@ def _outside_markers(pattern, text):
     return REDACTED.join(pattern.sub(REDACTED, part) for part in text.split(REDACTED))
 
 
+def _spans_outside_markers(pattern, text):
+    """The (start, end) spans in text of the matches _outside_markers would replace."""
+    spans, offset = [], 0
+    for part in text.split(REDACTED):
+        spans.extend((offset + m.start(), offset + m.end()) for m in pattern.finditer(part))
+        offset += len(part) + len(REDACTED)
+    return spans
+
+
+def _mask_spans(text, spans):
+    """text with each group of overlapping spans replaced by one marker."""
+    merged = []
+    for start, end in sorted(spans):
+        if merged and start < merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    out, pos = [], 0
+    for start, end in merged:
+        out += [text[pos:start], REDACTED]
+        pos = end
+    return "".join(out) + text[pos:]
+
+
 # Name passes that change a value before it is taken off whole (Redactor.__call__): jdoe_ repeated 15 times before admin still
 # comes out name by name.
 _NAME_PASSES = 16
@@ -113,7 +137,11 @@ class Redactor:
         text = _PROFILE_PATH.sub(REDACTED, text)
         text = _PROFILE_VAR.sub(REDACTED, text)
         if self._secrets:
-            text = _outside_markers(self._secrets, text)
+            # Recorded values and licence keys are found in the same text and taken off together (#134). Values first left
+            # ABCD-[redacted]-IJKL-MNOP when a value was one group of the key; keys first would leave the rest of a value that holds a
+            # key and more. The key pass below still masks a key that only a value's marker ends (XSECRETABCD-EFGH-IJKL).
+            keys = [m.span() for m in _ANY_CASE_SHAPES[0].finditer(text) if _licence_like(m) == REDACTED]
+            text = _mask_spans(text, _spans_outside_markers(self._secrets, text) + keys)
         text = mask_licence_keys(text)
         for shape in (_SERIAL_SHAPE, _NI_SERIAL_SHAPE):
             text = shape.sub(REDACTED, text)

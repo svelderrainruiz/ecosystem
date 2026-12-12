@@ -946,6 +946,18 @@ class Inventory(unittest.TestCase):
         self.assertEqual(r(r("redacted")), "[redacted]")
         self.assertEqual(r.leaks({"name": "[redacted]"}), [])
 
+    def test_a_recorded_value_and_a_licence_key_that_overlap_are_both_taken_off(self):
+        """#134: a recorded value that is one group of a key, a key inside a longer recorded value, or the two overlapping leave
+        nothing of either."""
+        for secrets, text in ((["EFGH"], "key ABCD-EFGH-IJKL-MNOP end"), (["efgh"], "key ABCD-EFGH-IJKL-MNOP end"),
+                              (["ABCD-EFGH-IJKL-MNOPQRS"], "key ABCD-EFGH-IJKL-MNOPQRS end"),
+                              (["MNOP x7"], "key ABCD-EFGH-IJKL-MNOP x7 end")):
+            r = sbom.Redactor((), (), secrets)
+            self.assertEqual(r(text), "key [redacted] end", secrets)
+            self.assertEqual(r(r(text)), r(text), secrets)
+        # A key that only the value's marker ends is still taken off.
+        self.assertEqual(sbom.Redactor((), (), ["XSECRET"])("key XSECRETABCD-EFGH-IJKL end"), "key [redacted][redacted] end")
+
     def test_forward_slash_mixed_separator_and_spaced_paths_are_redacted(self):
         reg = registry({
             (64, f"{PROFILES}\\S-1-5-21-1-1005"): {"ProfileImagePath": "D:\\Profiles\\Jane  Doe"},
