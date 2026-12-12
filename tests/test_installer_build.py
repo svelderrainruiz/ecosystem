@@ -113,6 +113,7 @@ class TestZip(Base):
         # CI's check `makensis (pinned NSIS)` compiles with the path after this text, and fails without the line.
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn(f"$prefix = '{build.PINNED_MAKENSIS}: '", ci)
+        self.assertIn("$_.StartsWith($prefix, [StringComparison]::Ordinal)", ci)  # exact, whatever the culture (ecosystem#170)
 
     def test_fixture_zip_digest_does_not_follow_the_clock(self):
         """#200: the pinned reference zip and the fake download must hash alike across a clock tick."""

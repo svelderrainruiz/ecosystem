@@ -65,7 +65,7 @@ jobs:
           $out
           # fetch names the makensis it verified on a line of its own (ecosystem#162); here it must be the pinned zip's.
           $prefix = 'makensis from the pinned zip: '
-          $line = @($out | Where-Object { $_.StartsWith($prefix) })
+          $line = @($out | Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) })
           if ($line.Count -ne 1) { "fetch did not report the pinned zip's makensis"; exit 1 }
           $exe = $line[0].Substring($prefix.Length).Trim()
           & $exe -VERSION
