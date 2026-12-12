@@ -233,8 +233,10 @@ different hashes on the two systems; each release states where it was built. NSI
 CVE-2026-42171 (one running as SYSTEM may use the Low IL temp folder). So for `installer.exe` and the filing kit,
 which run elevated, the build reads the host's `makensis -VERSION` and refuses a version older than 3.12, or one it
 cannot read, with `OutdatedTool` naming what it found (ecosystem#152). Ubuntu 24.04's 3.09 is refused: install NSIS
-3.12 or later, or build those two on Windows. The concentrator's installer runs per user without elevation, outside
-the SYSTEM context of both CVEs, so its kit still builds with an older host makensis.
+3.12 or later, or build those two on Windows. No Ubuntu LTS ships 3.12 or later yet (26.04 has 3.10), nor does Debian
+13 (3.11); Debian testing and unstable, Ubuntu 27.04, Fedora rawhide (`mingw32-nsis`) and Homebrew have 3.13. The
+concentrator's installer runs per user without elevation, outside the SYSTEM context of both CVEs, so its kit still
+builds with an older host makensis (D-B1).
 The Windows build (`installer/BUILD-WINDOWS.md`, `tools/build-windows.ps1`) builds from this repository's own tree: it
 clones this public repository without credentials and builds the branch, tag or commit given by `-Ref` (ecosystem#36).
 
