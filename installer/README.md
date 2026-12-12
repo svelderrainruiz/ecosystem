@@ -37,6 +37,12 @@ elevated, that `makensis -VERSION` must report NSIS 3.12 or later (CVE-2025-4371
 and CVE-2026-42171); an older or unreadable version is refused with `OutdatedTool`
 (ecosystem#152). The concentrator kit, whose installer runs per user, passes `per_machine=False` and
 skips that check.
+The build runs every tool it starts, makensis included, without `NSISDIR` and
+`NSISCONFDIR`, whatever their case (ecosystem#163): either would give makensis
+another NSIS's stubs, plugins or `nsisconf.nsh`. A host makensis that finds its
+data only through `NSISDIR` therefore fails to compile. Use a makensis built with
+its data path, as distribution packages are, or build on Windows, which uses the
+pinned ZIP (ecosystem#170).
 
 ## NSIS reference
 

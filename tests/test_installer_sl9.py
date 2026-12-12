@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 import zipfile
@@ -91,7 +92,7 @@ class Bug1HostMakensis(unittest.TestCase):
         """ecosystem#162: makensis prints v and the version first (SConstruct:303); anything else is refused, never a traceback."""
         for out in ("foo v3.13\n", "MakeNSIS v3.13 - Copyright\n", "12.11.2026 wrapper; v3.09-4\n", "3.13\n", "v\u0663.\u0661\u0662\n",
                     "v3." + "9" * 5000 + "\n", "v3.1234567890\n", "v1234567890.13\n", "\nv3.13\n", "  v3.13\n", "v3.12\u0663\n",
-                    "v3.123456789\u0663\n"):
+                    "v3.123456789\u0663\n", "v\u0663.12\n"):
             with self.subTest(out=out[:24]):
                 with self.assertRaises(build.OutdatedTool) as cm:
                     build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux",
@@ -111,11 +112,30 @@ class Bug1HostMakensis(unittest.TestCase):
             build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux", run=hangs)
         self.assertIn("could not be read (TimeoutExpired)", str(cm.exception))
 
+    def test_default_run_hands_its_timeout_to_the_child(self):
+        """ecosystem#170: a child that hangs is stopped at the timeout default_run is given."""
+        start = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            build.default_run([sys.executable, "-c", "import time; time.sleep(30)"], timeout=0.5)
+        self.assertLess(time.monotonic() - start, 10)
+
+    def test_a_refusal_quotes_the_first_line_or_the_start_of_the_output_when_that_line_is_blank(self):
+        """ecosystem#170: a blank first line would hide what makensis printed."""
+        for out, shown in (("\nv3.13\n", "\nv3.13\n"), (" \u2028v3.13\n", " \u2028v3.13\n"), ("makensis 3\nv3.13\n", "makensis 3")):
+            with self.subTest(out=out), self.assertRaises(build.OutdatedTool) as cm:
+                build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux",
+                                 run=self.version(out))
+            self.assertIn(f"(exit 0, {shown!r})", str(cm.exception))
+
+    def test_the_version_line_reported_is_cut_at_40_characters(self):
+        line = "v3.13 " + "x" * 100
+        self.assertEqual(build._check_host_nsis("/usr/bin/makensis", self.version(line + "\n")), line[:40])
+
     def test_fetch_says_where_the_makensis_comes_from(self):
         """ecosystem#162: the host makensis with the version it reported, apart from the pinned zip."""
         host = lambda n: "/usr/bin/makensis"
         self.assertEqual(build.locate_makensis(self.pins, self.tmp / "c", self.dl, which=host, platform="linux",
-                                               run=self.version("v3.13-1\n")),
+                                               run=self.version("v3.13-1  \n")),
                          ("/usr/bin/makensis", "host makensis, which reports 'v3.13-1'"))
         self.assertEqual(build.locate_makensis(self.pins, self.tmp / "c", self.dl, which=host, platform="linux",
                                                run=self.version("v3.09-4\n"), per_machine=False),
@@ -182,6 +202,11 @@ class NsisDataOverrides(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, self.ENV):
             self.assertEqual(build.default_run(self.PROBE), (0, "None None kept\n"))
             self.assertEqual(kit.checked_run(self.PROBE, self.tmp), "None None kept\n")
+
+    def test_the_names_are_dropped_in_any_case_and_every_other_variable_is_kept(self):
+        """ecosystem#170: Windows reads environment names in any case."""
+        self.assertEqual(build.tool_env({"nsisdir": "x", "NsisConfDir": "y", "PATH": "p"}), {"PATH": "p"})
+        self.assertEqual(build.tool_env({"NSISDIR": "x", "A": "1"}), {"A": "1"})
 
     def test_the_version_read_and_the_compile_both_run_without_them(self):
         zip_path = self.tmp / "ref.zip"
