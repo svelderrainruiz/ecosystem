@@ -32,7 +32,8 @@ class KitError(Exception):
 
 
 def checked_run(argv, cwd):
-    p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, errors="replace", timeout=RUN_TIMEOUT, check=False)
+    p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, errors="replace", timeout=RUN_TIMEOUT, check=False,
+                       env=build.tool_env())
     if p.returncode:
         raise KitError(f"{Path(argv[0]).name} failed (exit {p.returncode}): {' '.join((p.stderr or p.stdout).split())[-400:]}")
     return p.stdout

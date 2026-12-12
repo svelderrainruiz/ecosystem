@@ -91,8 +91,6 @@ Links: R1 is the issue body [#36](https://github.com/svelderrainruiz/ecosystem-c
 |----|----------|-----|---------------|------|
 | D17 | D1 stands: every versioned release carries `installer.exe` and its expected fingerprint (SHA-256 in `SHA256SUMS`). Partners still build from source, and a partner counts as calibrated only when their own build reproduces the published fingerprint (ecosystem-control#483 PO4). | Decided, 2026-12-01 14:16:08 (Amsterdam) | "d1_stands" | Amends D-R1-2, D-R2-6 and INST-REQ-068. |
 
-Count: 5 + 7 + 6 + 9 + 9 + 13 + 1 + 4 + 1 = 55 decisions.
-
 ## Filing kit decisions (ecosystem#106)
 
 The operator's answers of 2026-12-10 and the agent's design comment of the same day, which reconciles the filing kit with the LBA change that rebuilds the machine SBOM at every capture Start. The LBA side is labview-benchmark-actor#247.
@@ -109,3 +107,5 @@ The operator's answers of 2026-12-10 and the agent's design comment of the same 
 | Id | Decision | Who | Quote or note | Flag |
 |----|----------|-----|---------------|------|
 | D-B1 | Where the pinned NSIS ZIP's `makensis.exe` cannot run, `installer.exe` and the filing kit refuse a host makensis older than NSIS 3.12, and the concentrator kit builds with the host makensis as it is (`per_machine=False`). | Agent design, 2026-12-11 (Amsterdam) | ecosystem#152 asked for this decision; PR #161 made it. The concentrator's installer declares `RequestExecutionLevel user` and nothing in the repository starts it elevated, and both CVE fixes (CVE-2025-43715, CVE-2026-42171) act only when the installer runs as an administrator, so neither CVE reaches it (independent review of #161, R3). | An elevated caller would still run it elevated (it runs as the invoker); nothing documented does that. |
+
+Count: 5 + 7 + 6 + 9 + 9 + 13 + 1 + 4 + 1 = 55 decisions.
