@@ -95,6 +95,14 @@ def _spans_outside_markers(pattern, text):
     return spans
 
 
+def _prefix_spans(prefixes, text, spans):
+    """The spans of the values in prefixes, patterns of values that begin a longer one, that start where a span in spans starts and
+    end inside it. The lookahead finds only its first alternative at each place, the longest, so such a value is not found there; its
+    end still bounds a key or a serial, as it does when it is recorded alone (#171 review)."""
+    return [(start, found.end()) for start, end in spans for q in prefixes
+            if (found := q.match(text, start, end)) and found.end() < end]
+
+
 # The licence-key shape in a view of the text with \x02 where a recorded value starts and \x01 where one ends (#134), in any case and in
 # upper case. Inside a key the marks are passed over, so a value inside a key leaves the key as it is; at a key's edges a value's end
 # may start a key and a value's start may end one, as an edge in the text does. A value joined to a key's first or last group
@@ -222,6 +230,10 @@ class Redactor:
         values = sorted({s.strip() for s in secrets if isinstance(s, str) and len(s.strip()) >= 4}, key=len, reverse=True)
         # A lookahead, so that occurrences that overlap are all found: AAAA twice in AAAAAA (#167).
         self._secrets = re.compile(r"(?i)(?=(%s))" % "|".join(re.escape(s) for s in values)) if values else None
+        # The lookahead tries the longer value first, so a value that begins another is also looked for where the longer one is found
+        # (_prefix_spans): XSECRET and XSECRETAB in XSECRETABCD-EFGH-IJKL (#171 review).
+        self._prefixes = [re.compile("(?i)" + re.escape(p)) for p in values
+                          if any(len(v) > len(p) and re.match("(?i)" + re.escape(p), v) for v in values)]
 
     @classmethod
     def for_machine(cls, reg, environ, account_name=None):
@@ -239,7 +251,8 @@ class Redactor:
             # group hides that group: in XSECRETABCD-EFGH-IJKL-MNOP the text alone has only EFGH-IJKL-MNOP, which would leave ABCD-.
             # Serials join them the same way (_serial_spans, #167), because a value inside a serial breaks its shape for the passes below.
             values = _spans_outside_markers(self._secrets, text)
-            text = _mask_spans(text, values + _key_spans(text, values) + _serial_spans(text, values))
+            edges = values + _prefix_spans(self._prefixes, text, values) if self._prefixes else values
+            text = _mask_spans(text, values + _key_spans(text, edges) + _serial_spans(text, edges))
         text = mask_licence_keys(text)
         for shape in (_SERIAL_SHAPE, _NI_SERIAL_SHAPE):
             text = shape.sub(REDACTED, text)

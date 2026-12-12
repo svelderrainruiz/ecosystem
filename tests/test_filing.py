@@ -1007,6 +1007,9 @@ class Inventory(unittest.TestCase):
                 (["4567"], "sn M12X345678 end", "sn [redacted] end"),
                 (["dusm", "SM/b59"], "WSLSKhdusm/B59X83997", "WSLSKh[redacted]"),
                 (["3cabA99A", "9da33cab"], "791a-9da33cabA99A67925", "791a-[redacted]"),
+                # A value that begins another ends a key or a serial where the longer one is found, as it does alone (#171 review).
+                (["xsecret", "XSECRETAB"], "key XSECRETABCD-EFGH-IJKL end", "key [redacted] end"),
+                (["abcd", "abcdEF"], "sn abcdEF1234567890 end", "sn [redacted] end"),
                 # Between those edges a serial still needs its shape: ten or more capitals and digits with both, the same in lower case
                 # with a letter beyond f, or the NI shape from a value's end (or the run's start) to a value's start (or the run's end).
                 (["1234"], "sn abcdef1234 end", "sn abcdef[redacted] end"),
