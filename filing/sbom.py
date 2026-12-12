@@ -84,13 +84,19 @@ def _outside_markers(pattern, text):
     return REDACTED.join(pattern.sub(REDACTED, part) for part in text.split(REDACTED))
 
 
+# Name passes that change a value before it is taken off whole (Redactor.__call__): jdoe_ repeated 15 times before admin still
+# comes out name by name.
+_NAME_PASSES = 16
+
+
 class Redactor:
     """Removes user-profile paths (under Users and every profile folder of the machine, relocated ones included), licence-key and
-    serial shapes in any case, the machine's recorded serial values, and the given user names (whole words, any case, any length)."""
+    serial shapes in any case, the machine's recorded serial values, and the given user names (any case, any length, where no letter or
+    digit joins them: "_" separates a name as it does a shape, so jdoe_admin gives [redacted]_admin)."""
 
     def __init__(self, user_names=(), profile_paths=(), secrets=()):
         names = sorted({n.strip() for n in user_names if isinstance(n, str) and n.strip()}, key=len, reverse=True)
-        self._names = re.compile(r"(?i)(?<!\w)(?:%s)(?!\w)" % "|".join(_loose(n) for n in names)) if names else None
+        self._names = re.compile(r"(?i)%s(?:%s)%s" % (_START, "|".join(_loose(n) for n in names), _END)) if names else None
         paths = sorted({p.strip().rstrip("\\/") for p in profile_paths if isinstance(p, str) and len(p.strip().rstrip("\\/")) > 3},
                        key=len, reverse=True)
         self._paths = re.compile(r"(?i)(?:%s)%s" % ("|".join(_loose(p) for p in paths), _PATH_TAIL)) if paths else None
@@ -112,7 +118,18 @@ class Redactor:
         for shape in (_SERIAL_SHAPE, _NI_SERIAL_SHAPE):
             text = shape.sub(REDACTED, text)
         text = _ANY_CASE_SHAPES[1].sub(_key_like, text)
-        return _outside_markers(self._names, text) if names and self._names else text
+        if names and self._names:
+            # A marker is an edge, so taking one name off can end another name at it (accounts jdoe_ and admin: jdoe_jdoe_admin gives
+            # jdoe_jdoe_[redacted], then jdoe_[redacted][redacted]). Names are taken off until nothing changes, for at most
+            # _NAME_PASSES passes that change the text; a value that would still change is a chain built for it and is taken off
+            # whole, so the work stays linear in the value's length and nothing of it is left.
+            for _ in range(_NAME_PASSES):
+                masked = _outside_markers(self._names, text)
+                if masked == text:
+                    return text
+                text = masked
+            return text if _outside_markers(self._names, text) == text else REDACTED
+        return text
 
     def deep(self, obj, names=True):
         """A copy of obj with every string value redacted. Keys are the kit's own and stay as they are; under KIT_OWNED_KEYS only

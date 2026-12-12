@@ -904,6 +904,40 @@ class Inventory(unittest.TestCase):
         doc = sbom.build_inventory(PINS["pluginsCopies"], [("Tool", "1.0 KEY_ABCD1-EFGH2-IJKL3", "Acme")], "0.1.0", "ab" * 32)
         self.assertEqual(r.inventory_leaks(doc), ["1.0 KEY_ABCD1-EFGH2-IJKL3"])
 
+    def test_a_user_name_joined_to_an_underscore_is_redacted_and_the_underscore_kept(self):
+        """#142: a user name ends where the key and serial shapes do (#130), so "_" separates it too; a letter or digit still joins."""
+        reg = registry({(64, f"{UNINSTALL}\\U"): {"DisplayName": "Sync_jdoe_backup", "DisplayVersion": "1.0", "Publisher": "JDOE_admin"}})
+        r = sbom.Redactor.for_machine(reg, ENV)
+        for text, want in (("jdoe_admin", "[redacted]_admin"), ("x_jdoe_y", "x_[redacted]_y"), ("MROSSI_", "[redacted]_"),
+                           ("jdoe-admin", "[redacted]-admin"), ("jdoe2 xjdoe jdoe\u00df", "jdoe2 xjdoe jdoe\u00df")):
+            self.assertEqual(r(text), want, text)
+            self.assertEqual(r(" ".join(r(text).split())), r(text), text)
+        self.assertEqual(r.deep({"vipm": {"edition": "jdoe_pro"}, "reason": "jdoe_x"}),
+                         {"vipm": {"edition": "[redacted]_pro"}, "reason": "jdoe_x"})
+        self.assertIn(("Sync_[redacted]_backup", "1.0", "[redacted]_admin"), sbom.installed_programs(reg, r))
+        doc = sbom.build_inventory(PINS["pluginsCopies"], [("Tool for x_jdoe_y", "1", "")], "0.1.0", "ab" * 32)
+        self.assertEqual(r.inventory_leaks(doc), ["Tool for x_jdoe_y"])
+
+    def test_a_name_that_only_a_redaction_next_to_it_separates_is_redacted_in_the_same_call(self):
+        """Copilot on ccd0742: with the accounts jdoe_ and admin, taking admin off jdoe_jdoe_admin ends the second jdoe_ at a marker,
+        and taking that off ends the first one at a marker. One call takes off all three, so the inventory is written, not refused."""
+        reg = registry({(64, f"{UNINSTALL}\\U"): {"DisplayName": "jdoe_jdoe_admin", "DisplayVersion": "1.0", "Publisher": "x_jdoe_"}})
+        r = sbom.Redactor(["jdoe_", "admin"])
+        self.assertEqual(r("jdoe_jdoe_admin"), "[redacted]" * 3)
+        self.assertEqual(r("jdoe_admin jdoe_x"), "[redacted][redacted] jdoe_x")
+        programs = sbom.installed_programs(reg, r)
+        self.assertIn(("[redacted]" * 3, "1.0", "x_[redacted]"), programs)
+        doc = sbom.build_inventory(PINS["pluginsCopies"], programs, "0.1.0", "ab" * 32)
+        self.assertEqual(r.inventory_leaks(doc), [])
+        # Copilot on c5ac842: each pass rescans the whole value, so a long chain took quadratic work (44 s for 100,005 characters).
+        # A value that still changes after 16 passes is taken off whole, after at most 17 passes.
+        self.assertEqual(r("jdoe_" * 15 + "admin v1"), "[redacted]" * 16 + " v1")
+        self.assertEqual(r("jdoe_" * 16 + "admin v1"), "[redacted]")
+        self.assertEqual(r(r("jdoe_" * 16 + "admin v1")), "[redacted]")
+        with mock.patch.object(sbom, "_outside_markers", wraps=sbom._outside_markers) as passes:
+            self.assertEqual(r("jdoe_" * 2048 + "admin"), "[redacted]")
+        self.assertEqual(passes.call_count, 17)
+
     def test_an_account_or_recorded_value_named_redacted_leaves_redacted_text_as_it_is(self):
         r = sbom.Redactor(["redacted"], secrets=["Redacted"])
         self.assertEqual(r("[redacted] by redacted"), "[redacted] by [redacted]")
