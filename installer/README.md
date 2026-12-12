@@ -2,7 +2,7 @@
 
 Build script for the installer (ARCH-2). Standard library only.
 
-- `build.py`: `check`, `fetch`, `build`, `verify` (see its docstring). Expected refusals are typed errors (`HashMismatch`, `MissingTool`, `PinsError`, `ElevationRefused`, `CompileError`, `PublishedMismatch`), printed as one line, exit 2.
+- `build.py`: `check`, `fetch`, `build`, `verify` (see its docstring). Expected refusals are typed errors (`HashMismatch`, `MissingTool`, `OutdatedTool`, `PinsError`, `ElevationRefused`, `CompileError`, `PublishedMismatch`), printed as one line, exit 2.
 - `pins.json`: the only source of hashes: NSIS 3.13 portable zip (url, sha256, root) and the fixed compile inputs (defines, script commands, flags). The zip's sha256 was the same on two downloads, and its SHA-1 and MD5 equal the ones SourceForge lists for `nsis-3.13.zip` (ecosystem#117). `cpython` pins the CPython 3.14.4 Windows embeddable ZIP for amd64 (INST-REQ-105) and `wheels` pins npTDMS and its run-time closure for CPython 3.14 on Windows amd64 (INST-REQ-106), each by URL, size and sha256 matched with python.org's or PyPI's published hash; `wheel-closure.json` records that closure as resolved from each release's `Requires-Dist`. No build step reads them yet; `tests/test_installer_pins.py` checks them (INST-TC-061, INST-TC-062 at L0).
 - Git and the container engine are only checked, never installed. The zip is downloaded into `$XDG_CACHE_HOME/ecosystem-installer` (default `~/.cache/ecosystem-installer`), per user; the script refuses to run as root.
 - Fixed inputs (INST-REQ-013): `SetDateSave off`, `Unicode true`, `SetCompressor /SOLID lzma`, dictionary size, sorted file list, no date or time macros. Passing the script commands with `-X` and the resulting equal hashes are INFERRED, not yet proven (INST-REQ-014); SL-4's guest run compiles for real.
@@ -32,7 +32,11 @@ above disables them for the generator too. No build cache remains outside
 `--out`. Ordinary `installer.build` callers retain their existing cache behavior.
 On non-Windows hosts, the builder still uses the host's `makensis` when the
 verified ZIP has no native compiler; cache isolation does not change or pin that
-existing compiler selection.
+existing compiler selection. For `installer.exe` and the filing kit, which run
+elevated, that `makensis -VERSION` must report NSIS 3.12 or later (CVE-2025-43715
+and CVE-2026-42171); an older or unreadable version is refused with `OutdatedTool`
+(ecosystem#152). The concentrator kit, whose installer runs per user, passes `per_machine=False` and
+skips that check.
 
 ## NSIS reference
 

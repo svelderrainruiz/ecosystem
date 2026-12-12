@@ -33,6 +33,11 @@ HEX64 = re.compile(r"^[0-9a-f]{64}$")
 DATE_MACROS = re.compile(r"__DATE__|__TIME__|__TIMESTAMP__", re.I)
 CHUNK = 1 << 20
 RUN_TIMEOUT = 600
+# Each NSIS version below fixed a CVE that lets an installer running as SYSTEM be taken over (ecosystem#117, #152).
+HOST_NSIS_CVES = (((3, 11), "CVE-2025-43715"),  # it loads a file planted in a pre-created $PLUGINSDIR
+                  ((3, 12), "CVE-2026-42171"))  # it may use the Low IL temp folder (upstream 8e6f022)
+HOST_NSIS_FLOOR = max(fixed for fixed, _ in HOST_NSIS_CVES)
+NSIS_VERSION = re.compile(r"v?(\d+)\.(\d+)")
 
 
 class BuildError(Exception):
@@ -48,6 +53,10 @@ class HashMismatch(BuildError):
 
 
 class MissingTool(BuildError):
+    pass
+
+
+class OutdatedTool(BuildError):
     pass
 
 
@@ -154,8 +163,12 @@ def _version(run, cmd):
     return out.strip().splitlines()[0] if rc == 0 and out.strip() else "version unknown"
 
 
-def fetch_nsis(pins, cache, download=default_download, which=shutil.which, platform=sys.platform):
-    """Download the pinned zip, use it only when its sha256 equals the pin (INST-REQ-007/008/070), return makensis path."""
+def fetch_nsis(pins, cache, download=default_download, which=shutil.which, platform=sys.platform, run=default_run,
+               per_machine=True):
+    """Download the pinned zip, use it only when its sha256 equals the pin (INST-REQ-007/008/070), return makensis path.
+
+    Where the pinned makensis.exe cannot run, the host's makensis compiles; for an installer that runs elevated (per_machine) it
+    must be NSIS 3.12 or later (ecosystem#152)."""
     nsis = pins["nsis"]
     cache = Path(cache)
     cache.mkdir(parents=True, exist_ok=True)
@@ -180,7 +193,28 @@ def fetch_nsis(pins, cache, download=default_download, which=shutil.which, platf
     host = which("makensis")
     if not host:
         raise MissingTool("makensis: the pinned makensis.exe cannot run on this system and no makensis is installed")
+    if per_machine:
+        _check_host_nsis(host, run)
     return host
+
+
+def _check_host_nsis(host, run):
+    """OutdatedTool unless the host makensis reports NSIS 3.12 or later (`makensis -VERSION` prints, for example, v3.09-4)."""
+    floor = ".".join(map(str, HOST_NSIS_FLOOR))
+    advice = f"install NSIS {floor} or later, or build on Windows, which uses the pinned NSIS zip"
+    try:
+        rc, out = run([host, "-VERSION"])
+    except (OSError, subprocess.SubprocessError, UnicodeError) as e:
+        raise OutdatedTool(f"REFUSED host makensis {host}: its version could not be read ({type(e).__name__}); {advice}") from None
+    line = out.strip().splitlines()[0].strip() if out.strip() else ""
+    found = NSIS_VERSION.match(line)
+    if rc != 0 or not found:
+        raise OutdatedTool(f"REFUSED host makensis {host}: its version could not be read (exit {rc}, {line[:40]!r}); {advice}")
+    version = (int(found[1]), int(found[2]))
+    if version < HOST_NSIS_FLOOR:
+        cves = " and ".join(cve for fixed, cve in HOST_NSIS_CVES if version < fixed)
+        raise OutdatedTool(f"REFUSED host makensis {host}: it is NSIS {line[:40]}, which has {cves} "
+                           f"in an installer that runs elevated; {advice}")
 
 
 def _safe_extract(zip_path, dest):
@@ -275,13 +309,13 @@ def main(argv=None, download=default_download, run=default_run, which=shutil.whi
             for tool, ver in check_tools(which, run).items():
                 print(f"{tool}: {ver}")
         elif a.cmd == "fetch":
-            print(f"NSIS {pins['nsis']['version']} verified: {fetch_nsis(pins, cache, download)}")
+            print(f"NSIS {pins['nsis']['version']} verified: {fetch_nsis(pins, cache, download, which, run=run)}")
         elif a.cmd == "verify":
             print(f"MATCH {compare_published(a.out, read_published(a.hashfile))}")
         else:
             payload, payload_sha = check_payload(pins, a.runner_payload, a.test_build)
             check_tools(which, run)
-            makensis = fetch_nsis(pins, cache, download)
+            makensis = fetch_nsis(pins, cache, download, which, run=run)
             pub = read_published(a.published) if a.published else None
             digest = build(a.src, a.out, pins, makensis, cache / "work", run, pub, payload, a.test_build)
             print(f"built {a.out} sha256 {digest}" + (" MATCH" if pub else ""))
