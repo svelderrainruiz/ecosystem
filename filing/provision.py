@@ -314,6 +314,9 @@ class Machine:
     kit: str = os.path.dirname(os.path.abspath(__file__))
     # Reads the start of a file: the probe reads LabVIEW.ini beside LabVIEW.exe with it, and never writes it (ecosystem#187).
     read_head: object = detect.read_head
+    # The image paths of the running processes, or None: the probe closes only a LabVIEW its call started (ecosystem#183).
+    processes: object = detect.running_images
+    sleep: object = time.sleep
     trust: object = acl.trust_problem
     secure: object = acl.secure_dir
     remove_tree: object = remove_tree_nofollow
@@ -356,8 +359,8 @@ _DOWNLOAD = {"url": "a string", "size": "a positive integer", "sha256": "a strin
 PINS_SCHEMA = {
     "labview": {"label": "a string", "registryKey": "a string", "versionPrefix": "a string",
                 "probe": {"inputs": ["a number"], "expected": "a number", "timeoutSeconds": TIME_LIMIT,
-                          "portNumber": "a port number", "vi": {"path": "a string", "size": "a positive integer",
-                                                                "sha256": "a string"}}},
+                          "closeTimeoutSeconds": TIME_LIMIT, "portNumber": "a port number",
+                          "vi": {"path": "a string", "size": "a positive integer", "sha256": "a string"}}},
     "vipm": {"timeoutSeconds": TIME_LIMIT},
     "python": {"version": "a string", "registryTag": "a string", **_DOWNLOAD},
     "node": {"minimumMajor": "a positive integer", **_DOWNLOAD},
@@ -601,7 +604,8 @@ def detect_all(m, pins, env):
     vipm = detect.detect_vipm(m.run, env, m.folders, m.exists, pins["vipm"]["timeoutSeconds"])
     labview, exe, _ = detect.detect_labview(m.registry, pins["labview"], m.exists)
     cli = detect.find_labview_cli(m.folders, m.exists)
-    labview["probe"] = detect.probe_labview(m.run, env, exe, cli, pins["labview"]["probe"], m.kit, m.exists, m.verify, m.read_head)
+    labview["probe"] = detect.probe_labview(m.run, env, exe, cli, pins["labview"]["probe"], m.kit, m.exists, m.verify, m.read_head,
+                                            m.processes, m.sleep)
     return vipm, labview
 
 

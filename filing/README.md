@@ -54,6 +54,17 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
      `labview-ini-unreadable` (missing, unreadable, larger than 1 MiB or not an INI). The kit never edits `LabVIEW.ini`, which
      is LabVIEW's own configuration, so this is a prerequisite: in LabVIEW, enable TCP/IP in Tools » Options » VI Server with
      port 3363, click OK and quit LabVIEW, then run the kit.
+     The CLI starts LabVIEW when it is not running and leaves it running, also after a probe that passed (ecosystem#183). So just
+     before the call the kit reads Windows' process list and records in `labviewWasRunning` whether the target's `LabVIEW.exe`,
+     matched by its full path in any case, is running: `true`, `false`, or `null` when Windows did not list the processes.
+     Another LabVIEW version never counts. After the call, whatever its outcome, the kit closes only a target LabVIEW that was
+     not running before and is running now: `LabVIEWCLI -OperationName CloseLabVIEW -LabVIEWPath <LabVIEW.exe> -PortNumber 3363`,
+     bounded by `labview.probe.closeTimeoutSeconds` (60), after which it looks once a second, for at most as long again, whether
+     the process has gone. It never ends a process itself. `labviewClose` records the outcome: `closed`; `close-failed` (the
+     close did not exit 0) or `still-running` (it did), both of which leave LabVIEW running; `not-started-by-probe` (it was
+     running before the call, so it is the user's and stays open); `not-running` (nothing to close); `process-list-failed`
+     (without the list before or after the call, the kit cannot tell the user's LabVIEW from the probe's, so it closes nothing);
+     or `not-run` (the CLI was not called). The close changes neither the probe's state nor `prerequisitesMet`.
    - **Runtimes and tools.** The kit also detects Node (24 or later), Python (PEP 514 registry), Git and the system-wide VS Code.
 2. **Install what is missing.** NI products are never installed: they are only detected.
    - **VS Code.** The kit installs VS Code with its system installer, run silently.
@@ -92,7 +103,7 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
 
 | File | Content |
 |------|---------|
-| `receipts\detection.json` | Schema `ecosystem-filing-detection@1`. Holds the VIPM edition and activation, the LabVIEW installs, the probe, the Node, Python, Git and VS Code versions, the extension (always `skipped`, see above), `filingJson` (`current`, or `not-written` with reason `no-plugins-copy-ready`), each step's final state (`ready`, `failed` or `skipped`, never whether this run installed it, so the rerun is identical), and `capabilities`, with `prerequisitesMet` and `refusalReasons` (`vipm-absent`, `vipm-not-pro`, `labview-absent`, `labview-activation-not-proven`). It holds no serial, installation id, user name, path or time stamp. |
+| `receipts\detection.json` | Schema `ecosystem-filing-detection@1`. Holds the VIPM edition and activation, the LabVIEW installs, the probe (with `labviewWasRunning` and `labviewClose`, see above), the Node, Python, Git and VS Code versions, the extension (always `skipped`, see above), `filingJson` (`current`, or `not-written` with reason `no-plugins-copy-ready`), each step's final state (`ready`, `failed` or `skipped`, never whether this run installed it, so the rerun is identical), and `capabilities`, with `prerequisitesMet` and `refusalReasons` (`vipm-absent`, `vipm-not-pro`, `labview-absent`, `labview-activation-not-proven`). It holds no serial, installation id, user name, path or time stamp. |
 | `filing.json` | `{ "schema": "ecosystem-filing@1", "pluginsCopies": ["<abs path>", ...], "labview": "2026 Q3 64-bit" }`. It lists only the copies that are ready at their pinned commit, and never an empty list (LBA rejects one): when no copy is ready, the kit neither writes nor replaces `filing.json`, leaves an existing one as it is, records why in the receipt and exits 3. |
 | `sbom\inventory.cdx.json` | CycloneDX 1.5. Subject 2: the plugins copies at their commits (purl and VCS reference). Subject 3: the installed programs of the machine's uninstall registry (name, version and publisher only). Subject 4: this kit (name, version and the sha256 of the exe that ran: the helper reads the file at the kit's path while the kit runs, and the kit, like every NSIS installer, holds that file open from before its first instruction until it exits without letting it be deleted, so no other process can rename, replace or delete it in between). It has no time stamp and a serial number derived from its content. |
 

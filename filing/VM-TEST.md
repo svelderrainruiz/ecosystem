@@ -74,6 +74,10 @@ and Node installs and the clones.
      `probe-vi-sha256-mismatch` means the installed `filing\probe\activation-probe.vi` is not the one the kit was built with;
      `failed` with `exit-code` or `timeout` means the LabVIEW CLI could not run it, and the CLI's own log names why (LabVIEW
      error 1031 means the VI's connector pane is not the one RunVI opens it with);
+   - `labview.probe.labviewWasRunning` is false and `labview.probe.labviewClose` is `closed`, and after setup no LabVIEW
+     process remains that was not running before (Task Manager's Details tab lists no `LabVIEW.exe`): the probe closes the
+     LabVIEW its call started (ecosystem#183). `close-failed` or `still-running` means the LabVIEW CLI could not close it; the
+     kit never ends a process itself, so quit that LabVIEW by hand;
    - the inventory lists the two copies (subject 2), the machine's programs (subject 3) and the kit (subject 4). Its kit hash equals
      the kit's SHA256SUMS line.
 3. Run the kit again: the three files are unchanged.
@@ -81,5 +85,6 @@ and Node installs and the clones.
    svelderrainruiz.labview-benchmark-actor`. The kit never installs it.
 5. Start a capture in LBA and check that LBA merges the inventory into its own `machine.cdx.json` (labview-benchmark-actor#247).
    That check belongs to LBA: the kit does not write that file.
-6. Report in ecosystem#106: the kit's SHA256SUMS line, the exit codes of both runs, `capabilities`, the probe's state and reason,
-   and the number of components per subject. Do not report the paths, the user name or the program list.
+6. Report in ecosystem#106: the kit's SHA256SUMS line, the exit codes of both runs, `capabilities`, the probe's state, reason,
+   `labviewWasRunning` and `labviewClose`, and the number of components per subject. Do not report the paths, the user name or
+   the program list.

@@ -4,12 +4,13 @@ Python, Git and VS Code. NI products are only detected, never installed.
 Every external program runs through a bounded runner (filing.run.run_bounded) with VIPM_NONINTERACTIVE=1, and every registry read
 goes through a small reader, so the tests drive both with fakes. The account-name lookup (account_name) is a call into Windows in this
 process, not a program, so the runner does not bound it: for a domain account Windows may ask the domain controller, and the lookup
-then waits as long as Windows' own network time-out (ecosystem#145). A result holds versions, editions, states and reasons only: no
-serial, no installation id, no user name and no path.
+then waits as long as Windows' own network time-out (ecosystem#145). The process list the probe reads (running_images) is such a call
+too. A result holds versions, editions, states and reasons only: no serial, no installation id, no user name and no path.
 """
 import codecs
 import configparser
 import json
+import math
 import ntpath
 import os
 import re
@@ -31,6 +32,10 @@ VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 # LabVIEW's VI Server port when LabVIEW.ini sets none, and the most of that file the probe reads (ecosystem#187).
 VI_SERVER_DEFAULT_PORT = 3363
 LABVIEW_INI_MAX_BYTES = 1 << 20
+# The access right that reads a process's image path, also of another account's process, and how often the probe looks whether the
+# LabVIEW it closed has gone (ecosystem#183).
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+CLOSE_CHECK_SECONDS = 1
 # KNOWNFOLDERIDs of the machine folders the elevated helper runs programs from or writes below (ProgramFiles is FOLDERID_ProgramFilesX64).
 KNOWN_FOLDERS = {"System": "1AC14E77-02E7-4E5D-B744-2EB1AE5198B7", "ProgramFiles": "6D809377-6AF0-444B-8957-A3773F02200E",
                  "ProgramFilesX86": "7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E", "ProgramData": "62AB5D82-FDC1-4DC3-A9DD-070D1D495D97"}
@@ -97,6 +102,49 @@ def account_name(sid, winapi=None):
         return None
     finally:
         kernel32.LocalFree(psid)
+
+
+def running_images(winapi=None):
+    """The full image paths of the processes running now (K32EnumProcesses, then QueryFullProcessImageNameW), or None when Windows
+    does not list them, and off Windows. A process the kit cannot open or name (the Idle process, one that has just exited) is left
+    out; PROCESS_QUERY_LIMITED_INFORMATION is enough for another account's process. winapi is kernel32, Windows' own by default;
+    the tests pass a fake, so this runs on any OS."""
+    if winapi is None and os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = winapi or ctypes.WinDLL("kernel32", use_last_error=True)
+    enum, open_process, query, close = (kernel32.K32EnumProcesses, kernel32.OpenProcess, kernel32.QueryFullProcessImageNameW,
+                                        kernel32.CloseHandle)
+    enum.argtypes = (ctypes.POINTER(wintypes.DWORD), wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+    enum.restype = wintypes.BOOL
+    open_process.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    open_process.restype = wintypes.HANDLE
+    query.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD))
+    query.restype = wintypes.BOOL
+    close.argtypes = (wintypes.HANDLE,)
+    close.restype = wintypes.BOOL
+    # A full array may have cut the list short: it is asked for again with twice the room.
+    for count in (1024 << i for i in range(8)):
+        pids, used = (wintypes.DWORD * count)(), wintypes.DWORD()
+        if not enum(pids, ctypes.sizeof(pids), ctypes.byref(used)):
+            return None
+        if used.value < ctypes.sizeof(pids):
+            break
+    else:
+        return None
+    images, name = set(), ctypes.create_unicode_buffer(32768)
+    for pid in pids[:used.value // ctypes.sizeof(wintypes.DWORD)]:
+        handle = open_process(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            continue
+        try:
+            size = wintypes.DWORD(len(name))
+            if query(handle, 0, name, ctypes.byref(size)):
+                images.add(name.value)
+        finally:
+            close(handle)
+    return images
 
 
 class WinRegistry:
@@ -310,14 +358,51 @@ def vi_server_problem(read_head, exe, port):
     return None
 
 
-def probe_labview(run, env, exe, cli, probe, kit, exists, verify, read_head):
+def image_key(path):
+    """path as the probe compares an image path: normalised and in one case, as Windows compares paths."""
+    return ntpath.normcase(ntpath.normpath(path))
+
+
+def close_started_labview(run, env, exe, cli, probe, was_running, processes, sleep):
+    """What became of a LabVIEW the probe's call may have started (labviewClose, ecosystem#183). The CLI starts LabVIEW when it is
+    not running and leaves it running, so after the call the kit closes the target LabVIEW.exe when it was not running before the
+    call (was_running False) and is running now, and only then: with the CLI's CloseLabVIEW, bounded by closeTimeoutSeconds, after
+    which it looks once a second, for at most closeTimeoutSeconds more, whether the process has gone (closed). Otherwise it records
+    close-failed when the close did not exit 0 and still-running when it did. The kit never ends a process itself: a LabVIEW the
+    close leaves running stays running. A LabVIEW that was running before is the user's (not-started-by-probe), one that is not
+    running after the call needs nothing (not-running), and without the process list before or after the call the kit cannot tell
+    the user's LabVIEW from the probe's and closes nothing (process-list-failed)."""
+    if was_running:
+        return "not-started-by-probe"
+    images = processes() if was_running is False else None
+    if images is None:
+        return "process-list-failed"
+    target = image_key(exe)
+    if target not in {image_key(i) for i in images}:
+        return "not-running"
+    limit = probe["closeTimeoutSeconds"]
+    r = run([cli, "-OperationName", "CloseLabVIEW", "-LabVIEWPath", exe, "-PortNumber", str(probe["portNumber"])], limit, env=env)
+    for check in range(math.ceil(limit / CLOSE_CHECK_SECONDS)):
+        if check:
+            sleep(CLOSE_CHECK_SECONDS)
+        images = processes()
+        if images is not None and target not in {image_key(i) for i in images}:
+            return "closed"
+    return "still-running" if r.ok else "close-failed"
+
+
+def probe_labview(run, env, exe, cli, probe, kit, exists, verify, read_head, processes, sleep):
     """The known-answer probe: LabVIEWCLI RunVI adds 20 and 22 and must print 42 and exit 0. The VI is the kit's own
     (probe\\activation-probe.vi in the installed filing package, ecosystem#181): no LabVIEW or LabVIEW CLI on Windows ships one. It
     runs only when it still has its pinned size and sha256 (verify is provision.download_problem); otherwise the probe is not run,
     with the reason probe-vi-missing, probe-vi-size-mismatch or probe-vi-sha256-mismatch. Then LabVIEW.ini beside exe must have VI
     Server TCP/IP on the probe's port (vi_server_problem); otherwise the probe is not run either, with the reason
-    vi-server-tcp-off, vi-server-port-mismatch or labview-ini-unreadable."""
-    out = {"state": "not-run", "reason": None, "exitCode": None, "inputs": list(probe["inputs"]), "expected": probe["expected"]}
+    vi-server-tcp-off, vi-server-port-mismatch or labview-ini-unreadable. Just before the call the kit reads the process list
+    (processes, running_images) and records whether the target LabVIEW.exe, matched by its full path, is running (labviewWasRunning,
+    None without the list); after the call, whatever its outcome, close_started_labview closes it only when the call started it
+    (labviewClose, not-run when the CLI was not called). The close changes neither the state nor the reason."""
+    out = {"state": "not-run", "reason": None, "exitCode": None, "inputs": list(probe["inputs"]), "expected": probe["expected"],
+           "labviewWasRunning": None, "labviewClose": "not-run"}
     if not exe:
         out["reason"] = "labview-absent"
         return out
@@ -335,6 +420,8 @@ def probe_labview(run, env, exe, cli, probe, kit, exists, verify, read_head):
         return out
     argv = [cli, "-OperationName", "RunVI", "-VIPath", vi, "-LabVIEWPath", exe, "-PortNumber", str(probe["portNumber"]),
             *(str(i) for i in probe["inputs"])]
+    before = processes()
+    out["labviewWasRunning"] = None if before is None else image_key(exe) in {image_key(i) for i in before}
     r = run(argv, probe["timeoutSeconds"], env=env)
     if r.missing:
         out["reason"] = "labviewcli-missing"
@@ -348,6 +435,7 @@ def probe_labview(run, env, exe, cli, probe, kit, exists, verify, read_head):
         out.update(state="failed", reason="wrong-answer")
     else:
         out["state"] = "passed"
+    out["labviewClose"] = close_started_labview(run, env, exe, cli, probe, out["labviewWasRunning"], processes, sleep)
     return out
 
 
