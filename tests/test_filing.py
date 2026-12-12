@@ -1004,6 +1004,8 @@ class Inventory(unittest.TestCase):
                 (["1234"], "sn QRSTUV1234 end", "sn [redacted] end"),
                 (["1234"], "sn qrstuv1234 end", "sn [redacted] end"),
                 (["4567"], "sn M12X34567 end", "sn [redacted] end"),
+                (["4567"], "sn m12x34567 end", "sn [redacted] end"),
+                (["B96BB27"], "sn C9B1B96BB2783BB0F6 end", "sn [redacted] end"),
                 (["4567"], "sn M12X345678 end", "sn [redacted] end"),
                 (["dusm", "SM/b59"], "WSLSKhdusm/B59X83997", "WSLSKh[redacted]"),
                 (["3cabA99A", "9da33cab"], "791a-9da33cabA99A67925", "791a-[redacted]"),
@@ -1030,6 +1032,8 @@ class Inventory(unittest.TestCase):
                 (["E-FGHI-JK", "OP-QR"], "key ABCDE-FGHI-JKLMNOP-QRST-UVWX end", "key [redacted] end"),
                 # KLMN ends where OP-QR starts, so the run ends at a value's end, which comes first in the view.
                 (["E-FGHI-JK", "KLMN", "OP-QR"], "key ABCDE-FGHI-JKLMNOP-QRST-UVWX end", "key [redacted] end"),
+                # LMNO starts where E-FGHI-JK ends, so only the retry after a value's start finds LMNOP-QRST-UVWX (#171 review).
+                (["E-FGHI-JK", "LMNO", "OP-QR"], "key ABCDE-FGHI-JKLMNOP-QRST-UVWX end", "key [redacted] end"),
                 (["XSECRET"], "commit dead-beef-cafe then ABCD-EFGH-IJKL", "commit dead-beef-cafe then [redacted]"),
                 (["EFGH"], "key a\x02ABCD-EFGH-IJKL end", "key a\x02[redacted] end"),
                 (["ABCD-EF", "GH-IJ"], "key ABCD-EFGH-IJKL-MNOP end", "key [redacted] end"),
@@ -1039,6 +1043,15 @@ class Inventory(unittest.TestCase):
             r = sbom.Redactor((), (), values)
             self.assertEqual(r(text), expected, (values, text))
             self.assertEqual((r(r(text)), r.leaks({"v": r(text)})), (r(text), []), (values, text))
+
+    def test_each_retry_mark_and_each_run_a_value_cuts_is_looked_at_once(self):
+        """#171 review: _key_spans retries each mark once and _serial_spans looks at each run of letters and digits once. Without
+        either, these grow faster than linearly (here 25 s and 47 s, instead of 0.05 s and 0.03 s), with the same output."""
+        key = "ABCDE-FGHI-JKLMNOP-QRST-UVWX"
+        for values, text in ((["E-FGHI-JK", "OP-QR"], "-".join([key] * 3500)), (["AAAA"], "A" * 20000)):
+            start = time.monotonic()
+            self.assertEqual(sbom.Redactor((), (), values)(text), "[redacted]", values)
+            self.assertLess(time.monotonic() - start, 5, values)
 
     def test_forward_slash_mixed_separator_and_spaced_paths_are_redacted(self):
         reg = registry({
