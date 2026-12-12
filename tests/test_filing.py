@@ -955,8 +955,13 @@ class Inventory(unittest.TestCase):
             r = sbom.Redactor((), (), secrets)
             self.assertEqual(r(text), "key [redacted] end", secrets)
             self.assertEqual(r(r(text)), r(text), secrets)
-        # A key that only the value's marker ends is still taken off.
-        self.assertEqual(sbom.Redactor((), (), ["XSECRET"])("key XSECRETABCD-EFGH-IJKL end"), "key [redacted][redacted] end")
+        # A value that runs into a key hides the key's start; the key still goes whole (found in review: [redacted]ABCD-[redacted]).
+        for text in ("key XSECRETABCD-EFGH-IJKL end", "key XSECRETABCD-EFGH-IJKL-MNOP end", "key xsecretabcg1-ABCD-EFGH-1234 end"):
+            r = sbom.Redactor((), (), ["XSECRET"])
+            self.assertEqual(r(text), "key [redacted][redacted] end", text)
+            self.assertEqual((r(r(text)), r.leaks({"v": r(text)})), (r(text), []), text)
+        # The kit's own lower-case hex in a key's shape stays beside a recorded value, as it does without one.
+        self.assertEqual(sbom.Redactor((), (), ["XSECRET"])("XSECRETdead-beef-cafe-1234 x"), "[redacted]dead-beef-cafe-1234 x")
 
     def test_forward_slash_mixed_separator_and_spaced_paths_are_redacted(self):
         reg = registry({

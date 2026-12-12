@@ -93,6 +93,14 @@ def _spans_outside_markers(pattern, text):
     return spans
 
 
+def _blank(text, spans):
+    """text with each span replaced by as many NUL characters: the positions stay, and each span is an edge for a shape."""
+    chars = list(text)
+    for start, end in spans:
+        chars[start:end] = "\0" * (end - start)
+    return "".join(chars)
+
+
 def _mask_spans(text, spans):
     """text with each group of overlapping spans replaced by one marker."""
     merged = []
@@ -139,9 +147,12 @@ class Redactor:
         if self._secrets:
             # Recorded values and licence keys are found in the same text and taken off together (#134). Values first left
             # ABCD-[redacted]-IJKL-MNOP when a value was one group of the key; keys first would leave the rest of a value that holds a
-            # key and more. The key pass below still masks a key that only a value's marker ends (XSECRETABCD-EFGH-IJKL).
-            keys = [m.span() for m in _ANY_CASE_SHAPES[0].finditer(text) if _licence_like(m) == REDACTED]
-            text = _mask_spans(text, _spans_outside_markers(self._secrets, text) + keys)
+            # key and more. Keys are also looked for with every value's span blanked, because a value that runs into a key hides the
+            # key's start: in XSECRETABCD-EFGH-IJKL-MNOP the text alone has only EFGH-IJKL-MNOP, which would leave ABCD- behind.
+            values = _spans_outside_markers(self._secrets, text)
+            keys = [m.span() for t in (text, _blank(text, values)) for m in _ANY_CASE_SHAPES[0].finditer(t)
+                    if _licence_like(m) == REDACTED]
+            text = _mask_spans(text, values + keys)
         text = mask_licence_keys(text)
         for shape in (_SERIAL_SHAPE, _NI_SERIAL_SHAPE):
             text = shape.sub(REDACTED, text)
