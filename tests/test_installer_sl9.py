@@ -76,7 +76,10 @@ class Bug1HostMakensis(unittest.TestCase):
     def test_a_host_makensis_whose_version_cannot_be_read_is_refused(self):
         def broken(cmd):
             raise OSError("exec format error")
-        for run in (self.version("", rc=0), self.version("v3.13\n", rc=1), self.version("makensis\n"), broken):
+
+        def undecodable(cmd):
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        for run in (self.version("", rc=0), self.version("v3.13\n", rc=1), self.version("makensis\n"), broken, undecodable):
             with self.subTest(run=run), self.assertRaises(build.OutdatedTool) as cm:
                 build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux", run=run)
             self.assertIn("could not be read", str(cm.exception))

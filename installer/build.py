@@ -204,7 +204,7 @@ def _check_host_nsis(host, run):
     advice = f"install NSIS {floor} or later, or build on Windows, which uses the pinned NSIS zip"
     try:
         rc, out = run([host, "-VERSION"])
-    except (OSError, subprocess.SubprocessError) as e:
+    except (OSError, subprocess.SubprocessError, UnicodeError) as e:
         raise OutdatedTool(f"REFUSED host makensis {host}: its version could not be read ({type(e).__name__}); {advice}") from None
     line = out.strip().splitlines()[0].strip() if out.strip() else ""
     found = NSIS_VERSION.match(line)
