@@ -1247,6 +1247,30 @@ class Setup(unittest.TestCase):
         self.assertEqual(sorted(p.relative_to(outside).as_posix() for p in outside.rglob("*")),
                          [".git", ".git/commondir", ".git/index"])
 
+    def test_a_file_or_an_unreadable_entry_at_a_copy_s_path_is_refused_before_anything_else(self):
+        w = World(self)
+        a, b = (c["name"] for c in PINS["pluginsCopies"][:2])
+        (w.data / "plugins").mkdir(parents=True)
+        (w.data / "plugins" / a).write_text("not a copy", encoding="utf-8")
+        denied = str(w.data / "plugins" / b)
+        lstat = os.lstat
+
+        def deny(path, *args, **kwargs):
+            if os.fspath(path) == denied:
+                raise PermissionError(13, "denied", path)
+            return lstat(path, *args, **kwargs)
+
+        events = self.record_lookups(w)
+        with mock.patch.object(provision.os, "lstat", deny):
+            code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED, log)
+        copies = {c["name"]: c for c in w.read("receipts/detection.json")["pluginsCopies"]}
+        self.assertEqual((copies[a]["reason"], copies[b]["reason"]), ("not-a-copy", "untrusted-unreadable"))
+        for name in (a, b):
+            path = str(w.data / "plugins" / name)
+            self.assertFalse([e for e in events if e[1] == path or e[1].startswith(path + os.sep)], events)
+            self.assertFalse([c[0] for c in w.run.calls if c[0][0] == GIT and any(name in x for x in c[0])])
+
     def test_an_existing_copy_is_trusted_before_anything_below_it_is_looked_at(self):
         w = World(self)
         w.setup()
