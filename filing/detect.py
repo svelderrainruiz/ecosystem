@@ -1,4 +1,4 @@
-"""Detection for the filing kit (ecosystem#106): VIPM edition and activation, LabVIEW 2025 Q3 64-bit and its known-answer probe, Node,
+"""Detection for the filing kit (ecosystem#106): VIPM edition and activation, LabVIEW 2026 Q3 64-bit and its known-answer probe, Node,
 Python, Git and VS Code. NI products are only detected, never installed.
 
 Every external program runs through a bounded runner (filing.run.run_bounded) with VIPM_NONINTERACTIVE=1, and every registry read
@@ -215,7 +215,7 @@ def detect_vipm(run, env, folders, exists, timeout):
 # --- LabVIEW --------------------------------------------------------------------------------------------------------------------------
 
 def detect_labview(reg, pin, exists):
-    """LabVIEW installs from the registry (both views), and whether the target (2025 Q3, 64-bit) is present. Only Version and
+    """LabVIEW installs from the registry (both views), and whether the target (2026 Q3, 64-bit) is present. Only Version and
     VersionString are copied; SerialNo, RegisteredOwner and RegisteredOrganization are never read into the result. `Type` (Pro or
     Eval) is undocumented and kept as advisory only. Returns (result, the target's LabVIEW.exe or None, its folder or None)."""
     installed = []
@@ -270,9 +270,11 @@ def probe_answer(stdout):
     return None
 
 
-def probe_labview(run, env, exe, folder, cli, probe, exists):
-    """The known-answer probe: LabVIEWCLI RunVI adds 20 and 22 and must print 42 and exit 0. The VI is NI's AddTwoNumbers example
-    (prior art: ProjectBuddy capture-activation.sh); where no candidate exists the probe is not run, never guessed."""
+def probe_labview(run, env, exe, cli, probe, kit, exists, verify):
+    """The known-answer probe: LabVIEWCLI RunVI adds 20 and 22 and must print 42 and exit 0. The VI is the kit's own
+    (probe\\activation-probe.vi in the installed filing package, ecosystem#181): no LabVIEW or LabVIEW CLI on Windows ships one. It
+    runs only when it still has its pinned size and sha256 (verify is provision.download_problem); otherwise the probe is not run,
+    with the reason probe-vi-missing, probe-vi-size-mismatch or probe-vi-sha256-mismatch."""
     out = {"state": "not-run", "reason": None, "exitCode": None, "inputs": list(probe["inputs"]), "expected": probe["expected"]}
     if not exe:
         out["reason"] = "labview-absent"
@@ -280,10 +282,10 @@ def probe_labview(run, env, exe, folder, cli, probe, exists):
     if not cli:
         out["reason"] = "labviewcli-missing"
         return out
-    bases = {"cli": ntpath.dirname(cli), "labview": folder}
-    vi = next((p for p in (ntpath.join(bases[c["base"]], c["path"]) for c in probe["viCandidates"]) if exists(p)), None)
-    if not vi:
-        out["reason"] = "probe-vi-missing"
+    vi = ntpath.join(kit, probe["vi"]["path"])
+    problem = verify(vi, probe["vi"]) if exists(vi) else "missing"
+    if problem:
+        out["reason"] = f"probe-vi-{problem}"
         return out
     argv = [cli, "-OperationName", "RunVI", "-VIPath", vi, "-LabVIEWPath", exe, "-PortNumber", str(probe["portNumber"]),
             *(str(i) for i in probe["inputs"])]

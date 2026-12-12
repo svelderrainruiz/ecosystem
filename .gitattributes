@@ -20,3 +20,5 @@ git-hooks/** text=auto eol=lf
 # End of the repo-standards-review consumer-kit rules.
 # The systemd units of tools/systemd are installed on Linux as they are.
 tools/systemd/** text eol=lf
+# The filing kit's probe VI is pinned by size and sha256 (filing/pins.json), so no line-ending conversion may touch it.
+filing/probe/*.vi binary

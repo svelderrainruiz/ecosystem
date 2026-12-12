@@ -308,8 +308,10 @@ class Machine:
     # The System, Program Files and ProgramData folders as Windows reports them: programs are never found through the environment.
     folders: dict = field(default_factory=detect.known_folders)
     fetch: object = fetch_pinned
-    # Checks a downloaded installer against its pin again just before it runs (download_problem).
+    # Checks a downloaded installer, or the probe VI, against its pin again just before it runs (download_problem).
     verify: object = download_problem
+    # The installed filing package ($INSTDIR\filing), which holds the probe VI the kit ships (ecosystem#181).
+    kit: str = os.path.dirname(os.path.abspath(__file__))
     trust: object = acl.trust_problem
     secure: object = acl.secure_dir
     remove_tree: object = remove_tree_nofollow
@@ -352,7 +354,8 @@ _DOWNLOAD = {"url": "a string", "size": "a positive integer", "sha256": "a strin
 PINS_SCHEMA = {
     "labview": {"label": "a string", "registryKey": "a string", "versionPrefix": "a string",
                 "probe": {"inputs": ["a number"], "expected": "a number", "timeoutSeconds": TIME_LIMIT,
-                          "portNumber": "a port number", "viCandidates": [{"base": ("cli", "labview"), "path": "a string"}]}},
+                          "portNumber": "a port number", "vi": {"path": "a string", "size": "a positive integer",
+                                                                "sha256": "a string"}}},
     "vipm": {"timeoutSeconds": TIME_LIMIT},
     "python": {"version": "a string", "registryTag": "a string", **_DOWNLOAD},
     "node": {"minimumMajor": "a positive integer", **_DOWNLOAD},
@@ -594,9 +597,9 @@ def capabilities(vipm, labview, probe):
 def detect_all(m, pins, env):
     """Detection only (no install): the NI and VIPM part of the receipt."""
     vipm = detect.detect_vipm(m.run, env, m.folders, m.exists, pins["vipm"]["timeoutSeconds"])
-    labview, exe, folder = detect.detect_labview(m.registry, pins["labview"], m.exists)
+    labview, exe, _ = detect.detect_labview(m.registry, pins["labview"], m.exists)
     cli = detect.find_labview_cli(m.folders, m.exists)
-    labview["probe"] = detect.probe_labview(m.run, env, exe, folder, cli, pins["labview"]["probe"], m.exists)
+    labview["probe"] = detect.probe_labview(m.run, env, exe, cli, pins["labview"]["probe"], m.kit, m.exists, m.verify)
     return vipm, labview
 
 
