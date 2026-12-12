@@ -32,13 +32,20 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
    - **VIPM.** The kit reads the edition and activation with `vipm --json about`. Community Edition, or no VIPM, is "not Pro".
      Community answers with exit code 6, because `--json` needs Pro. Setting `VIPM_COMMUNITY_EDITION=1` forces Community, which
      is how to test this path.
-   - **LabVIEW 2025 Q3 64-bit.** The kit reads `HKLM\SOFTWARE\National Instruments\LabVIEW\25.0` in the 64-bit view. LabVIEW
-     counts as present only when `Version` starts with `25.3.` and `LabVIEW.exe` exists. The kit never reads `SerialNo`,
+   - **LabVIEW 2026 Q3 64-bit.** The kit reads `HKLM\SOFTWARE\National Instruments\LabVIEW\26.0` in the 64-bit view. LabVIEW
+     counts as present only when `Version` starts with `26.3.` and `LabVIEW.exe` exists. The kit never reads `SerialNo`,
      `RegisteredOwner` and `RegisteredOrganization` into a result. It keeps `Type` (Pro or Eval) as advisory only.
-   - **LabVIEW activation.** Activation is proven only by a known-answer probe: `LabVIEWCLI -OperationName RunVI` on NI's
-     `AddTwoNumbers.vi` with 20 and 22 must exit 0 and print 42 as a complete number on a line of its own: -42, 42e3, or a 42 inside other text, do not count. The probe's state is `passed`, `failed` (timeout, exit-code or
-     wrong-answer) or `not-run`. It is `not-run` when LabVIEW is absent, when LabVIEWCLI is missing, or when no candidate VI
-     exists. The VI candidates are in `pins.json`.
+   - **LabVIEW activation.** Activation is proven only by a known-answer probe: `LabVIEWCLI -OperationName RunVI` on the kit's
+     own `probe\activation-probe.vi` with 20 and 22 must exit 0 and print 42 as a complete number on a line of its own: -42, 42e3, or a 42 inside other text, do not count. No LabVIEW or LabVIEW CLI on Windows ships
+     such a VI, so the installer puts it in `filing\probe` under the install folder, and `pins.json` pins its size and sha256: the
+     kit runs it only while it still matches them (ecosystem#181). The VI follows the LabVIEW CLI's RunVI connector pane (the
+     default 4×2×2×4 pattern, with a `1D array of String` input top left and the `I32` return code and `String` output first and
+     second in the right column, all three Recommended: a Required terminal makes RunVI fail with LabVIEW error 1031), adds the
+     last two arguments and returns their sum as its output. It is saved by LabVIEW 2026 Q3 with its compiled code in the file.
+     The kit calls `LabVIEWCLI -OperationName RunVI -VIPath <VI> -LabVIEWPath <LabVIEW.exe> -PortNumber 3363 20 22`, with
+     `-OperationName` first as in the CLI's usage line. The probe's state is `passed`,
+     `failed` (timeout, exit-code or wrong-answer) or `not-run`. It is `not-run` when LabVIEW is absent, when LabVIEWCLI is
+     missing, or when the VI is missing or changed (`probe-vi-missing`, `probe-vi-size-mismatch`, `probe-vi-sha256-mismatch`).
    - **Runtimes and tools.** The kit also detects Node (24 or later), Python (PEP 514 registry), Git and the system-wide VS Code.
 2. **Install what is missing.** NI products are never installed: they are only detected.
    - **VS Code.** The kit installs VS Code with its system installer, run silently.
@@ -78,7 +85,7 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
 | File | Content |
 |------|---------|
 | `receipts\detection.json` | Schema `ecosystem-filing-detection@1`. Holds the VIPM edition and activation, the LabVIEW installs, the probe, the Node, Python, Git and VS Code versions, the extension (always `skipped`, see above), `filingJson` (`current`, or `not-written` with reason `no-plugins-copy-ready`), each step's final state (`ready`, `failed` or `skipped`, never whether this run installed it, so the rerun is identical), and `capabilities`, with `prerequisitesMet` and `refusalReasons` (`vipm-absent`, `vipm-not-pro`, `labview-absent`, `labview-activation-not-proven`). It holds no serial, installation id, user name, path or time stamp. |
-| `filing.json` | `{ "schema": "ecosystem-filing@1", "pluginsCopies": ["<abs path>", ...], "labview": "2025 Q3 64-bit" }`. It lists only the copies that are ready at their pinned commit, and never an empty list (LBA rejects one): when no copy is ready, the kit neither writes nor replaces `filing.json`, leaves an existing one as it is, records why in the receipt and exits 3. |
+| `filing.json` | `{ "schema": "ecosystem-filing@1", "pluginsCopies": ["<abs path>", ...], "labview": "2026 Q3 64-bit" }`. It lists only the copies that are ready at their pinned commit, and never an empty list (LBA rejects one): when no copy is ready, the kit neither writes nor replaces `filing.json`, leaves an existing one as it is, records why in the receipt and exits 3. |
 | `sbom\inventory.cdx.json` | CycloneDX 1.5. Subject 2: the plugins copies at their commits (purl and VCS reference). Subject 3: the installed programs of the machine's uninstall registry (name, version and publisher only). Subject 4: this kit (name, version and the sha256 of the exe that ran: the helper reads the file at the kit's path while the kit runs, and the kit, like every NSIS installer, holds that file open from before its first instruction until it exits without letting it be deleted, so no other process can rename, replace or delete it in between). It has no time stamp and a serial number derived from its content. |
 
 ### Redaction
@@ -98,7 +105,7 @@ inventory into it. The kit never writes VS Code user settings either.
 
 ### The refusal path
 
-Without VIPM Pro, without LabVIEW 2025 Q3 64-bit, or when its activation probe did not pass:
+Without VIPM Pro, without LabVIEW 2026 Q3 64-bit, or when its activation probe did not pass:
 
 - the receipt says so in `capabilities.refusalReasons`, and `capabilities.prerequisitesMet` is false;
 - the kit still completes, writes `filing.json` and the inventory, and exits 0;

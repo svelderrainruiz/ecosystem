@@ -15,6 +15,7 @@ import shutil
 import socket
 import ssl
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,7 @@ import time
 import tracemalloc
 import types
 import unittest
+import zlib
 from pathlib import Path
 from unittest import mock
 from filing import __main__ as cli, acl, detect, provision, sbom
@@ -33,9 +35,10 @@ PKG = ROOT / "filing"
 PINS = provision.load_pins(PKG / "pins.json")
 
 LV_KEY = "SOFTWARE\\National Instruments\\LabVIEW"
-LV_DIR = "C:\\Program Files\\National Instruments\\LabVIEW 2025\\"
+LV_DIR = "C:\\Program Files\\National Instruments\\LabVIEW 2026\\"
 CLI = "C:\\Program Files (x86)\\National Instruments\\Shared\\LabVIEW CLI\\LabVIEWCLI.exe"
-VI = "C:\\Program Files (x86)\\National Instruments\\Shared\\LabVIEW CLI\\Examples\\AddTwoNumbers\\AddTwoNumbers.vi"
+KIT = "C:\\Program Files\\VITechnologies\\ecosystem-filing\\filing"
+VI = KIT + "\\probe\\activation-probe.vi"
 VIPM = "C:\\Program Files\\JKI\\VI Package Manager\\support\\vipm.exe"
 CODE_DIR = "C:\\Program Files\\Microsoft VS Code\\"
 CODE = CODE_DIR + "bin\\code.cmd"
@@ -58,9 +61,9 @@ PROFILES = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList"
 
 
 def registry(over=None):
-    """A machine with LabVIEW 2025 Q3 64-bit, VS Code, Node 24, Python 3.14, two user profiles and a few installed programs."""
+    """A machine with LabVIEW 2026 Q3 64-bit, VS Code, Node 24, Python 3.14, two user profiles and a few installed programs."""
     keys = {
-        (64, f"{LV_KEY}\\25.0"): {"Version": "25.3.6", "VersionString": "2025 Q3 Patch 6", "Path": LV_DIR, "Type": "Eval",
+        (64, f"{LV_KEY}\\26.0"): {"Version": "26.3.3", "VersionString": "2026 Q3 Patch 3", "Path": LV_DIR, "Type": "Eval",
                                   "SerialNo": "M12X34567", "RegisteredOwner": "Jane Doe", "RegisteredOrganization": "Acme"},
         (32, f"{LV_KEY}\\24.0"): {"Version": "24.3.1", "VersionString": "2024 Q3", "Path": "C:\\x86\\LabVIEW 2024\\",
                                   "SerialNo": "M99X99999"},
@@ -72,7 +75,7 @@ def registry(over=None):
         (64, f"{PROFILES}\\S-1-5-21-1-1002"): {"ProfileImagePath": "C:\\Users\\mrossi"},
         (64, f"{UNINSTALL}\\Git_is1"): {"DisplayName": "Git", "DisplayVersion": "2.53.0", "Publisher": "The Git Development Community",
                                         "InstallLocation": "C:\\Program Files\\Git\\"},
-        (64, f"{UNINSTALL}\\{{NI}}"): {"DisplayName": "NI LabVIEW 2025 Q3 (64-bit)", "DisplayVersion": "25.3.6",
+        (64, f"{UNINSTALL}\\{{NI}}"): {"DisplayName": "NI LabVIEW 2026 Q3 (64-bit)", "DisplayVersion": "26.3.3",
                                        "Publisher": "NI", "SerialNumber": "M12X34567"},
         (64, f"{UNINSTALL}\\Tool"): {"DisplayName": "Tool for jdoe", "DisplayVersion": "1.0", "Publisher": "Mario Rossi (mrossi)",
                                      "InstallLocation": "C:\\Users\\jdoe\\AppData\\Local\\Tool"},
@@ -191,11 +194,12 @@ class World:
         self.accounts = {}
         self.m = provision.Machine(run=self.run, registry=self.reg, exists=self.files.__contains__, environ=dict(ENV),
                                    folders=dict(FOLDERS), fetch=self._fetch, verify=self._verify, trust=self._trust,
-                                   secure=self._secure, account_name=self.accounts.get)
+                                   secure=self._secure, account_name=self.accounts.get, kit=KIT)
         self.fetched = []
         self.fetched_to = []
         self.verified = []
         self.changed = None
+        self.vi_problem = None
         self.untrusted = {}
         self.secured = []
         self.unsecurable = {}
@@ -243,6 +247,8 @@ class World:
         return dest
 
     def _verify(self, path, pin):
+        if path == VI:
+            return self.vi_problem
         self.verified.append(path)
         return self.changed
 
@@ -612,33 +618,38 @@ class VipmDetection(unittest.TestCase):
 
 
 class LabviewDetection(unittest.TestCase):
-    """INST-REQ-111, 112: LabVIEW 2025 Q3 64-bit from the registry; activation only from the 20+22=42 probe."""
+    """INST-REQ-111, 112: LabVIEW 2026 Q3 64-bit from the registry; activation only from the 20+22=42 probe."""
 
     def detect(self, reg, files=(LV_DIR + "LabVIEW.exe",)):
         return detect.detect_labview(reg, PINS["labview"], set(files).__contains__)
 
     def test_present_and_no_serial_or_owner_is_read_into_the_result(self):
         lv, path, folder = self.detect(registry())
-        self.assertEqual((lv["present"], lv["version"], lv["versionString"], lv["typeAdvisory"]), (True, "25.3.6", "2025 Q3 Patch 6", "Eval"))
+        self.assertEqual((lv["present"], lv["version"], lv["versionString"], lv["typeAdvisory"]), (True, "26.3.3", "2026 Q3 Patch 3", "Eval"))
         self.assertEqual(path, LV_DIR + "LabVIEW.exe")
-        self.assertEqual([(i["key"], i["bitness"]) for i in lv["installed"]], [("25.0", "64-bit"), ("24.0", "32-bit")])
+        self.assertEqual([(i["key"], i["bitness"]) for i in lv["installed"]], [("26.0", "64-bit"), ("24.0", "32-bit")])
         text = json.dumps(lv)
         for secret in ("M12X34567", "M99X99999", "Jane Doe", "Acme", "Program Files"):
             self.assertNotIn(secret, text)
 
     def test_absent_other_release_32_bit_only_and_missing_exe(self):
         self.assertEqual(self.detect(Registry({}))[0]["reason"], "not-installed")
-        q1 = registry({(64, f"{LV_KEY}\\25.0"): {"Version": "25.1.2", "Path": LV_DIR}})
+        q1 = registry({(64, f"{LV_KEY}\\26.0"): {"Version": "26.1.2", "Path": LV_DIR}})
         self.assertEqual(self.detect(q1)[0]["reason"], "other-release")
-        only32 = Registry({(32, f"{LV_KEY}\\25.0"): {"Version": "25.3.6", "Path": LV_DIR}})
+        only32 = Registry({(32, f"{LV_KEY}\\26.0"): {"Version": "26.3.3", "Path": LV_DIR}})
         self.assertEqual(self.detect(only32)[0]["reason"], "not-installed")
+        q3_2025 = registry({(64, f"{LV_KEY}\\25.0"): {"Version": "25.3.6", "Path": LV_DIR}, (64, f"{LV_KEY}\\26.0"): None})
+        self.assertEqual(self.detect(q3_2025)[0]["reason"], "not-installed")
         self.assertEqual(self.detect(registry(), files=())[0]["reason"], "labview-exe-missing")
-        for reg in (Registry({}), q1, only32):
+        for reg in (Registry({}), q1, only32, q3_2025):
             self.assertFalse(self.detect(reg)[0]["present"])
 
-    def probe(self, result, exe_=LV_DIR + "LabVIEW.exe", cli_=CLI, files=(VI,)):
-        run = Runner([(exe(CLI), result)])
-        return detect.probe_labview(run, {}, exe_, LV_DIR, cli_, PINS["labview"]["probe"], set(files).__contains__), run
+    def probe(self, result, exe_=LV_DIR + "LabVIEW.exe", cli_=CLI, files=(VI,), problem=None):
+        run, checked = Runner([(exe(CLI), result)]), []
+        verify = lambda path, pin: checked.append((path, pin)) or problem
+        p = detect.probe_labview(run, {}, exe_, cli_, PINS["labview"]["probe"], KIT, set(files).__contains__, verify)
+        self.checked = checked
+        return p, run
 
     def test_probe_passes_only_on_exit_0_and_42(self):
         p, run = self.probe(ok("Operation output:\n42\n"))
@@ -647,6 +658,7 @@ class LabviewDetection(unittest.TestCase):
         self.assertEqual(argv[:5], [CLI, "-OperationName", "RunVI", "-VIPath", VI])
         self.assertEqual(argv[-2:], ["20", "22"])
         self.assertEqual(run.calls[0][1], PINS["labview"]["probe"]["timeoutSeconds"])
+        self.assertEqual(self.checked, [(VI, PINS["labview"]["probe"]["vi"])])
 
     def test_probe_failures(self):
         cases = [("exit-code", Result(exit_code=1, stdout="42")), ("timeout", Result(timed_out=True))]
@@ -665,7 +677,12 @@ class LabviewDetection(unittest.TestCase):
         self.assertEqual(self.probe(ok("42"), exe_=None)[0]["reason"], "labview-absent")
         self.assertEqual(self.probe(ok("42"), cli_=None)[0]["reason"], "labviewcli-missing")
         p, run = self.probe(ok("42"), files=())
-        self.assertEqual((p["state"], p["reason"], run.calls), ("not-run", "probe-vi-missing", []))
+        self.assertEqual((p["state"], p["reason"], run.calls, self.checked), ("not-run", "probe-vi-missing", [], []))
+
+    def test_a_probe_vi_that_no_longer_matches_its_pin_is_never_run(self):
+        for problem in ("size-mismatch", "sha256-mismatch", "missing"):
+            p, run = self.probe(ok("42"), problem=problem)
+            self.assertEqual((p["state"], p["reason"], run.calls), ("not-run", f"probe-vi-{problem}", []), problem)
 
 
 class RuntimeDetection(unittest.TestCase):
@@ -696,19 +713,19 @@ class FilingJson(unittest.TestCase):
 
     def test_valid(self):
         root = "C:\\ProgramData\\VITechnologies\\ecosystem\\plugins\\" if os.name == "nt" else "/var/plugins/"
-        doc = sbom.filing_doc([root + "labview-icon-editor", root + "actor-framework"], "2025 Q3 64-bit")
-        self.assertEqual(sbom.validate_filing(doc, "2025 Q3 64-bit"), [])
-        self.assertEqual(sbom.validate_filing(sbom.filing_doc([], "2025 Q3 64-bit")), ["pluginsCopies is empty"])
+        doc = sbom.filing_doc([root + "labview-icon-editor", root + "actor-framework"], "2026 Q3 64-bit")
+        self.assertEqual(sbom.validate_filing(doc, "2026 Q3 64-bit"), [])
+        self.assertEqual(sbom.validate_filing(sbom.filing_doc([], "2026 Q3 64-bit")), ["pluginsCopies is empty"])
         self.assertEqual(list(doc), ["schema", "pluginsCopies", "labview"])
 
     def test_invalid(self):
-        good = sbom.filing_doc(["C:\\a" if os.name == "nt" else "/a"], "2025 Q3 64-bit")
+        good = sbom.filing_doc(["C:\\a" if os.name == "nt" else "/a"], "2026 Q3 64-bit")
         bad = [dict(good, schema="ecosystem-filing@2"), dict(good, extra=1), dict(good, pluginsCopies="C:\\a"),
                dict(good, pluginsCopies=["relative\\path"]), dict(good, pluginsCopies=[good["pluginsCopies"][0]] * 2),
                dict(good, labview=""), [], {k: v for k, v in good.items() if k != "labview"}]
         for doc in bad:
             self.assertNotEqual(sbom.validate_filing(doc), [], doc)
-        self.assertNotEqual(sbom.validate_filing(dict(good, labview="2024 Q3 64-bit"), "2025 Q3 64-bit"), [])
+        self.assertNotEqual(sbom.validate_filing(dict(good, labview="2025 Q3 64-bit"), "2026 Q3 64-bit"), [])
         self.assertEqual(sbom.validate_filing(dict(good, pluginsCopies=[good["pluginsCopies"][0], 5])),
                          ["pluginsCopies[1] is not an absolute path"])
 
@@ -729,7 +746,7 @@ class Inventory(unittest.TestCase):
         names = [p[0] for p in programs]
         self.assertIn("Git", names)
         self.assertEqual(names.count("Git"), 1)
-        self.assertIn(("NI LabVIEW 2025 Q3 (64-bit)", "25.3.6", "NI"), programs)
+        self.assertIn(("NI LabVIEW 2026 Q3 (64-bit)", "26.3.3", "NI"), programs)
         self.assertIn(("Old 32-bit Tool", "0.9", "Acme"), programs)
         self.assertIn(("Tool for [redacted]", "1.0", "Mario Rossi ([redacted])"), programs)
         for hidden in ("Runtime part", "Update for X"):
@@ -1163,7 +1180,7 @@ class Setup(unittest.TestCase):
         self.assertEqual(files, ["filing.json", "receipts/detection.json", "sbom/inventory.cdx.json"])
         filing = w.read("filing.json")
         self.assertEqual(filing["pluginsCopies"], [str(w.data / "plugins" / c["name"]) for c in PINS["pluginsCopies"]])
-        self.assertEqual(sbom.validate_filing(filing, "2025 Q3 64-bit"), [])
+        self.assertEqual(sbom.validate_filing(filing, "2026 Q3 64-bit"), [])
         inv = w.read("sbom/inventory.cdx.json")
         self.assertEqual(sbom.validate_inventory(inv), [])
         receipt = w.read("receipts/detection.json")
@@ -1215,14 +1232,14 @@ class Setup(unittest.TestCase):
         self.assertIn("unchanged: receipts\\detection.json", log)
 
     def test_refusal_path_community_and_no_ni_still_writes_everything_and_exits_0(self):
-        reg = registry({(64, f"{LV_KEY}\\25.0"): None, (32, f"{LV_KEY}\\24.0"): None})
+        reg = registry({(64, f"{LV_KEY}\\26.0"): None, (32, f"{LV_KEY}\\24.0"): None})
         w = World(self, reg=reg, vipm=Result(exit_code=6, stderr=COMMUNITY_TEXT))
         code, log = w.setup()
         self.assertEqual(code, 0, log)
         caps = w.read("receipts/detection.json")["capabilities"]
         self.assertEqual(caps, {"vipmPro": False, "labview": False, "labviewActivation": False, "prerequisitesMet": False,
                                 "refusalReasons": ["vipm-not-pro", "labview-absent"]})
-        self.assertEqual(sbom.validate_filing(w.read("filing.json"), "2025 Q3 64-bit"), [])
+        self.assertEqual(sbom.validate_filing(w.read("filing.json"), "2026 Q3 64-bit"), [])
         self.assertEqual(sbom.validate_inventory(w.read("sbom/inventory.cdx.json")), [])
         self.assertIn("filing prerequisites not met: vipm-not-pro, labview-absent", log)
         self.assertFalse([c for c in w.run.calls if c[0][0] == CLI])
@@ -1234,6 +1251,16 @@ class Setup(unittest.TestCase):
         receipt = w.read("receipts/detection.json")
         self.assertEqual(receipt["capabilities"]["refusalReasons"], ["vipm-absent", "labview-activation-not-proven"])
         self.assertEqual((receipt["labview"]["probe"]["state"], receipt["labview"]["probe"]["reason"]), ("not-run", "probe-vi-missing"))
+
+    def test_a_changed_probe_vi_leaves_the_activation_unproven(self):
+        w = World(self)
+        w.vi_problem = "sha256-mismatch"
+        code, _ = w.setup()
+        self.assertEqual(code, 0)
+        receipt = w.read("receipts/detection.json")
+        self.assertEqual(receipt["capabilities"]["refusalReasons"], ["labview-activation-not-proven"])
+        self.assertEqual(receipt["labview"]["probe"]["reason"], "probe-vi-sha256-mismatch")
+        self.assertFalse([c for c in w.run.calls if c[0][0] == CLI])
 
     def test_missing_vscode_and_node_are_installed_from_their_pins(self):
         reg = registry({(64, detect.VSCODE_SYSTEM_KEY): None, (64, detect.NODE_KEY): None})
@@ -1565,7 +1592,7 @@ class Setup(unittest.TestCase):
         code, log = w.setup()
         self.assertEqual(code, provision.EXIT_STEP_FAILED, log)
         self.assertEqual(((w.data / "filing.json").read_bytes(), (w.data / "filing.json").stat().st_mtime_ns), before)
-        self.assertEqual(sbom.validate_filing(w.read("filing.json"), "2025 Q3 64-bit"), [])
+        self.assertEqual(sbom.validate_filing(w.read("filing.json"), "2026 Q3 64-bit"), [])
         receipt = w.read("receipts/detection.json")
         self.assertEqual(receipt["filingJson"], {"state": "not-written", "reason": "no-plugins-copy-ready"})
         self.assertEqual({c["reason"] for c in receipt["pluginsCopies"]}, {"local-changes"})
@@ -2153,6 +2180,13 @@ class NsisScript(unittest.TestCase):
         self.assertEqual(modules - shipped, set())
         self.assertIn("pins.json", shipped)
 
+    def test_the_probe_vi_is_installed_where_the_helper_looks_and_matches_its_pin(self):
+        pin = PINS["labview"]["probe"]["vi"]
+        folder = pin["path"].rsplit("\\", 1)[0]
+        self.assertIn(f'SetOutPath "$INSTDIR\\filing\\{folder}"\n  File "${{PKG}}\\{pin["path"]}"\n', self.nsi)
+        self.assertEqual(Path(provision.Machine.kit).resolve(), PKG)
+        self.assertIsNone(provision.download_problem(PKG.joinpath(*pin["path"].split("\\")), pin))
+
     def test_the_helper_writes_under_programdata_and_never_installs_ni(self):
         self.assertIn('--program-data "$APPDATA\\VITechnologies\\ecosystem"', self.nsi)
         self.assertNotRegex(self.nsi, r"(?i)ni package manager|nipkg")
@@ -2242,6 +2276,64 @@ class NsisScript(unittest.TestCase):
         self.assertEqual(r.returncode, 45, r.stdout + r.stderr)
         self.assertIn("No admin-only download folder could be made", r.stdout)
         self.assertNotIn("Download attempt", r.stdout)
+
+
+def _rsrc_blocks(data):
+    """The first section of each resource block of a LabVIEW file (the RSRC container), by block name."""
+    u32 = lambda at: struct.unpack_from(">I", data, at)[0]
+    info, _, base, _ = struct.unpack_from(">4I", data, 16)
+    table = info + u32(info + 44)
+    blocks = {}
+    for i in range(u32(table) + 1):
+        name, _, sections = struct.unpack_from(">4sII", data, table + 4 + 12 * i)
+        start = base + u32(table + sections + 12)
+        blocks[name.decode("latin-1")] = data[start + 4:start + 4 + u32(start)]
+    return blocks
+
+
+def _connector_panes(vctp):
+    """Every connector pane type in a VI's VCTP block, as (flags, pattern, {terminal: (type, terminal flags)}). An array's type
+    is ("array", rank, element type)."""
+    types = zlib.decompress(vctp[4:])
+    descriptors, at = [], 4
+    for _ in range(struct.unpack_from(">I", types)[0]):
+        descriptors.append(types[at:at + struct.unpack_from(">H", types, at)[0]])
+        at += len(descriptors[-1])
+
+    def kind(d):
+        if d[3] != 0x40:
+            return d[3]
+        rank = struct.unpack_from(">H", d, 4)[0]
+        return "array", rank, descriptors[struct.unpack_from(">H", d, 6 + 4 * rank)[0]][3]
+
+    panes = []
+    for d in (d for d in descriptors if d[3] == 0xF0):
+        n = struct.unpack_from(">H", d, 4)[0]
+        index = struct.unpack_from(f">{n}H", d, 6)
+        flags, pattern = struct.unpack_from(">HH", d, 6 + 2 * n)
+        terminals = struct.unpack_from(f">{n}I", d, 10 + 2 * n)
+        panes.append((flags, pattern, {k: (kind(descriptors[index[k]]), terminals[k]) for k in range(n) if terminals[k]}))
+    return panes
+
+
+class ProbeVi(unittest.TestCase):
+    """INST-REQ-112, D-F5: the shipped probe VI is one that LabVIEW 2026 Q3's CLI can open and run."""
+
+    # The type RunVI opens the VI with (Operations\RunVI\RunOperation.vi in LabVIEWCLI 26.3.3f3): the 4x2x2x4 pattern with a
+    # String and an I32 output and a 1D String array input, every terminal Recommended (0x800; Required is 0x1000). A VI whose
+    # connector pane differs in any terminal fails Open VI Reference with LabVIEW error 1031.
+    RUNVI = (0x0200, 0x0078, {2: (0x30, 0x0900), 3: (0x03, 0x0900), 11: (("array", 1, 0x30), 0x020800)})
+
+    def setUp(self):
+        self.blocks = _rsrc_blocks((PKG / "probe" / "activation-probe.vi").read_bytes())
+
+    def test_its_connector_pane_is_the_one_runvi_calls(self):
+        self.assertIn(self.RUNVI, _connector_panes(self.blocks["VCTP"]))
+
+    def test_it_was_saved_by_labview_2026_q3_with_its_compiled_code_in_the_file(self):
+        vers = self.blocks["vers"]
+        self.assertEqual((vers[0], vers[1] >> 4), (0x26, 3), vers[:4].hex())
+        self.assertIn("VICD", self.blocks)
 
 
 class Cli(unittest.TestCase):
@@ -2405,8 +2497,8 @@ class Cli(unittest.TestCase):
             ("vipm.timeoutSeconds", 10 ** 400), ("labview.probe.timeoutSeconds", 10 ** 400), ("labview.probe.expected", 10 ** 400),
             ("labview.probe.inputs.1", -10 ** 400), ("vipm.timeoutSeconds", 1e308), ("labview.probe.timeoutSeconds", 1e308),
             ("vipm.timeoutSeconds", provision.MAX_TIME_LIMIT + 0.001), ("labview.probe.timeoutSeconds", 2 ** 32 / 1000 + 0.5),
-            ("labview.probe.portNumber", 70000), ("labview.probe.viCandidates", gone),
-            ("labview.probe.viCandidates.0.base", "desktop"), ("labview.probe.viCandidates.1.path", gone),
+            ("labview.probe.portNumber", 70000), ("labview.probe.vi", gone), ("labview.probe.vi", "probe\\activation-probe.vi"),
+            ("labview.probe.vi.path", None), ("labview.probe.vi.size", 0), ("labview.probe.vi.sha256", gone),
             ("python.registryTag", gone), ("python.registryTag", 3.14),
             ("python.version", gone), ("node.minimumMajor", gone), ("node.minimumMajor", "24"), ("node.size", 0),
             ("extension", {}), ("extension.source", ["marketplace"]),

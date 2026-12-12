@@ -2,18 +2,19 @@
   "schema": "ecosystem-filing-pins@1",
   "note": "Pinned inputs of the filing setup kit (ecosystem#106). Every download is checked against its size and sha256 before it runs; NI products are never installed, only detected. Hashes: python.org's release-file API, nodejs.org's SHASUMS256.txt and the VS Code update API, read on 2026-12-10.",
   "labview": {
-    "label": "2025 Q3 64-bit",
-    "registryKey": "25.0",
-    "versionPrefix": "25.3.",
+    "label": "2026 Q3 64-bit",
+    "registryKey": "26.0",
+    "versionPrefix": "26.3.",
     "probe": {
       "inputs": [20, 22],
       "expected": 42,
       "timeoutSeconds": 300,
       "portNumber": 3363,
-      "viCandidates": [
-        {"base": "cli", "path": "Examples\\AddTwoNumbers\\AddTwoNumbers.vi"},
-        {"base": "labview", "path": "examples\\AddTwoNumbers\\AddTwoNumbers.vi"}
-      ]
+      "vi": {
+        "path": "probe\\activation-probe.vi",
+        "size": 12660,
+        "sha256": "bdeb58dc9b1ada3dfea2976de80b68447edfad976c216153f79310ce798d8b72"
+      }
     }
   },
   "vipm": {

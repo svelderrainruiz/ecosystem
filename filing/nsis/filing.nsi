@@ -1,4 +1,4 @@
-; The ecosystem filing kit (ecosystem#106): a per-machine installer that detects VIPM and LabVIEW 2025 Q3 64-bit (NI products are never
+; The ecosystem filing kit (ecosystem#106): a per-machine installer that detects VIPM and LabVIEW 2026 Q3 64-bit (NI products are never
 ; installed), installs VS Code and Node 24+ (not the LabVIEW Benchmark Actor extension: extensions are per user), clones the IE and AF plugins copies at their pinned
 ; commits, and writes the detection receipt, filing.json and the machine inventory SBOM under %ProgramData%\VITechnologies\ecosystem.
 ; Running it again repairs: every step is checked first and the three files are rewritten from the machine as it is now.
@@ -84,6 +84,9 @@ Section "Install"
   File "${PKG}\sbom.py"
   File "${PKG}\pins.json"
   File "${PKG}\README.md"
+  ; The known-answer probe VI (ecosystem#181); the helper runs it only while it matches its size and sha256 in pins.json.
+  SetOutPath "$INSTDIR\filing\probe"
+  File "${PKG}\probe\activation-probe.vi"
   SetOutPath "$INSTDIR"
   File "bootstrap-python.ps1"
   WriteUninstaller "$INSTDIR\uninstall.exe"

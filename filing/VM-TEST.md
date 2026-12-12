@@ -59,18 +59,20 @@ and Node installs and the clones.
    the kit again. Check that the exit code is 0, that `index.lock` is gone, that the copy's `HEAD` equals its pin and that
    `filing.json` still lists it: the copy was deleted and cloned again.
 
-## 2. The real laptop (VIPM Pro, LabVIEW 2025 Q3 64-bit)
+## 2. A machine with VIPM Pro and LabVIEW 2026 Q3 64-bit
 
 1. Close VIPM and LabVIEW, then run the kit elevated.
 2. Check:
    - `vipm.state` is `pro`;
-   - `labview.present` is true with `version` 25.3.x;
-   - `labview.probe.state`. With no `AddTwoNumbers.vi` among the candidates in `pins.json` it is `not-run` /
-     `probe-vi-missing`, which is expected until the operator chooses the probe VI. If it is `passed`, `prerequisitesMet` is true;
+   - `labview.present` is true with `version` 26.3.x;
+   - `labview.probe.state` is `passed` and `prerequisitesMet` is true. `not-run` with `probe-vi-size-mismatch` or
+     `probe-vi-sha256-mismatch` means the installed `filing\probe\activation-probe.vi` is not the one the kit was built with;
+     `failed` with `exit-code` or `timeout` means the LabVIEW CLI could not run it, and the CLI's own log names why (LabVIEW
+     error 1031 means the VI's connector pane is not the one RunVI opens it with);
    - the inventory lists the two copies (subject 2), the machine's programs (subject 3) and the kit (subject 4). Its kit hash equals
      the kit's SHA256SUMS line.
 3. Run the kit again: the three files are unchanged.
-4. As the laptop user (not elevated), install LBA in VS Code if it is not there yet: `code --install-extension
+4. As the machine's user (not elevated), install LBA in VS Code if it is not there yet: `code --install-extension
    svelderrainruiz.labview-benchmark-actor`. The kit never installs it.
 5. Start a capture in LBA and check that LBA merges the inventory into its own `machine.cdx.json` (labview-benchmark-actor#247).
    That check belongs to LBA: the kit does not write that file.
