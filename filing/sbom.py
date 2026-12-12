@@ -165,15 +165,14 @@ _ALNUM_RUN = re.compile(r"[^\W_]*")
 
 def _serial_spans(text, starts, ends):
     """The (start, end) spans in text of the serial shapes the passes after mask_licence_keys take off, where each place in starts and
-    ends, the sets of where recorded values start and end, may also end and start a serial, as in _key_spans (#167). A value inside
-    a serial breaks the serial's shape for those passes, and values that overlap can take off the part a value's edge would have shown:
-    with 1234 recorded QRSTUV1234 goes whole, and with 3cabA99A and 9da33cab recorded so does the NI serial A99A67925 in
+    ends, the sorted lists of where recorded values start and end, may also end and start a serial, as in _key_spans (#167). A value
+    inside a serial breaks the serial's shape for those passes, and values that overlap can take off the part a value's edge would
+    have shown: with 1234 recorded QRSTUV1234 goes whole, and with 3cabA99A and 9da33cab recorded so does the NI serial A99A67925 in
     9da33cabA99A67925.
 
     Only a run of letters and digits with a value's edge inside it is looked at; the union takes any other run whole or not at all,
     so the passes see it as they do without values. Of the serials that start at the same place the longest is taken, which holds the
     others, and in one run of a shape's letters and digits it ends at the same place from every start, so the first start is tried."""
-    starts, ends = sorted(starts), sorted(ends)
     spans, back, done = [], None, 0
     for edge in sorted(set(starts + ends)):
         if edge == 0 or edge < done or _ALNUM_RUN.match(text, edge - 1).end() <= edge:
@@ -255,7 +254,11 @@ class Redactor:
             starts, ends = {s for s, _ in values}, {e for _, e in values}
             if self._prefixes:
                 ends |= _prefix_ends(self._prefixes, text, values)
-            text = _mask_spans(text, values + _key_spans(text, starts, ends) + _serial_spans(text, starts, ends))
+            keys = _key_spans(text, starts, ends)
+            # _key_spans looks places up in the sets and _serial_spans walks them in order, so they are sorted here and the sets let
+            # go before _serial_spans runs (#178).
+            starts, ends = sorted(starts), sorted(ends)
+            text = _mask_spans(text, values + keys + _serial_spans(text, starts, ends))
         text = mask_licence_keys(text)
         for shape in (_SERIAL_SHAPE, _NI_SERIAL_SHAPE):
             text = shape.sub(REDACTED, text)
