@@ -95,12 +95,13 @@ def _spans_outside_markers(pattern, text):
     return spans
 
 
-def _prefix_spans(prefixes, text, spans):
-    """The spans of the values in prefixes, patterns of values that begin a longer one, that start where a span in spans starts and
+def _prefix_ends(prefixes, text, spans):
+    """The ends of the values in prefixes, patterns of values that begin a longer one, that start where a span in spans starts and
     end inside it. The lookahead finds only its first alternative at each place, the longest, so such a value is not found there; its
-    end still bounds a key or a serial, as it does when it is recorded alone (#171 review)."""
-    return [(start, found.end()) for start, end in spans for q in prefixes
-            if (found := q.match(text, start, end)) and found.end() < end]
+    end still bounds a key or a serial, as it does when it is recorded alone (#171 review). Its start is the span's, so only the
+    ends are new, and they are kept as a set: a list of spans grew by one per prefix value at every place one is found (#173)."""
+    return {found.end() for start, end in spans for q in prefixes
+            if (found := q.match(text, start, end)) and found.end() < end}
 
 
 # The licence-key shape in a view of the text with \x02 where a recorded value starts and \x01 where one ends (#134), in any case and in
@@ -116,18 +117,17 @@ def _key_in_view(flags):
 _KEYS_IN_VIEW = (_key_in_view("(?i)"), _key_in_view(""))
 
 
-def _key_spans(text, values):
-    """The (start, end) spans in text of the licence keys mask_licence_keys takes off, where the start and end of each recorded
-    value's span in values may also end and start a key. A run in the key's shape is taken whole when it has a digit and a letter
-    beyond f, or a key in upper case with such edges inside it: XSECRET-abCDEF-GHIJ-KLMN, with values XSECRET-ab and GHIJ, holds
-    CDEF-GHIJ-KLMN, though the run found first starts at ab.
+def _key_spans(text, starts, ends):
+    """The (start, end) spans in text of the licence keys mask_licence_keys takes off, where each place in starts and ends, the sets
+    of where recorded values start and end, may also end and start a key. A run in the key's shape is taken whole when it has a
+    digit and a letter beyond f, or a key in upper case with such edges inside it: XSECRET-abCDEF-GHIJ-KLMN, with values XSECRET-ab
+    and GHIJ, holds CDEF-GHIJ-KLMN, though the run found first starts at ab.
 
     Runs found one after another never share characters, but a key can share one group with the run before it (#169). With values
     E-FGHI-JK and OP-QR, ABCDE-FGHI-JKLMNOP-QRST-UVWX holds the run ABCDE-FGHI-JKLMN, which ends where OP starts, and the key
     LMNOP-QRST-UVWX, which starts where JK ends. Where a run ends at a mark, a key is also tried after each mark in its last group,
     and the keys found are treated as runs too. A key that starts in an earlier group has the run's groups after it, so it cannot go
     past the run's end."""
-    starts, ends = {s for s, _ in values}, {e for _, e in values}
     text = text.translate({1: 0, 2: 0})
     parts, marks, last = [], [], 0
     for pos in sorted(starts | ends):
@@ -163,16 +163,17 @@ _DIGIT, _UPPER, _BEYOND_F = re.compile("[0-9]"), re.compile("[A-Z]"), re.compile
 _ALNUM_RUN = re.compile(r"[^\W_]*")
 
 
-def _serial_spans(text, values):
-    """The (start, end) spans in text of the serial shapes the passes after mask_licence_keys take off, where the start and end of each
-    recorded value's span in values may also end and start a serial, as they do a key in _key_spans (#167). A value inside a serial
-    breaks the serial's shape for those passes, and values that overlap can take off the part a value's edge would have shown: with
-    1234 recorded QRSTUV1234 goes whole, and with 3cabA99A and 9da33cab recorded so does the NI serial A99A67925 in 9da33cabA99A67925.
+def _serial_spans(text, starts, ends):
+    """The (start, end) spans in text of the serial shapes the passes after mask_licence_keys take off, where each place in starts and
+    ends, the sets of where recorded values start and end, may also end and start a serial, as in _key_spans (#167). A value inside
+    a serial breaks the serial's shape for those passes, and values that overlap can take off the part a value's edge would have shown:
+    with 1234 recorded QRSTUV1234 goes whole, and with 3cabA99A and 9da33cab recorded so does the NI serial A99A67925 in
+    9da33cabA99A67925.
 
     Only a run of letters and digits with a value's edge inside it is looked at; the union takes any other run whole or not at all,
     so the passes see it as they do without values. Of the serials that start at the same place the longest is taken, which holds the
     others, and in one run of a shape's letters and digits it ends at the same place from every start, so the first start is tried."""
-    starts, ends = sorted({s for s, _ in values}), sorted({e for _, e in values})
+    starts, ends = sorted(starts), sorted(ends)
     spans, back, done = [], None, 0
     for edge in sorted(set(starts + ends)):
         if edge == 0 or edge < done or _ALNUM_RUN.match(text, edge - 1).end() <= edge:
@@ -231,7 +232,7 @@ class Redactor:
         # A lookahead, so that occurrences that overlap are all found: AAAA twice in AAAAAA (#167).
         self._secrets = re.compile(r"(?i)(?=(%s))" % "|".join(re.escape(s) for s in values)) if values else None
         # The lookahead tries the longer value first, so a value that begins another is also looked for where the longer one is found
-        # (_prefix_spans): XSECRET and XSECRETAB in XSECRETABCD-EFGH-IJKL (#171 review).
+        # (_prefix_ends): XSECRET and XSECRETAB in XSECRETABCD-EFGH-IJKL (#171 review).
         self._prefixes = [re.compile("(?i)" + re.escape(p)) for p in values
                           if any(len(v) > len(p) and re.match("(?i)" + re.escape(p), v) for v in values)]
 
@@ -251,8 +252,10 @@ class Redactor:
             # group hides that group: in XSECRETABCD-EFGH-IJKL-MNOP the text alone has only EFGH-IJKL-MNOP, which would leave ABCD-.
             # Serials join them the same way (_serial_spans, #167), because a value inside a serial breaks its shape for the passes below.
             values = _spans_outside_markers(self._secrets, text)
-            edges = values + _prefix_spans(self._prefixes, text, values) if self._prefixes else values
-            text = _mask_spans(text, values + _key_spans(text, edges) + _serial_spans(text, edges))
+            starts, ends = {s for s, _ in values}, {e for _, e in values}
+            if self._prefixes:
+                ends |= _prefix_ends(self._prefixes, text, values)
+            text = _mask_spans(text, values + _key_spans(text, starts, ends) + _serial_spans(text, starts, ends))
         text = mask_licence_keys(text)
         for shape in (_SERIAL_SHAPE, _NI_SERIAL_SHAPE):
             text = shape.sub(REDACTED, text)
