@@ -116,6 +116,8 @@ Section "Install"
     Call ReadPython
     ${If} $1 == 44
       DetailPrint "The Python installer did not finish in time and was ended (bootstrap exit 44)."
+    ${ElseIf} $1 == 46
+      DetailPrint "The Python installer did not finish in time and could not be ended for certain: it, or a process it started, may still be running (bootstrap exit 46)."
     ${ElseIf} $1 == 45
       DetailPrint "No download folder only administrators can use could be made under the Windows Temp folder (bootstrap exit 45)."
     ${EndIf}

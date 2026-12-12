@@ -527,8 +527,8 @@ def ensure_copy(m, git, copy, path, env):
     """Clone or move one plugins copy to its pinned commit (detached). A copy with local changes or another origin is left alone."""
     if not git:
         return {"state": "skipped", "reason": "git-missing"}
-    # A link or junction at the copy's path is refused without being followed, not even by the trust check, whose script would
-    # look at its target first; a file there is not a copy.
+    # What is at the copy's path is read from the entry itself, without following it: a link or junction is refused before the
+    # trust check or anything else looks at the path, with the same reason on every OS; a file there is not a copy.
     kind = _entry(path)
     if kind not in (None, "folder"):
         return {"state": "failed", "reason": "not-a-copy" if kind == "not-a-folder" else f"untrusted-{kind}"}

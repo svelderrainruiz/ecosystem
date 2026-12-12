@@ -461,10 +461,12 @@ class ChildEnvironment(unittest.TestCase):
                     if fault:
                         self.assertEqual(nsh.count(fault[0]), 1, fault[0])
                     Path(tmp, f"{name}.nsh").write_text(nsh.replace(*fault) if fault else nsh, encoding="utf-8")
+                    # InitPluginsDir first, as in the kit: a plugin's first load, while $PLUGINSDIR is empty, clears the error flag,
+                    # which would hide a CleanEnvironment that leaves an earlier error set.
                     Path(tmp, f"{name}.nsi").write_text(
                         f'Unicode true\nRequestExecutionLevel user\nSilentInstall silent\nOutFile "{name}.exe"\n!include "{name}.nsh"\n'
                         "Section\n" + "".join(f"  StrCpy {r} {r[1:].lower()}\n" for r in registers) +
-                        '  SetErrors\n  Push "sentinel"\n  Call CleanEnvironment\n  StrCpy $0 ok\n  IfErrors 0 +2\n    StrCpy $0 errors\n  Pop $1\n'
+                        '  InitPluginsDir\n  SetErrors\n  Push "sentinel"\n  Call CleanEnvironment\n  StrCpy $0 ok\n  IfErrors 0 +2\n    StrCpy $0 errors\n  Pop $1\n'
                         f'  FileOpen $2 "$EXEDIR\\{name}.txt" w\n  FileWrite $2 "$0|$1|{"|".join(registers)}"\n  FileClose $2\n'
                         "SectionEnd\n", encoding="utf-8")
                     subprocess.run([_makensis(), "/V1", f"{name}.nsi"], cwd=tmp, check=True, capture_output=True, timeout=120,
@@ -1245,6 +1247,30 @@ class Setup(unittest.TestCase):
         self.assertEqual(sorted(p.relative_to(outside).as_posix() for p in outside.rglob("*")),
                          [".git", ".git/commondir", ".git/index"])
 
+    def test_a_file_or_an_unreadable_entry_at_a_copy_s_path_is_refused_before_anything_else(self):
+        w = World(self)
+        a, b = (c["name"] for c in PINS["pluginsCopies"][:2])
+        (w.data / "plugins").mkdir(parents=True)
+        (w.data / "plugins" / a).write_text("not a copy", encoding="utf-8")
+        denied = str(w.data / "plugins" / b)
+        lstat = os.lstat
+
+        def deny(path, *args, **kwargs):
+            if os.fspath(path) == denied:
+                raise PermissionError(13, "denied", path)
+            return lstat(path, *args, **kwargs)
+
+        events = self.record_lookups(w)
+        with mock.patch.object(provision.os, "lstat", deny):
+            code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED, log)
+        copies = {c["name"]: c for c in w.read("receipts/detection.json")["pluginsCopies"]}
+        self.assertEqual((copies[a]["reason"], copies[b]["reason"]), ("not-a-copy", "untrusted-unreadable"))
+        for name in (a, b):
+            path = str(w.data / "plugins" / name)
+            self.assertFalse([e for e in events if e[1] == path or e[1].startswith(path + os.sep)], events)
+            self.assertFalse([c[0] for c in w.run.calls if c[0][0] == GIT and any(name in x for x in c[0])])
+
     def test_an_existing_copy_is_trusted_before_anything_below_it_is_looked_at(self):
         w = World(self)
         w.setup()
@@ -2009,6 +2035,58 @@ class NsisScript(unittest.TestCase):
         self.assertRegex(ps1[ps1.index("Exit-Bootstrap 45"):],
                          r"(?s)^Exit-Bootstrap 45\s*\}\s*(#[^\n]*\n\s*)*try \{.*\n    Exit-Bootstrap 0\s*\} catch \{[^{}]*\n    Exit-Bootstrap 43\s*\}\s*$")
         self.assertIn("bootstrap exit 45", self.nsi)
+
+    def test_the_bootstrap_ends_a_stalled_installer_with_a_taskkill_that_has_a_limit(self):
+        # ecosystem#145: started as a process, not with `&`, whose stderr goes to the catch (exit 43, not 44) under 'Stop' (measured).
+        ps1 = (PKG / "nsis" / "bootstrap-python.ps1").read_text(encoding="utf-8")
+        self.assertIn("if ($kill.WaitForExit(30000)) {", ps1)
+        self.assertNotRegex(ps1, r"(?im)^\s*&.*taskkill")
+        self.assertIn("bootstrap exit 46", self.nsi)
+
+    @unittest.skipUnless(os.name == "nt", "runs Windows PowerShell")
+    def test_a_stalled_installer_counts_as_ended_only_after_a_taskkill_that_succeeded(self):
+        # The review of #158: ending a taskkill that hangs leaves the installer running. The bootstrap's own time-out block runs here
+        # with a 2-second limit for taskkill and for the installer's exit, a sleeping Python as the stalled installer and these taskkills.
+        ps1 = (PKG / "nsis" / "bootstrap-python.ps1").read_text(encoding="utf-8")
+        start = ps1.index("    if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {")
+        block = ps1[start:ps1.index("Exit-Bootstrap 44", start)] + "Exit-Bootstrap 44\n    }\n"
+        call = "(Join-Path ([Environment]::SystemDirectory) 'taskkill.exe'), \"/PID $($p.Id) /T /F\""
+        self.assertEqual(block.count(call), 1)
+        self.assertEqual(block.count("WaitForExit(30000)"), 2)
+        block = block.replace(call, "$TaskKill, ($KillArgs -replace '@ID@', $p.Id)").replace("WaitForExit(30000)", "WaitForExit(2000)")
+        powershell = os.path.join(detect.known_folders()["System"], "WindowsPowerShell", "v1.0", "powershell.exe")
+        taskkill = os.path.join(detect.known_folders()["System"], "taskkill.exe")
+        sleep = '-c "import time; time.sleep(120)"'
+        # (taskkill, its program, its arguments, exit code, a line it prints, whether the installer has exited when the block exits)
+        cases = (("succeeds", taskkill, "/PID @ID@ /T /F", 44, "and was ended.", True),
+                 ("cannot find its PID", taskkill, "/PID 4194300 /T /F", 46, "taskkill ended with 128.", True),
+                 ("hangs", sys.executable, sleep, 46, "taskkill did not finish within 30 s.", True),
+                 ("is missing", os.path.join(tempfile.gettempdir(), "no-such-folder", "taskkill.exe"), "", 46, "taskkill could not be run",
+                  True),
+                 ("succeeds, but the installer does not exit", sys.executable, '-c "pass"', 46, "could not be ended for certain", False))
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, exe, args, code, said, ended in cases:
+                with self.subTest(taskkill=name):
+                    script = Path(tmp) / "block.ps1"
+                    # Exit-Bootstrap reports, then ends whatever the block left running; so does the finally, on any other way out.
+                    script.write_text(
+                        "$ErrorActionPreference = 'Stop'\n$TimeoutSeconds = 0\n"
+                        f"$TaskKill = '{exe}'\n$KillArgs = '{args}'\n"
+                        "function Stop-Left {\n"
+                        "    if ($kill -and -not $kill.WaitForExit(5000)) { $kill.Kill(); Write-Output 'TASKKILL LEFT RUNNING' }\n"
+                        "    if ($p -and -not $p.HasExited) { $p.Kill() }\n}\n"
+                        "function Exit-Bootstrap([int]$code) {\n"
+                        "    Write-Output \"installer ended: $($p.HasExited)\"\n    Stop-Left\n    exit $code\n}\n"
+                        f"$p = Start-Process -FilePath '{sys.executable}' -ArgumentList '-c', '\"import time; time.sleep(120)\"' "
+                        "-PassThru -WindowStyle Hidden\ntry {\n" + block + "} finally { Stop-Left }\n", encoding="utf-8-sig")
+                    r = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                                       capture_output=True, text=True, timeout=60)
+                    self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+                    self.assertIn(said, r.stdout)
+                    self.assertIn(f"installer ended: {ended}", r.stdout)
+                    self.assertNotIn("TASKKILL LEFT RUNNING", r.stdout)
+                    if code == 46:
+                        self.assertIn("could not be ended for certain", r.stdout)
 
     @unittest.skipUnless(os.name == "nt" and not _elevated(), "a standard user's run of the bootstrap")
     def test_the_bootstrap_downloads_nothing_when_it_cannot_make_its_admin_only_folder(self):

@@ -1,9 +1,11 @@
 """Detection for the filing kit (ecosystem#106): VIPM edition and activation, LabVIEW 2025 Q3 64-bit and its known-answer probe, Node,
 Python, Git and VS Code. NI products are only detected, never installed.
 
-Every external call goes through a bounded runner (filing.run.run_bounded) with VIPM_NONINTERACTIVE=1, and every registry read goes
-through a small reader, so the tests drive both with fakes. A result holds versions, editions, states and reasons only: no serial, no
-installation id, no user name and no path.
+Every external program runs through a bounded runner (filing.run.run_bounded) with VIPM_NONINTERACTIVE=1, and every registry read
+goes through a small reader, so the tests drive both with fakes. The account-name lookup (account_name) is a call into Windows in this
+process, not a program, so the runner does not bound it: for a domain account Windows may ask the domain controller, and the lookup
+then waits as long as Windows' own network time-out (ecosystem#145). A result holds versions, editions, states and reasons only: no
+serial, no installation id, no user name and no path.
 """
 import json
 import ntpath

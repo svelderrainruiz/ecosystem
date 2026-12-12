@@ -3,9 +3,11 @@
 # checked again just before it runs, and run silently without touching PATH (ops#78: no global PATH rewrite); the folder is deleted
 # afterwards. Every step is bounded: all download attempts together get -DownloadTimeoutSeconds (each wait for the headers or for one
 # read gets only the time that is left, so a server that sends a byte now and then cannot hold the kit), and the installer gets
-# -TimeoutSeconds. Exit codes: 0 installed, 40 bad pins, 41 download failed or not done within -DownloadTimeoutSeconds, 42 size or
-# sha256 mismatch, 43 the installer could not be checked or started, or failed, 44 the installer did not finish within -TimeoutSeconds
-# and was ended, 45 no admin-only download folder could be made.
+# -TimeoutSeconds, then taskkill 30 s to end its tree and the installer 30 s more to exit. Exit codes: 0 installed, 40 bad pins, 41
+# download failed or not done within -DownloadTimeoutSeconds, 42 size or sha256 mismatch, 43 the installer could not be checked or
+# started, or failed, 44 the installer did not finish within -TimeoutSeconds and was ended, 45 no admin-only download folder could be
+# made, 46 the installer did not finish within -TimeoutSeconds and could not be ended for certain (taskkill did not succeed, or the
+# installer still ran).
 param(
     [Parameter(Mandatory = $true)][string]$Pins,
     [int]$TimeoutSeconds = 1800,
@@ -146,7 +148,34 @@ try {
     # Bounded like every other external call of the kit (INST-REQ-109): a stalled installer is ended with its whole process tree.
     if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {
         # The System folder from Windows itself, not the SystemRoot variable, which the user who starts the elevated kit can set.
-        & (Join-Path ([Environment]::SystemDirectory) 'taskkill.exe') /PID $p.Id /T /F 2>&1 | Out-Null
+        # taskkill has a limit too (ecosystem#145) and is started as a process, not with &: under 'Stop', a line it writes to stderr
+        # (a process of the tree that ended first) would end in the catch below with exit 43, not 44.
+        $psi = New-Object Diagnostics.ProcessStartInfo (Join-Path ([Environment]::SystemDirectory) 'taskkill.exe'), "/PID $($p.Id) /T /F"
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $tree = $false
+        try {
+            $kill = [Diagnostics.Process]::Start($psi)
+            if ($kill.WaitForExit(30000)) {
+                $tree = $kill.ExitCode -eq 0
+                if (-not $tree) { Write-Output "taskkill ended with $($kill.ExitCode)." }
+            } else {
+                Write-Output 'taskkill did not finish within 30 s.'
+                try { $kill.Kill() } catch { }
+            }
+        } catch { Write-Output "taskkill could not be run: $($_.Exception.GetBaseException().Message)" }
+        # Ending taskkill does not end the installer. So unless taskkill ended the whole tree, the installer itself is ended, as in
+        # run.py's _kill_tree, and either way it is waited for, with a limit. It counts as ended only after a taskkill of its whole tree
+        # that succeeded; otherwise it, or a process it started, may still be running, and the kit says so (exit 46).
+        if (-not $tree) {
+            try { if (-not $p.HasExited) { $p.Kill() } } catch { Write-Output "The Python installer could not be ended: $($_.Exception.GetBaseException().Message)" }
+        }
+        $ended = $false
+        try { $ended = $p.WaitForExit(30000) } catch { }
+        if (-not ($tree -and $ended)) {
+            Write-Output "The Python installer did not finish within $TimeoutSeconds s and could not be ended for certain: it, or a process it started, may still be running."
+            Exit-Bootstrap 46
+        }
         Write-Output "The Python installer did not finish within $TimeoutSeconds s and was ended."
         Exit-Bootstrap 44
     }
