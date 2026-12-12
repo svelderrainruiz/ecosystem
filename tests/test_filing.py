@@ -956,12 +956,15 @@ class Inventory(unittest.TestCase):
             self.assertEqual(r(text), "key [redacted] end", secrets)
             self.assertEqual(r(r(text)), r(text), secrets)
         # A value joined to a key's first or last group hides that group from the shape; the key still goes whole (found in review:
-        # [redacted]ABCD-[redacted]).
-        for value, text in (("XSECRET", "key XSECRETABCD-EFGH-IJKL end"), ("XSECRET", "key XSECRETABCD-EFGH-IJKL-MNOP end"),
-                            ("XSECRET", "key ABCD-EFGH-IJKL-MNOPXSECRET end"), ("XSECRET", "key xsecretabcg1-ABCD-EFGH-1234 end"),
-                            ("fedb", "key giht2-ffsqsu-qpvhqd-b1ks9-oil3mafedb end"), ("1234", "key ABCD-EFGH-IJKL-QRSTUV1234 end")):
+        # [redacted]ABCD-[redacted]). Where the value and that group hold a digit and ten or more letters and digits they are a serial
+        # too (#167), which overlaps both, so all of it is one marker.
+        for value, text, markers in (("XSECRET", "key XSECRETABCD-EFGH-IJKL end", 2), ("XSECRET", "key XSECRETABCD-EFGH-IJKL-MNOP end", 2),
+                                     ("XSECRET", "key ABCD-EFGH-IJKL-MNOPXSECRET end", 2),
+                                     ("XSECRET", "key xsecretabcg1-ABCD-EFGH-1234 end", 1),
+                                     ("fedb", "key giht2-ffsqsu-qpvhqd-b1ks9-oil3mafedb end", 1),
+                                     ("1234", "key ABCD-EFGH-IJKL-QRSTUV1234 end", 1)):
             r = sbom.Redactor((), (), [value])
-            self.assertEqual(r(text), "key [redacted][redacted] end", text)
+            self.assertEqual(r(text), "key %s end" % ("[redacted]" * markers), text)
             self.assertEqual((r(r(text)), r.leaks({"v": r(text)})), (r(text), []), text)
         # Another value inside the same key does not break it (found in review: [redacted]ABCD-[redacted]-IJKL), a key may sit between
         # two values, a value may run on into the next one, and the same values earlier in the text change nothing.
@@ -971,7 +974,7 @@ class Inventory(unittest.TestCase):
                 (["XSECRET", "YSECRET"], "key XSECRETABCD-EFGH-IJKLYSECRET end", "key [redacted][redacted][redacted] end"),
                 (["XSECRET", "YSECRET", "EFGH"], "key XSECRETABCD-EFGH-IJKLYSECRET end", "key [redacted][redacted][redacted] end"),
                 (["XSECRET", "ABCD"], "key XSECRETABCD-EFGH-IJKL end", "key [redacted][redacted] end"),
-                (["XSECRET", "abcd"], "key XSECRETabcg1-abcd-1234 end", "key [redacted][redacted] end"),
+                (["XSECRET", "abcd"], "key XSECRETabcg1-abcd-1234 end", "key [redacted] end"),  # XSECRETabcg1 is a serial (#167)
                 (["XSECRET", "GH-IJ"], "key XSECRETABCD-EFGH-IJKL-MNOP end", "key [redacted][redacted] end"),
                 (["XSECRET"], "a XSECRET b XSECRETABCD-EFGH-IJKL-MNOP end", "a [redacted] b [redacted][redacted] end"),
                 (["XSECRET", "EFGH"], "a XSECRET EFGH b XSECRETABCD-EFGH-IJKL end", "a [redacted] [redacted] b [redacted][redacted] end"),
@@ -991,6 +994,48 @@ class Inventory(unittest.TestCase):
         # A value after a marker is found too.
         self.assertEqual(sbom.Redactor((), (), ["swordfish"])("C:\\Users\\jdoe\\x; licence swordfish"), "[redacted]; licence [redacted]")
         self.assertEqual(sbom.Redactor((), (), ["swordfish"])("swordfish [redacted] swordfish"), "[redacted] [redacted] [redacted]")
+
+    def test_values_that_overlap_or_sit_inside_a_serial_leave_nothing_of_either(self):
+        """#167: recorded values that overlap are all found, and a value inside a serial number leaves nothing of the serial, as #134
+        does for a licence key: a value's start may end a serial and its end may start one."""
+        for values, text, expected in (
+                (["AAAA"], "x AAAAAA y", "x [redacted] y"),
+                (["ABCD-EF", "EF-GHIJ"], "x ABCD-EF-GHIJ y", "x [redacted] y"),
+                (["1234"], "sn QRSTUV1234 end", "sn [redacted] end"),
+                (["1234"], "sn qrstuv1234 end", "sn [redacted] end"),
+                (["4567"], "sn M12X34567 end", "sn [redacted] end"),
+                (["4567"], "sn M12X345678 end", "sn [redacted] end"),
+                (["dusm", "SM/b59"], "WSLSKhdusm/B59X83997", "WSLSKh[redacted]"),
+                (["3cabA99A", "9da33cab"], "791a-9da33cabA99A67925", "791a-[redacted]"),
+                # Between those edges a serial still needs its shape: ten or more capitals and digits with both, the same in lower case
+                # with a letter beyond f, or the NI shape from a value's end (or the run's start) to a value's start (or the run's end).
+                (["1234"], "sn abcdef1234 end", "sn abcdef[redacted] end"),
+                (["1234"], "sn QRSTU1234 end", "sn QRSTU[redacted] end"),
+                (["7890"], "sn a12b34567890 end", "sn a12b3456[redacted] end"),
+                (["ABCDEF"], "sn ca12b34567ABCDEF end", "sn ca12b34567[redacted] end"),
+                (["0bdb-7"], "726f-0bdb-78cf7733D31A07314", "726f-[redacted]8cf7733D31A07314"),
+                (["/C90B", "y/C90B201"], "key/C90B20107b", "ke[redacted]07b")):
+            r = sbom.Redactor((), (), values)
+            self.assertEqual(r(text), expected, (values, text))
+            self.assertEqual((r(r(text)), r.leaks({"v": r(text)})), (r(text), []), (values, text))
+
+    def test_a_licence_key_that_shares_a_group_with_the_run_before_it_is_taken_off(self):
+        """#169: a value's start can end one run of the key shape and a value's end start the next inside the same group, so the key
+        that starts there is tried too. The other rows hold the edges of #134: the upper-case search stays inside its run, a \\x02 in
+        the text is not a value's start, and two marks together inside a group or beside a hyphen are passed over."""
+        for values, text, expected in (
+                (["E-FGHI-JK", "OP-QR"], "key ABCDE-FGHI-JKLMNOP-QRST-UVWX end", "key [redacted] end"),
+                # KLMN ends where OP-QR starts, so the run ends at a value's end, which comes first in the view.
+                (["E-FGHI-JK", "KLMN", "OP-QR"], "key ABCDE-FGHI-JKLMNOP-QRST-UVWX end", "key [redacted] end"),
+                (["XSECRET"], "commit dead-beef-cafe then ABCD-EFGH-IJKL", "commit dead-beef-cafe then [redacted]"),
+                (["EFGH"], "key a\x02ABCD-EFGH-IJKL end", "key a\x02[redacted] end"),
+                (["ABCD-EF", "GH-IJ"], "key ABCD-EFGH-IJKL-MNOP end", "key [redacted] end"),
+                (["CD-EFGH", "-IJKL"], "key ABCD-EFGH-IJKL-MNOP end", "key [redacted] end"),
+                # A run counts whole, so lower-case groups joined to a key across a value's hyphen go with it.
+                (["b-ee"], "ARUP-GGVG-YHWJb-eeef-bdfe", "[redacted]")):
+            r = sbom.Redactor((), (), values)
+            self.assertEqual(r(text), expected, (values, text))
+            self.assertEqual((r(r(text)), r.leaks({"v": r(text)})), (r(text), []), (values, text))
 
     def test_forward_slash_mixed_separator_and_spaced_paths_are_redacted(self):
         reg = registry({
