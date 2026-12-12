@@ -964,7 +964,7 @@ class Inventory(unittest.TestCase):
             self.assertEqual(r(text), "key [redacted][redacted] end", text)
             self.assertEqual((r(r(text)), r.leaks({"v": r(text)})), (r(text), []), text)
         # Another value inside the same key does not break it (found in review: [redacted]ABCD-[redacted]-IJKL), a key may sit between
-        # two values, and a value may run on into the next one.
+        # two values, a value may run on into the next one, and the same values earlier in the text change nothing.
         for values, text, expected in (
                 (["XSECRET", "EFGH"], "key XSECRETABCD-EFGH-IJKL end", "key [redacted][redacted] end"),
                 (["XSECRET", "EFGH"], "key XSECRETABCD-EFGH-IJKL-MNOP end", "key [redacted][redacted] end"),
@@ -972,6 +972,9 @@ class Inventory(unittest.TestCase):
                 (["XSECRET", "YSECRET", "EFGH"], "key XSECRETABCD-EFGH-IJKLYSECRET end", "key [redacted][redacted][redacted] end"),
                 (["XSECRET", "ABCD"], "key XSECRETABCD-EFGH-IJKL end", "key [redacted][redacted] end"),
                 (["XSECRET", "abcd"], "key XSECRETabcg1-abcd-1234 end", "key [redacted][redacted] end"),
+                (["XSECRET", "GH-IJ"], "key XSECRETABCD-EFGH-IJKL-MNOP end", "key [redacted][redacted] end"),
+                (["XSECRET"], "a XSECRET b XSECRETABCD-EFGH-IJKL-MNOP end", "a [redacted] b [redacted][redacted] end"),
+                (["XSECRET", "EFGH"], "a XSECRET EFGH b XSECRETABCD-EFGH-IJKL end", "a [redacted] [redacted] b [redacted][redacted] end"),
                 (["XSECRET-ab", "GHIJ"], "key XSECRET-abCDEF-GHIJ-KLMN end", "key [redacted] end"),
                 (["ab-YSECRET", "GHIJ"], "key CDEF-GHIJ-KLMNab-YSECRET end", "key [redacted] end"),
                 # A value's start does not start a key, nor its end end one, as a letter beside a key does not.
