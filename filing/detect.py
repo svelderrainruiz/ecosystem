@@ -7,6 +7,8 @@ process, not a program, so the runner does not bound it: for a domain account Wi
 then waits as long as Windows' own network time-out (ecosystem#145). A result holds versions, editions, states and reasons only: no
 serial, no installation id, no user name and no path.
 """
+import codecs
+import configparser
 import json
 import ntpath
 import os
@@ -26,6 +28,9 @@ VERSION_TIMEOUT = 30
 COMMUNITY_MESSAGE = "requires VIPM Professional"
 VIPM_ENTITLEMENT_EXIT = 6
 VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+# LabVIEW's VI Server port when LabVIEW.ini sets none, and the most of that file the probe reads (ecosystem#187).
+VI_SERVER_DEFAULT_PORT = 3363
+LABVIEW_INI_MAX_BYTES = 1 << 20
 # KNOWNFOLDERIDs of the machine folders the elevated helper runs programs from or writes below (ProgramFiles is FOLDERID_ProgramFilesX64).
 KNOWN_FOLDERS = {"System": "1AC14E77-02E7-4E5D-B744-2EB1AE5198B7", "ProgramFiles": "6D809377-6AF0-444B-8957-A3773F02200E",
                  "ProgramFilesX86": "7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E", "ProgramData": "62AB5D82-FDC1-4DC3-A9DD-070D1D495D97"}
@@ -270,11 +275,48 @@ def probe_answer(stdout):
     return None
 
 
-def probe_labview(run, env, exe, cli, probe, kit, exists, verify):
+def read_head(path, size):
+    """The first size bytes of the file at path, or all of it when it is shorter. Raises OSError when it is missing or unreadable."""
+    with open(path, "rb") as f:
+        return f.read(size)
+
+
+def vi_server_problem(read_head, exe, port):
+    """Why LabVIEW's VI Server cannot answer the probe on port, from LabVIEW.ini beside exe, or None (ecosystem#187). The CLI reaches
+    LabVIEW only through VI Server TCP/IP, and when that is off every call fails with -350000, which looks like a slow start
+    (ecosystem#183) but is a setting. The INI's [LabVIEW] section must set server.tcp.enabled to True (in any case, spaces around
+    it ignored), and server.tcp.port, 3363 when absent, must be port: otherwise vi-server-tcp-off or vi-server-port-mismatch. An
+    INI that is missing, unreadable, larger than 1 MiB or not an INI is labview-ini-unreadable. The kit only reads the file: it is
+    LabVIEW's own configuration, outside the kit's footprint, and the kit never edits it."""
+    try:
+        data = read_head(ntpath.join(ntpath.dirname(exe), "LabVIEW.ini"), LABVIEW_INI_MAX_BYTES + 1)
+    except OSError:
+        return "labview-ini-unreadable"
+    if len(data) > LABVIEW_INI_MAX_BYTES:
+        return "labview-ini-unreadable"
+    # LabVIEW writes its INI in the system code page: Latin-1 reads every byte, and the two keys and their values are ASCII.
+    ini = configparser.ConfigParser(delimiters=("=",), interpolation=None, strict=False, allow_no_value=True)
+    try:
+        ini.read_string(data.removeprefix(codecs.BOM_UTF8).decode("latin-1"))
+    except configparser.Error:
+        return "labview-ini-unreadable"
+    section = ini["LabVIEW"] if ini.has_section("LabVIEW") else {}
+    if (section.get("server.tcp.enabled") or "").strip().casefold() != "true":
+        return "vi-server-tcp-off"
+    found = (section.get("server.tcp.port", str(VI_SERVER_DEFAULT_PORT)) or "").strip()
+    # Compared as digits, so that no number of any length is converted.
+    if not re.fullmatch(r"[0-9]+", found) or found.lstrip("0") != str(port):
+        return "vi-server-port-mismatch"
+    return None
+
+
+def probe_labview(run, env, exe, cli, probe, kit, exists, verify, read_head):
     """The known-answer probe: LabVIEWCLI RunVI adds 20 and 22 and must print 42 and exit 0. The VI is the kit's own
     (probe\\activation-probe.vi in the installed filing package, ecosystem#181): no LabVIEW or LabVIEW CLI on Windows ships one. It
     runs only when it still has its pinned size and sha256 (verify is provision.download_problem); otherwise the probe is not run,
-    with the reason probe-vi-missing, probe-vi-size-mismatch or probe-vi-sha256-mismatch."""
+    with the reason probe-vi-missing, probe-vi-size-mismatch or probe-vi-sha256-mismatch. Then LabVIEW.ini beside exe must have VI
+    Server TCP/IP on the probe's port (vi_server_problem); otherwise the probe is not run either, with the reason
+    vi-server-tcp-off, vi-server-port-mismatch or labview-ini-unreadable."""
     out = {"state": "not-run", "reason": None, "exitCode": None, "inputs": list(probe["inputs"]), "expected": probe["expected"]}
     if not exe:
         out["reason"] = "labview-absent"
@@ -286,6 +328,10 @@ def probe_labview(run, env, exe, cli, probe, kit, exists, verify):
     problem = verify(vi, probe["vi"]) if exists(vi) else "missing"
     if problem:
         out["reason"] = f"probe-vi-{problem}"
+        return out
+    reason = vi_server_problem(read_head, exe, probe["portNumber"])
+    if reason:
+        out["reason"] = reason
         return out
     argv = [cli, "-OperationName", "RunVI", "-VIPath", vi, "-LabVIEWPath", exe, "-PortNumber", str(probe["portNumber"]),
             *(str(i) for i in probe["inputs"])]

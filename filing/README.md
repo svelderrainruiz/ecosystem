@@ -46,6 +46,14 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
      `-OperationName` first as in the CLI's usage line. The probe's state is `passed`,
      `failed` (timeout, exit-code or wrong-answer) or `not-run`. It is `not-run` when LabVIEW is absent, when LabVIEWCLI is
      missing, or when the VI is missing or changed (`probe-vi-missing`, `probe-vi-size-mismatch`, `probe-vi-sha256-mismatch`).
+     After those checks and before the call, the kit reads `LabVIEW.ini` beside the target's `LabVIEW.exe`: the CLI reaches
+     LabVIEW only through VI Server TCP/IP, and without it every call fails with error -350000, which looks like a slow start
+     (ecosystem#183) but is a setting (ecosystem#187). The INI's `[LabVIEW]` section must set `server.tcp.enabled` to `True` (in any
+     case, spaces around it ignored), and `server.tcp.port`, 3363 when absent, must equal `labview.probe.portNumber`. Otherwise
+     the kit does not call the CLI, and the probe is `not-run` with `vi-server-tcp-off`, `vi-server-port-mismatch`, or
+     `labview-ini-unreadable` (missing, unreadable, larger than 1 MiB or not an INI). The kit never edits `LabVIEW.ini`, which
+     is LabVIEW's own configuration, so this is a prerequisite: in LabVIEW, enable TCP/IP in Tools » Options » VI Server with
+     port 3363, click OK and quit LabVIEW, then run the kit.
    - **Runtimes and tools.** The kit also detects Node (24 or later), Python (PEP 514 registry), Git and the system-wide VS Code.
 2. **Install what is missing.** NI products are never installed: they are only detected.
    - **VS Code.** The kit installs VS Code with its system installer, run silently.
@@ -101,7 +109,7 @@ If the inventory still fails its CycloneDX structural check, or would still carr
 ### What the kit never writes
 
 The kit never writes LBA's `%LOCALAPPDATA%\...\machine.cdx.json`: LBA rebuilds that file at every capture Start and merges the
-inventory into it. The kit never writes VS Code user settings either.
+inventory into it. The kit never writes VS Code user settings either, nor LabVIEW's `LabVIEW.ini`, which the probe only reads.
 
 ### The refusal path
 

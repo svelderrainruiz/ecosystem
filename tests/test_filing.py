@@ -39,6 +39,8 @@ LV_DIR = "C:\\Program Files\\National Instruments\\LabVIEW 2026\\"
 CLI = "C:\\Program Files (x86)\\National Instruments\\Shared\\LabVIEW CLI\\LabVIEWCLI.exe"
 KIT = "C:\\Program Files\\VITechnologies\\ecosystem-filing\\filing"
 VI = KIT + "\\probe\\activation-probe.vi"
+# The target's LabVIEW.ini once VI Server TCP/IP is on with the default port, as LabVIEW writes it (ecosystem#187).
+LV_INI = b"[LabVIEW]\r\nserver.tcp.enabled=True\r\n"
 VIPM = "C:\\Program Files\\JKI\\VI Package Manager\\support\\vipm.exe"
 CODE_DIR = "C:\\Program Files\\Microsoft VS Code\\"
 CODE = CODE_DIR + "bin\\code.cmd"
@@ -192,9 +194,10 @@ class World:
         self.run = Runner(rules)
         self.reg = reg or registry()
         self.accounts = {}
+        self.ini = LV_INI
         self.m = provision.Machine(run=self.run, registry=self.reg, exists=self.files.__contains__, environ=dict(ENV),
                                    folders=dict(FOLDERS), fetch=self._fetch, verify=self._verify, trust=self._trust,
-                                   secure=self._secure, account_name=self.accounts.get, kit=KIT)
+                                   secure=self._secure, account_name=self.accounts.get, kit=KIT, read_head=self._read_head)
         self.fetched = []
         self.fetched_to = []
         self.verified = []
@@ -251,6 +254,11 @@ class World:
             return self.vi_problem
         self.verified.append(path)
         return self.changed
+
+    def _read_head(self, path, size):
+        if path != LV_DIR + "LabVIEW.ini":
+            raise FileNotFoundError(path)
+        return self.ini[:size]
 
     def setup(self, **kw):
         out = io.StringIO()
@@ -644,10 +652,18 @@ class LabviewDetection(unittest.TestCase):
         for reg in (Registry({}), q1, only32, q3_2025):
             self.assertFalse(self.detect(reg)[0]["present"])
 
-    def probe(self, result, exe_=LV_DIR + "LabVIEW.exe", cli_=CLI, files=(VI,), problem=None):
-        run, checked = Runner([(exe(CLI), result)]), []
+    def probe(self, result, exe_=LV_DIR + "LabVIEW.exe", cli_=CLI, files=(VI,), problem=None, ini=LV_INI, port=None):
+        """ini is LabVIEW.ini's bytes, or the OSError reading it raises; port, when given, replaces the pinned probe port."""
+        run, checked, self.read = Runner([(exe(CLI), result)]), [], []
         verify = lambda path, pin: checked.append((path, pin)) or problem
-        p = detect.probe_labview(run, {}, exe_, cli_, PINS["labview"]["probe"], KIT, set(files).__contains__, verify)
+
+        def read_head(path, size):
+            self.read.append(path)
+            if isinstance(ini, OSError):
+                raise ini
+            return ini[:size]
+        pin = dict(PINS["labview"]["probe"], portNumber=port) if port else PINS["labview"]["probe"]
+        p = detect.probe_labview(run, {}, exe_, cli_, pin, KIT, set(files).__contains__, verify, read_head)
         self.checked = checked
         return p, run
 
@@ -683,6 +699,55 @@ class LabviewDetection(unittest.TestCase):
         for problem in ("size-mismatch", "sha256-mismatch", "missing"):
             p, run = self.probe(ok("42"), problem=problem)
             self.assertEqual((p["state"], p["reason"], run.calls), ("not-run", f"probe-vi-{problem}", []), problem)
+
+    def test_labview_ini_beside_labview_exe_is_read_after_the_vi_checks(self):
+        p, _ = self.probe(ok("42"))
+        self.assertEqual((p["state"], self.read), ("passed", [LV_DIR + "LabVIEW.ini"]))
+        for kw, reason in (({"exe_": None}, "labview-absent"), ({"cli_": None}, "labviewcli-missing"),
+                           ({"files": ()}, "probe-vi-missing"), ({"problem": "size-mismatch"}, "probe-vi-size-mismatch")):
+            p, _ = self.probe(ok("42"), ini=FileNotFoundError(), **kw)
+            self.assertEqual((p["reason"], self.read), (reason, []), kw)
+
+    def test_without_vi_server_tcp_ip_on_the_probe_port_the_cli_is_never_called(self):
+        # ecosystem#187: then every RunVI fails with -350000, which looks like a slow start (ecosystem#183) but is a setting.
+        off = (b"", b"[LabVIEW]\r\n", b"[LabVIEW]\r\nserver.tcp.port=3363\r\n", b"[LabVIEW]\r\nserver.tcp.enabled=False\r\n",
+               b"[LabVIEW]\r\nserver.tcp.enabled=\r\n", b"[LabVIEW]\r\nserver.tcp.enabled\r\n", b'[LabVIEW]\r\nserver.tcp.enabled="True"\r\n',
+               b"[LabVIEW]\r\nserver.tcp.enabled=True1\r\n", b"[LabVIEW]\r\n;server.tcp.enabled=True\r\n",
+               b"[Other]\r\nserver.tcp.enabled=True\r\n")
+        cases = [("vi-server-tcp-off", ini) for ini in off]
+        cases += [("vi-server-port-mismatch", LV_INI + b"server.tcp.port=" + port + b"\r\n")
+                  for port in (b"3364", b"", b"+3363", b"3363.0", b"3_363", b"port", b"9" * 5000)]
+        cases += [("labview-ini-unreadable", ini) for ini in (FileNotFoundError(), PermissionError(), IsADirectoryError(),
+                                                              b"server.tcp.enabled=True\r\n" + LV_INI,
+                                                              LV_INI + b";" * (detect.LABVIEW_INI_MAX_BYTES + 1 - len(LV_INI)))]
+        for reason, ini in cases:
+            p, run = self.probe(ok("42"), ini=ini)
+            self.assertEqual((p["state"], p["reason"], p["exitCode"], run.calls), ("not-run", reason, None, []), repr(ini)[:80])
+        # An absent port is LabVIEW's 3363, not whatever port the probe is pinned to.
+        p, run = self.probe(ok("42"), port=3364)
+        self.assertEqual((p["reason"], run.calls), ("vi-server-port-mismatch", []))
+
+    def test_vi_server_tcp_ip_on_the_probe_port_runs_the_probe(self):
+        ons = (LV_INI, b"[LabVIEW]\r\nserver.tcp.enabled=true\r\n", b"[LabVIEW]\r\nserver.tcp.enabled = TRUE \r\n",
+               b"[LabVIEW]\nServer.TCP.Enabled=\ttRuE\t\n")
+        ports = (b"", b"server.tcp.port=3363\r\n", b"server.tcp.port= 3363 \r\n", b"server.tcp.port=03363\r\n")
+        inis = [on + port for on in ons for port in ports]
+        # A UTF-8 BOM, other sections and keys, and a path in the system code page; a file of exactly 1 MiB is still read.
+        inis += [b"\xef\xbb\xbf" + LV_INI, LV_INI + b";" * (detect.LABVIEW_INI_MAX_BYTES - len(LV_INI)),
+                 b"[Other]\r\nx=1\r\n[LabVIEW]\r\nlastdir=/C/Users/Jos\xe9\r\nserver.tcp.enabled=True\r\ny=50%\r\n"]
+        for ini in inis:
+            p, run = self.probe(ok("42"), ini=ini)
+            self.assertEqual((p["state"], len(run.calls)), ("passed", 1), ini[:80])
+        p, run = self.probe(ok("42"), port=3364, ini=LV_INI + b"server.tcp.port=3364\r\n")
+        argv = run.calls[0][0]
+        self.assertEqual((p["state"], argv[argv.index("-PortNumber") + 1]), ("passed", "3364"))
+
+    def test_read_head_reads_at_most_the_size_asked_for(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "LabVIEW.ini")
+            self.assertRaises(OSError, detect.read_head, path, 4)
+            Path(path).write_bytes(LV_INI)
+            self.assertEqual((detect.read_head(path, 4), detect.read_head(path, 1000)), (LV_INI[:4], LV_INI))
 
 
 class RuntimeDetection(unittest.TestCase):
@@ -1260,6 +1325,18 @@ class Setup(unittest.TestCase):
         receipt = w.read("receipts/detection.json")
         self.assertEqual(receipt["capabilities"]["refusalReasons"], ["labview-activation-not-proven"])
         self.assertEqual(receipt["labview"]["probe"]["reason"], "probe-vi-sha256-mismatch")
+        self.assertFalse([c for c in w.run.calls if c[0][0] == CLI])
+
+    def test_vi_server_tcp_ip_off_leaves_the_activation_unproven_without_a_cli_call(self):
+        w = World(self)
+        w.ini = b"[LabVIEW]\r\nserver.tcp.port=3363\r\n"
+        code, _ = w.setup()
+        self.assertEqual(code, 0)
+        receipt = w.read("receipts/detection.json")
+        caps, probe = receipt["capabilities"], receipt["labview"]["probe"]
+        self.assertEqual((caps["prerequisitesMet"], caps["labviewActivation"], caps["refusalReasons"]),
+                         (False, False, ["labview-activation-not-proven"]))
+        self.assertEqual((probe["state"], probe["reason"], probe["exitCode"]), ("not-run", "vi-server-tcp-off", None))
         self.assertFalse([c for c in w.run.calls if c[0][0] == CLI])
 
     def test_missing_vscode_and_node_are_installed_from_their_pins(self):
