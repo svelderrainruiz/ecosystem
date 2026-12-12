@@ -2039,8 +2039,54 @@ class NsisScript(unittest.TestCase):
     def test_the_bootstrap_ends_a_stalled_installer_with_a_taskkill_that_has_a_limit(self):
         # ecosystem#145: started as a process, not with `&`, whose stderr goes to the catch (exit 43, not 44) under 'Stop' (measured).
         ps1 = (PKG / "nsis" / "bootstrap-python.ps1").read_text(encoding="utf-8")
-        self.assertIn("if (-not $kill.WaitForExit(30000)) { $kill.Kill() }", ps1)
+        self.assertIn("if ($kill.WaitForExit(30000)) {", ps1)
         self.assertNotRegex(ps1, r"(?im)^\s*&.*taskkill")
+        self.assertIn("bootstrap exit 46", self.nsi)
+
+    @unittest.skipUnless(os.name == "nt", "runs Windows PowerShell")
+    def test_a_stalled_installer_counts_as_ended_only_after_a_taskkill_that_succeeded(self):
+        # The review of #158: ending a taskkill that hangs leaves the installer running. The bootstrap's own time-out block runs here
+        # with a 2-second limit for taskkill and for the installer's exit, a sleeping Python as the stalled installer and these taskkills.
+        ps1 = (PKG / "nsis" / "bootstrap-python.ps1").read_text(encoding="utf-8")
+        start = ps1.index("    if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {")
+        block = ps1[start:ps1.index("Exit-Bootstrap 44", start)] + "Exit-Bootstrap 44\n    }\n"
+        call = "(Join-Path ([Environment]::SystemDirectory) 'taskkill.exe'), \"/PID $($p.Id) /T /F\""
+        self.assertEqual(block.count(call), 1)
+        self.assertEqual(block.count("WaitForExit(30000)"), 2)
+        block = block.replace(call, "$TaskKill, ($KillArgs -replace '@ID@', $p.Id)").replace("WaitForExit(30000)", "WaitForExit(2000)")
+        powershell = os.path.join(detect.known_folders()["System"], "WindowsPowerShell", "v1.0", "powershell.exe")
+        taskkill = os.path.join(detect.known_folders()["System"], "taskkill.exe")
+        sleep = '-c "import time; time.sleep(120)"'
+        # (taskkill, its program, its arguments, exit code, a line it prints, whether the installer has exited when the block exits)
+        cases = (("succeeds", taskkill, "/PID @ID@ /T /F", 44, "and was ended.", True),
+                 ("cannot find its PID", taskkill, "/PID 4194300 /T /F", 46, "taskkill ended with 128.", True),
+                 ("hangs", sys.executable, sleep, 46, "taskkill did not finish within 30 s.", True),
+                 ("is missing", os.path.join(tempfile.gettempdir(), "no-such-folder", "taskkill.exe"), "", 46, "taskkill could not be run",
+                  True),
+                 ("succeeds, but the installer does not exit", sys.executable, '-c "pass"', 46, "could not be ended for certain", False))
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, exe, args, code, said, ended in cases:
+                with self.subTest(taskkill=name):
+                    script = Path(tmp) / "block.ps1"
+                    # Exit-Bootstrap reports, then ends whatever the block left running; so does the finally, on any other way out.
+                    script.write_text(
+                        "$ErrorActionPreference = 'Stop'\n$TimeoutSeconds = 0\n"
+                        f"$TaskKill = '{exe}'\n$KillArgs = '{args}'\n"
+                        "function Stop-Left {\n"
+                        "    if ($kill -and -not $kill.WaitForExit(5000)) { $kill.Kill(); Write-Output 'TASKKILL LEFT RUNNING' }\n"
+                        "    if ($p -and -not $p.HasExited) { $p.Kill() }\n}\n"
+                        "function Exit-Bootstrap([int]$code) {\n"
+                        "    Write-Output \"installer ended: $($p.HasExited)\"\n    Stop-Left\n    exit $code\n}\n"
+                        f"$p = Start-Process -FilePath '{sys.executable}' -ArgumentList '-c', '\"import time; time.sleep(120)\"' "
+                        "-PassThru -WindowStyle Hidden\ntry {\n" + block + "} finally { Stop-Left }\n", encoding="utf-8-sig")
+                    r = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                                       capture_output=True, text=True, timeout=60)
+                    self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+                    self.assertIn(said, r.stdout)
+                    self.assertIn(f"installer ended: {ended}", r.stdout)
+                    self.assertNotIn("TASKKILL LEFT RUNNING", r.stdout)
+                    if code == 46:
+                        self.assertIn("could not be ended for certain", r.stdout)
 
     @unittest.skipUnless(os.name == "nt" and not _elevated(), "a standard user's run of the bootstrap")
     def test_the_bootstrap_downloads_nothing_when_it_cannot_make_its_admin_only_folder(self):
