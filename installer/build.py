@@ -2,7 +2,7 @@
 """Installer build script (ARCH-2): verify the pinned NSIS (3.13), check Git and the container engine, compile with fixed inputs, compare the hash.
 
   python3 -m installer.build check                          # Git and container engine present? versions only
-  python3 -m installer.build fetch                          # download the pinned NSIS zip, verify sha256, unpack
+  python3 -m installer.build fetch                          # download the pinned NSIS zip, verify sha256, unpack, name the makensis
   python3 -m installer.build build SRC OUT --runner-payload FILE [--test-build] [--published HASHFILE]
   python3 -m installer.build verify OUT HASHFILE            # compare a built installer with the published fingerprint
 
@@ -33,11 +33,18 @@ HEX64 = re.compile(r"^[0-9a-f]{64}$")
 DATE_MACROS = re.compile(r"__DATE__|__TIME__|__TIMESTAMP__", re.I)
 CHUNK = 1 << 20
 RUN_TIMEOUT = 600
+VERSION_TIMEOUT = 10  # a version read answers at once; a hang must not hold the build for RUN_TIMEOUT (ecosystem#162, #164)
 # Each NSIS version below fixed a CVE that lets an installer running as SYSTEM be taken over (ecosystem#117, #152).
 HOST_NSIS_CVES = (((3, 11), "CVE-2025-43715"),  # it loads a file planted in a pre-created $PLUGINSDIR
                   ((3, 12), "CVE-2026-42171"))  # it may use the Low IL temp folder (upstream 8e6f022)
 HOST_NSIS_FLOOR = max(fixed for fixed, _ in HOST_NSIS_CVES)
-NSIS_VERSION = re.compile(r"v?(\d+)\.(\d+)")
+# makensis -VERSION prints "v" and the version, for example v3.09-4 (upstream SConstruct:303). Only ASCII digits, and each part is
+# bounded so that it always converts (ecosystem#162).
+NSIS_VERSION = re.compile(r"v(\d{1,9})\.(\d{1,9})(?!\d)", re.ASCII)
+# makensis takes its data folder (Stubs, Plugins, Include) from NSISDIR and the folder of its nsisconf.nsh from NSISCONFDIR
+# (upstream Source/build.cpp:410, Source/makenssi.cpp:576); neither may replace the pinned files (ecosystem#163).
+NSIS_ENV_OVERRIDES = ("NSISDIR", "NSISCONFDIR")
+PINNED_MAKENSIS = "makensis from the pinned zip"  # fetch prints it before the path; CI takes the path after it
 
 
 class BuildError(Exception):
@@ -140,8 +147,14 @@ def default_download(url, dest):
         shutil.copyfileobj(r, f)
 
 
-def default_run(cmd):
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=RUN_TIMEOUT, check=False)
+def tool_env(environ=None):
+    """The environment of every tool the build runs: the caller's, without NSIS_ENV_OVERRIDES."""
+    environ = os.environ if environ is None else environ
+    return {k: v for k, v in environ.items() if k.upper() not in NSIS_ENV_OVERRIDES}
+
+
+def default_run(cmd, timeout=RUN_TIMEOUT):
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False, env=tool_env())
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
@@ -159,7 +172,11 @@ def check_tools(which=shutil.which, run=default_run):
 
 
 def _version(run, cmd):
-    rc, out = run(cmd)
+    """The tool's first output line, or "version unknown" when it fails, hangs or prints what cannot be decoded (ecosystem#164)."""
+    try:
+        rc, out = run(cmd, timeout=VERSION_TIMEOUT)
+    except (OSError, subprocess.SubprocessError, UnicodeError) as e:
+        return f"version unknown ({type(e).__name__})"
     return out.strip().splitlines()[0] if rc == 0 and out.strip() else "version unknown"
 
 
@@ -169,6 +186,12 @@ def fetch_nsis(pins, cache, download=default_download, which=shutil.which, platf
 
     Where the pinned makensis.exe cannot run, the host's makensis compiles; for an installer that runs elevated (per_machine) it
     must be NSIS 3.12 or later (ecosystem#152)."""
+    return locate_makensis(pins, cache, download, which, platform, run, per_machine)[0]
+
+
+def locate_makensis(pins, cache, download=default_download, which=shutil.which, platform=sys.platform, run=default_run,
+                    per_machine=True):
+    """fetch_nsis, and also which makensis it is: (path, origin) (ecosystem#162)."""
     nsis = pins["nsis"]
     cache = Path(cache)
     cache.mkdir(parents=True, exist_ok=True)
@@ -186,24 +209,24 @@ def fetch_nsis(pins, cache, download=default_download, which=shutil.which, platf
     exe = cache / nsis["root"] / "makensis.exe"
     unix = cache / nsis["root"] / "Bin" / "makensis"
     if unix.exists():
-        return str(unix)
+        return str(unix), PINNED_MAKENSIS
     if platform == "win32":
-        return str(exe)
+        return str(exe), PINNED_MAKENSIS
     # The pinned zip is verified above; its makensis.exe cannot run here, so the host's own makensis compiles.
     host = which("makensis")
     if not host:
         raise MissingTool("makensis: the pinned makensis.exe cannot run on this system and no makensis is installed")
-    if per_machine:
-        _check_host_nsis(host, run)
-    return host
+    if not per_machine:
+        return host, "host makensis, whose version is not checked for an installer that runs per user"
+    return host, f"host makensis, which reports {_check_host_nsis(host, run)!r}"
 
 
 def _check_host_nsis(host, run):
-    """OutdatedTool unless the host makensis reports NSIS 3.12 or later (`makensis -VERSION` prints, for example, v3.09-4)."""
+    """OutdatedTool unless the host makensis reports NSIS 3.12 or later (`makensis -VERSION` prints, for example, v3.09-4); the line read."""
     floor = ".".join(map(str, HOST_NSIS_FLOOR))
     advice = f"install NSIS {floor} or later, or build on Windows, which uses the pinned NSIS zip"
     try:
-        rc, out = run([host, "-VERSION"])
+        rc, out = run([host, "-VERSION"], timeout=VERSION_TIMEOUT)
     except (OSError, subprocess.SubprocessError, UnicodeError) as e:
         raise OutdatedTool(f"REFUSED host makensis {host}: its version could not be read ({type(e).__name__}); {advice}") from None
     line = out.strip().splitlines()[0].strip() if out.strip() else ""
@@ -215,6 +238,7 @@ def _check_host_nsis(host, run):
         cves = " and ".join(cve for fixed, cve in HOST_NSIS_CVES if version < fixed)
         raise OutdatedTool(f"REFUSED host makensis {host}: it is NSIS {line[:40]}, which has {cves} "
                            f"in an installer that runs elevated; {advice}")
+    return line[:40]
 
 
 def _safe_extract(zip_path, dest):
@@ -309,7 +333,9 @@ def main(argv=None, download=default_download, run=default_run, which=shutil.whi
             for tool, ver in check_tools(which, run).items():
                 print(f"{tool}: {ver}")
         elif a.cmd == "fetch":
-            print(f"NSIS {pins['nsis']['version']} verified: {fetch_nsis(pins, cache, download, which, run=run)}")
+            makensis, origin = locate_makensis(pins, cache, download, which, run=run)
+            print(f"NSIS {pins['nsis']['version']} zip verified: sha256 {pins['nsis']['sha256']}")
+            print(f"{origin}: {makensis}")
         elif a.cmd == "verify":
             print(f"MATCH {compare_published(a.out, read_published(a.hashfile))}")
         else:

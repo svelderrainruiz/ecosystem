@@ -1,7 +1,9 @@
 """SL-9 tests: guest-run bug fixes 1-7 (ecosystem-control#64). Fakes only; makensis (host) is used when present."""
+import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -45,10 +47,11 @@ class Bug1HostMakensis(unittest.TestCase):
     def version(out, rc=0):
         calls = []
 
-        def run(cmd):
+        def run(cmd, timeout=None):
             calls.append(cmd)
+            run.timeouts.append(timeout)
             return rc, out
-        run.calls = calls
+        run.calls, run.timeouts = calls, []
         return run
 
     def test_linux_uses_host_makensis_when_pinned_exe_cannot_run(self):
@@ -74,15 +77,50 @@ class Bug1HostMakensis(unittest.TestCase):
                 self.assertEqual(got, "/usr/bin/makensis")
 
     def test_a_host_makensis_whose_version_cannot_be_read_is_refused(self):
-        def broken(cmd):
+        def broken(cmd, timeout=None):
             raise OSError("exec format error")
 
-        def undecodable(cmd):
+        def undecodable(cmd, timeout=None):
             raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
         for run in (self.version("", rc=0), self.version("v3.13\n", rc=1), self.version("makensis\n"), broken, undecodable):
             with self.subTest(run=run), self.assertRaises(build.OutdatedTool) as cm:
                 build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux", run=run)
             self.assertIn("could not be read", str(cm.exception))
+
+    def test_only_a_leading_v_and_bounded_ascii_digits_are_read_as_the_version(self):
+        """ecosystem#162: makensis prints v and the version first (SConstruct:303); anything else is refused, never a traceback."""
+        for out in ("foo v3.13\n", "MakeNSIS v3.13 - Copyright\n", "12.11.2026 wrapper; v3.09-4\n", "3.13\n", "v\u0663.\u0661\u0662\n",
+                    "v3." + "9" * 5000 + "\n", "v3.1234567890\n", "v1234567890.13\n"):
+            with self.subTest(out=out[:24]):
+                with self.assertRaises(build.OutdatedTool) as cm:
+                    build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux",
+                                     run=self.version(out))
+                self.assertIn("could not be read", str(cm.exception))
+
+    def test_the_version_read_has_a_short_timeout_of_its_own(self):
+        """ecosystem#162: a makensis that hangs is refused after VERSION_TIMEOUT, not after the compile's RUN_TIMEOUT."""
+        run = self.version("v3.13\n")
+        build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux", run=run)
+        self.assertEqual(run.timeouts, [build.VERSION_TIMEOUT])
+        self.assertLess(build.VERSION_TIMEOUT, build.RUN_TIMEOUT)
+
+        def hangs(cmd, timeout=None):
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        with self.assertRaises(build.OutdatedTool) as cm:
+            build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux", run=hangs)
+        self.assertIn("could not be read (TimeoutExpired)", str(cm.exception))
+
+    def test_fetch_says_where_the_makensis_comes_from(self):
+        """ecosystem#162: the host makensis with the version it reported, apart from the pinned zip."""
+        host = lambda n: "/usr/bin/makensis"
+        self.assertEqual(build.locate_makensis(self.pins, self.tmp / "c", self.dl, which=host, platform="linux",
+                                               run=self.version("v3.13-1\n")),
+                         ("/usr/bin/makensis", "host makensis, which reports 'v3.13-1'"))
+        self.assertEqual(build.locate_makensis(self.pins, self.tmp / "c", self.dl, which=host, platform="linux",
+                                               run=self.version("v3.09-4\n"), per_machine=False),
+                         ("/usr/bin/makensis", "host makensis, whose version is not checked for an installer that runs per user"))
+        exe, origin = build.locate_makensis(self.pins, self.tmp / "c", self.dl, which=host, platform="win32")
+        self.assertEqual((Path(exe).name, origin), ("makensis.exe", "makensis from the pinned zip"))
 
     def test_an_installer_that_runs_per_user_accepts_an_older_host_makensis(self):
         run = self.version("v3.09-4\n")
@@ -127,6 +165,45 @@ class Bug1HostMakensis(unittest.TestCase):
     def test_windows_keeps_the_pinned_exe(self):
         got = build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/x/makensis", platform="win32")
         self.assertTrue(got.endswith("makensis.exe"))
+
+
+class NsisDataOverrides(unittest.TestCase):
+    """ecosystem#163: NSISDIR and NSISCONFDIR would give makensis other stubs, plugins and nsisconf.nsh than the pinned ones."""
+    ENV = {"NSISDIR": "/old-nsis/share/nsis", "NSISCONFDIR": "/old-nsis/etc", "ECOSYSTEM_KEPT": "kept"}
+    PROBE = [sys.executable, "-c", "import os; print(*(os.environ.get(k) for k in ('NSISDIR', 'NSISCONFDIR', 'ECOSYSTEM_KEPT')))"]
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def test_no_tool_the_build_or_the_kits_start_sees_them(self):
+        from concentrator import kit
+        with unittest.mock.patch.dict(os.environ, self.ENV):
+            self.assertEqual(build.default_run(self.PROBE), (0, "None None kept\n"))
+            self.assertEqual(kit.checked_run(self.PROBE, self.tmp), "None None kept\n")
+
+    def test_the_version_read_and_the_compile_both_run_without_them(self):
+        zip_path = self.tmp / "ref.zip"
+        exe_only_zip(zip_path)
+        pins = pins_for(zip_path)
+        src = self.tmp / "src"
+        (src / "installer" / "nsis").mkdir(parents=True)
+        (src / "installer" / "nsis" / "main.nsi").write_text("x")
+        envs = []
+
+        def fake_run(cmd, **kwargs):
+            envs.append(kwargs["env"])
+            for a in cmd:
+                if a.startswith("-DOUTFILE="):
+                    Path(a.split("=", 1)[1]).write_bytes(b"MZ")
+            return subprocess.CompletedProcess(cmd, 0, "v3.13\n", "")
+        with unittest.mock.patch.dict(os.environ, self.ENV), unittest.mock.patch.object(subprocess, "run", fake_run):
+            makensis = build.fetch_nsis(pins, self.tmp / "c", lambda url, dest: shutil.copy(zip_path, dest),
+                                        which=lambda n: "/usr/bin/makensis", platform="linux")
+            build.build(src, self.tmp / "o.exe", pins, makensis, self.tmp / "w")
+        self.assertEqual(len(envs), 2)
+        for env in envs:
+            self.assertEqual((env.get("NSISDIR"), env.get("NSISCONFDIR"), env.get("ECOSYSTEM_KEPT")), (None, None, "kept"))
 
 
 @unittest.skipUnless(shutil.which("makensis"), "makensis absent")

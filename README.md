@@ -188,8 +188,9 @@ that run `makensis` are skipped when it is not on `PATH`.
 CI (`.github/workflows/ci.yml`, check `unit tests`) runs the same command on a runner without `makensis`, so those 19
 are skipped there. It then runs `python3 -m installer.footprint check`, `python3 -m installer.schema check` and
 `python3 -m installer.build check`. Its check `makensis (pinned NSIS)` runs on Windows: `python -m installer.build fetch`
-downloads the NSIS 3.13 ZIP pinned in `installer/pins.json` and uses it only when its sha256 equals the pin, and the ZIP's
-own `makensis.exe` compiles `installer/nsis/main.nsi` with warnings as errors, once as is and once with the test-only
+downloads the NSIS 3.13 ZIP pinned in `installer/pins.json`, uses it only when its sha256 equals the pin, and must report
+the ZIP's own `makensis.exe` as the makensis that compiles (ecosystem#162). That `makensis.exe` compiles
+`installer/nsis/main.nsi` with warnings as errors, once as is and once with the test-only
 engine override, and then `concentrator/nsis/concentrator.nsi` and `filing/nsis/filing.nsi` with warnings as errors
 (ecosystem#117; before, CI compiled with Ubuntu's package `nsis`, NSIS 3.09).
 

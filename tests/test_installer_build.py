@@ -48,10 +48,11 @@ class Base(unittest.TestCase):
 
 class FakeRun:
     def __init__(self, out_content=b"INSTALLER-A", rc=0):
-        self.calls, self.out_content, self.rc = [], out_content, rc
+        self.calls, self.timeouts, self.out_content, self.rc = [], [], out_content, rc
 
-    def __call__(self, cmd):
+    def __call__(self, cmd, timeout=None):
         self.calls.append(cmd)
+        self.timeouts.append(timeout)
         if any(a.startswith("-DOUTFILE=") for a in cmd):
             out = next(a for a in cmd if a.startswith("-DOUTFILE=")).split("=", 1)[1]
             if self.rc == 0:
@@ -99,6 +100,19 @@ class TestZip(Base):
         self.assertEqual(rc, 2)
         self.assertIn("HashMismatch: REFUSED", err.getvalue())
         self.assertNotIn("Traceback", err.getvalue())
+
+    def test_fetch_names_the_verified_zip_and_the_makensis_apart(self):
+        """ecosystem#162: the zip's digest on one line, the makensis that compiles and where it comes from on the next."""
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), unittest.mock.patch.object(build, "load_pins", return_value=self.pins):
+            rc = build.main(["fetch"], download=fake_download_factory(), env={"HOME": str(self.tmp)}, euid=1000)
+        self.assertEqual(rc, 0)
+        zip_line, makensis_line = buf.getvalue().splitlines()
+        self.assertEqual(zip_line, f"NSIS {self.pins['nsis']['version']} zip verified: sha256 {self.pins['nsis']['sha256']}")
+        self.assertRegex(makensis_line, r"^makensis from the pinned zip: .+[\\/]Bin[\\/]makensis$")
+        # CI's check `makensis (pinned NSIS)` compiles with the path after this text, and fails without the line.
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn(f"$prefix = '{build.PINNED_MAKENSIS}: '", ci)
 
     def test_fixture_zip_digest_does_not_follow_the_clock(self):
         """#200: the pinned reference zip and the fake download must hash alike across a clock tick."""
@@ -165,9 +179,34 @@ class TestTools(unittest.TestCase):
 
     def test_present_tools_are_reported_with_versions(self):
         """INST-REQ-009."""
-        found = build.check_tools(self.which_without("docker"), FakeRun())
+        run = FakeRun()
+        found = build.check_tools(self.which_without("docker"), run)
         self.assertEqual(set(found), {"git", "podman"})
         self.assertIn("version 1.0", found["git"])
+        self.assertEqual(run.timeouts, [build.VERSION_TIMEOUT] * 2)
+        self.assertLess(build.VERSION_TIMEOUT, build.RUN_TIMEOUT)
+
+    def test_a_version_read_that_fails_hangs_or_cannot_be_decoded_is_reported_as_unknown(self):
+        """ecosystem#164: for Git and for the engine; never a traceback."""
+        for error in (OSError("exec format error"), subprocess.TimeoutExpired(["git", "--version"], build.VERSION_TIMEOUT),
+                      UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")):
+            def run(cmd, timeout=None):
+                raise error
+            with self.subTest(error=type(error).__name__):
+                found = build.check_tools(self.which_without("docker"), run)
+                self.assertEqual(found, dict.fromkeys(("git", "podman"), f"version unknown ({type(error).__name__})"))
+
+    def test_check_prints_an_unknown_version_and_exits_0(self):
+        """ecosystem#164: `check` with a Git whose output cannot be decoded (measured: git version 2.53 and a 0xff byte)."""
+        def run(cmd, timeout=None):
+            if cmd[0] == "git":
+                raise UnicodeDecodeError("utf-8", b"git version 2.53\xff", 16, 17, "invalid start byte")
+            return 0, "podman version 5.4.0\n"
+        out, err = io.StringIO(), io.StringIO()
+        with tempfile.TemporaryDirectory() as home, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = build.main(["check"], run=run, which=self.which_without("docker"), env={"HOME": home}, euid=1000)
+        self.assertEqual((rc, err.getvalue()), (0, ""))
+        self.assertEqual(out.getvalue().splitlines(), ["git: version unknown (UnicodeDecodeError)", "podman: podman version 5.4.0"])
 
     def test_source_never_installs_anything(self):
         """INST-REQ-071: no installer command in the script."""
@@ -271,6 +310,25 @@ class TestPublished(Base):
         with contextlib.redirect_stdout(buf), unittest.mock.patch.object(build, "load_pins", return_value=self.pins):
             rc = build.main(["build", str(src), str(out), "--runner-payload", str(payload), "--published", str(h)], download=fake_download_factory(),
                             run=run, which=lambda n: "/usr/bin/" + n, env={"HOME": str(self.tmp)}, euid=1000)
+        self.assertEqual(rc, 0, buf.getvalue())
+        self.assertIn("MATCH", buf.getvalue())
+
+    def test_build_goes_on_when_a_tool_version_cannot_be_read(self):
+        """ecosystem#164: an unknown Git or engine version ends neither `build` nor in a traceback."""
+        class HangingVersions(FakeRun):
+            def __call__(self, cmd, timeout=None):
+                if cmd[1:] == ["--version"]:
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+                return super().__call__(cmd, timeout)
+        src, h = self._built(hashlib.sha256(b"INSTALLER-A").hexdigest())
+        payload = self.tmp / "runner.exe"
+        payload.write_bytes(b"stub")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), unittest.mock.patch.object(build, "load_pins", return_value=self.pins):
+            rc = build.main(["build", str(src), str(self.tmp / "o.exe"), "--runner-payload", str(payload), "--test-build",
+                             "--published", str(h)],
+                            download=fake_download_factory(), run=HangingVersions(), which=lambda n: "/usr/bin/" + n,
+                            env={"HOME": str(self.tmp)}, euid=1000)
         self.assertEqual(rc, 0, buf.getvalue())
         self.assertIn("MATCH", buf.getvalue())
 
