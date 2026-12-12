@@ -216,7 +216,7 @@ class VmKitTests(unittest.TestCase):
             "    (tree / 'makensis').write_bytes(b'tampered compiler')\n"
             "    (tree / 'stale').touch()\n"
             "    shutil.copyfile(os.environ['KIT_TEST_ZIP'], dest)\n"
-            "def run(cmd):\n"
+            "def run(cmd, timeout=None):\n"
             "    out = next((a.split('=', 1)[1] for a in cmd if a.startswith('-DOUTFILE=')), None)\n"
             "    if out is None:\n"
             "        return 0, 'tool version 1'\n"
