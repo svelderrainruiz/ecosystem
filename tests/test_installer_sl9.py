@@ -90,7 +90,8 @@ class Bug1HostMakensis(unittest.TestCase):
     def test_only_a_leading_v_and_bounded_ascii_digits_are_read_as_the_version(self):
         """ecosystem#162: makensis prints v and the version first (SConstruct:303); anything else is refused, never a traceback."""
         for out in ("foo v3.13\n", "MakeNSIS v3.13 - Copyright\n", "12.11.2026 wrapper; v3.09-4\n", "3.13\n", "v\u0663.\u0661\u0662\n",
-                    "v3." + "9" * 5000 + "\n", "v3.1234567890\n", "v1234567890.13\n"):
+                    "v3." + "9" * 5000 + "\n", "v3.1234567890\n", "v1234567890.13\n", "\nv3.13\n", "  v3.13\n", "v3.12\u0663\n",
+                    "v3.123456789\u0663\n"):
             with self.subTest(out=out[:24]):
                 with self.assertRaises(build.OutdatedTool) as cm:
                     build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux",

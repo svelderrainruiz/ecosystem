@@ -39,8 +39,8 @@ HOST_NSIS_CVES = (((3, 11), "CVE-2025-43715"),  # it loads a file planted in a p
                   ((3, 12), "CVE-2026-42171"))  # it may use the Low IL temp folder (upstream 8e6f022)
 HOST_NSIS_FLOOR = max(fixed for fixed, _ in HOST_NSIS_CVES)
 # makensis -VERSION prints "v" and the version, for example v3.09-4 (upstream SConstruct:303). Only ASCII digits, and each part is
-# bounded so that it always converts (ecosystem#162).
-NSIS_VERSION = re.compile(r"v(\d{1,9})\.(\d{1,9})(?!\d)", re.ASCII)
+# bounded so that it always converts; a digit of any script after the minor part refuses the line (ecosystem#162).
+NSIS_VERSION = re.compile(r"v([0-9]{1,9})\.([0-9]{1,9})(?!\d)")
 # makensis takes its data folder (Stubs, Plugins, Include) from NSISDIR and the folder of its nsisconf.nsh from NSISCONFDIR
 # (upstream Source/build.cpp:410, Source/makenssi.cpp:576); neither may replace the pinned files (ecosystem#163).
 NSIS_ENV_OVERRIDES = ("NSISDIR", "NSISCONFDIR")
@@ -229,7 +229,7 @@ def _check_host_nsis(host, run):
         rc, out = run([host, "-VERSION"], timeout=VERSION_TIMEOUT)
     except (OSError, subprocess.SubprocessError, UnicodeError) as e:
         raise OutdatedTool(f"REFUSED host makensis {host}: its version could not be read ({type(e).__name__}); {advice}") from None
-    line = out.strip().splitlines()[0].strip() if out.strip() else ""
+    line = out.splitlines()[0].rstrip() if out.strip() else ""  # the raw first line, so a blank line or a space before v refuses it
     found = NSIS_VERSION.match(line)
     if rc != 0 or not found:
         raise OutdatedTool(f"REFUSED host makensis {host}: its version could not be read (exit {rc}, {line[:40]!r}); {advice}")
