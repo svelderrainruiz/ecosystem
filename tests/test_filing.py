@@ -955,13 +955,20 @@ class Inventory(unittest.TestCase):
             r = sbom.Redactor((), (), secrets)
             self.assertEqual(r(text), "key [redacted] end", secrets)
             self.assertEqual(r(r(text)), r(text), secrets)
-        # A value that runs into a key hides the key's start; the key still goes whole (found in review: [redacted]ABCD-[redacted]).
-        for text in ("key XSECRETABCD-EFGH-IJKL end", "key XSECRETABCD-EFGH-IJKL-MNOP end", "key xsecretabcg1-ABCD-EFGH-1234 end"):
-            r = sbom.Redactor((), (), ["XSECRET"])
+        # A value joined to a key's first or last group hides that group from the shape; the key still goes whole (found in review:
+        # [redacted]ABCD-[redacted]).
+        for value, text in (("XSECRET", "key XSECRETABCD-EFGH-IJKL end"), ("XSECRET", "key XSECRETABCD-EFGH-IJKL-MNOP end"),
+                            ("XSECRET", "key ABCD-EFGH-IJKL-MNOPXSECRET end"), ("XSECRET", "key xsecretabcg1-ABCD-EFGH-1234 end"),
+                            ("fedb", "key giht2-ffsqsu-qpvhqd-b1ks9-oil3mafedb end"), ("1234", "key ABCD-EFGH-IJKL-QRSTUV1234 end")):
+            r = sbom.Redactor((), (), [value])
             self.assertEqual(r(text), "key [redacted][redacted] end", text)
             self.assertEqual((r(r(text)), r.leaks({"v": r(text)})), (r(text), []), text)
         # The kit's own lower-case hex in a key's shape stays beside a recorded value, as it does without one.
         self.assertEqual(sbom.Redactor((), (), ["XSECRET"])("XSECRETdead-beef-cafe-1234 x"), "[redacted]dead-beef-cafe-1234 x")
+        self.assertEqual(sbom.Redactor((), (), ["ef01"])("id abcd-ef01-cdef-1234 end"), "id abcd-[redacted]-cdef-1234 end")
+        # A value after a marker is found too.
+        self.assertEqual(sbom.Redactor((), (), ["swordfish"])("C:\\Users\\jdoe\\x; licence swordfish"), "[redacted]; licence [redacted]")
+        self.assertEqual(sbom.Redactor((), (), ["swordfish"])("swordfish [redacted] swordfish"), "[redacted] [redacted] [redacted]")
 
     def test_forward_slash_mixed_separator_and_spaced_paths_are_redacted(self):
         reg = registry({
