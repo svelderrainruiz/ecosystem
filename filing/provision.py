@@ -312,6 +312,8 @@ class Machine:
     verify: object = download_problem
     # The installed filing package ($INSTDIR\filing), which holds the probe VI the kit ships (ecosystem#181).
     kit: str = os.path.dirname(os.path.abspath(__file__))
+    # Reads the start of a file: the probe reads LabVIEW.ini beside LabVIEW.exe with it, and never writes it (ecosystem#187).
+    read_head: object = detect.read_head
     trust: object = acl.trust_problem
     secure: object = acl.secure_dir
     remove_tree: object = remove_tree_nofollow
@@ -599,7 +601,7 @@ def detect_all(m, pins, env):
     vipm = detect.detect_vipm(m.run, env, m.folders, m.exists, pins["vipm"]["timeoutSeconds"])
     labview, exe, _ = detect.detect_labview(m.registry, pins["labview"], m.exists)
     cli = detect.find_labview_cli(m.folders, m.exists)
-    labview["probe"] = detect.probe_labview(m.run, env, exe, cli, pins["labview"]["probe"], m.kit, m.exists, m.verify)
+    labview["probe"] = detect.probe_labview(m.run, env, exe, cli, pins["labview"]["probe"], m.kit, m.exists, m.verify, m.read_head)
     return vipm, labview
 
 

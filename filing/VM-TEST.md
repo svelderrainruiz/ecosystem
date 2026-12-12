@@ -61,11 +61,16 @@ and Node installs and the clones.
 
 ## 2. A machine with VIPM Pro and LabVIEW 2026 Q3 64-bit
 
-1. Close VIPM and LabVIEW, then run the kit elevated.
+1. In LabVIEW 2026 Q3, enable TCP/IP in Tools » Options » VI Server with port 3363, click OK and quit LabVIEW. The probe needs
+   VI Server TCP/IP on that port, and the kit only reads `LabVIEW.ini`: it never turns the setting on itself (ecosystem#187;
+   without it every LabVIEW CLI call fails with error -350000, which is not the slow start of ecosystem#183). Close VIPM too,
+   then run the kit elevated.
 2. Check:
    - `vipm.state` is `pro`;
    - `labview.present` is true with `version` 26.3.x;
-   - `labview.probe.state` is `passed` and `prerequisitesMet` is true. `not-run` with `probe-vi-size-mismatch` or
+   - `labview.probe.state` is `passed` and `prerequisitesMet` is true. `not-run` with `vi-server-tcp-off`,
+     `vi-server-port-mismatch` or `labview-ini-unreadable` means step 1 is not in effect in the `LabVIEW.ini` beside
+     `LabVIEW.exe`, and the kit did not call the LabVIEW CLI. `not-run` with `probe-vi-size-mismatch` or
      `probe-vi-sha256-mismatch` means the installed `filing\probe\activation-probe.vi` is not the one the kit was built with;
      `failed` with `exit-code` or `timeout` means the LabVIEW CLI could not run it, and the CLI's own log names why (LabVIEW
      error 1031 means the VI's connector pane is not the one RunVI opens it with);
