@@ -122,8 +122,9 @@ class TestPins(Base):
         """INST-REQ-007: the real pins file is complete; hashes are valid hex; build.py holds no 64-hex literal."""
         pins = build.load_pins()
         version = pins["nsis"]["version"]
-        # NSIS before 3.11 has CVE-2025-43715: an elevated installer may load a planted file from $PLUGINSDIR (ecosystem#117).
-        self.assertGreaterEqual(tuple(int(n) for n in version.split(".")), (3, 11))
+        # NSIS before 3.11 has CVE-2025-43715 (ecosystem#117) and NSIS before 3.12 CVE-2026-42171 (ecosystem#152): an elevated
+        # installer may load a planted file from $PLUGINSDIR, or use the Low IL temp folder.
+        self.assertGreaterEqual(tuple(int(n) for n in version.split(".")), (3, 12))
         self.assertEqual(pins["nsis"]["root"], f"nsis-{version}")
         self.assertTrue(pins["nsis"]["url"].endswith(f"/{version}/nsis-{version}.zip"))
         self.assertTrue(pins["nsis"]["url"].startswith("https://"))

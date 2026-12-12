@@ -37,7 +37,7 @@ The commander's draft order was: trust chain and build script; input schema and 
   - test_download_goes_to_the_user_folder: per user, no elevation (069).
 - Definition of done: the build script runs end to end against fakes, refuses every bad input with a typed error, the pins file is the only source of hashes, tests are green in CI.
 - Size: M, about 600 lines. One script like `winev/bake.py` plus its tests.
-- Risk: the NSIS 3.10 flags that make a build deterministic are INFERRED, so "fixed inputs" may still not give equal hashes (see INST-REQ-014 in section E).
+- Risk: the pinned NSIS's flags (3.10 when planned; 3.13 since ecosystem#117) that make a build deterministic are INFERRED, so "fixed inputs" may still not give equal hashes (see INST-REQ-014 in section E).
 
 ### SL-2 Trust chain
 
@@ -206,7 +206,7 @@ SL-1 --+--> SL-2
 | SL-8 | Clean base for the release proof; the operator's own PC for INST-REQ-062 and INST-REQ-097 (section E). |
 
 - Agents never touch the operator's own PC. They hand over a script and a checklist; the operator runs it and records the result.
-- The ONE planned base rebuild belongs at SL-4, before its guest run. The base has no network card, so the pinned NSIS 3.10 zip must be baked in rather than downloaded, and the guest needs the Windows features the service test uses. Doing it once at SL-4 serves SL-2, SL-3, SL-4, SL-5 and SL-6 guest runs, which then use snapshots of that one base.
+- The ONE planned base rebuild belongs at SL-4, before its guest run. The base has no network card, so the pinned NSIS zip (3.10 when planned; 3.13 since ecosystem#117) must be baked in rather than downloaded, and the guest needs the Windows features the service test uses. Doing it once at SL-4 serves SL-2, SL-3, SL-4, SL-5 and SL-6 guest runs, which then use snapshots of that one base.
 - Until SL-4 every slice is verified on the host, so SL-1 to SL-3 can merge before any guest time is spent.
 
 ## D. Open decisions for the operator

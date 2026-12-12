@@ -33,9 +33,9 @@ above disables them for the generator too. No build cache remains outside
 On non-Windows hosts, the builder still uses the host's `makensis` when the
 verified ZIP has no native compiler; cache isolation does not change or pin that
 existing compiler selection. For `installer.exe` and the filing kit, which run
-elevated, that `makensis -VERSION` must report NSIS 3.11 or later (CVE-2025-43715);
-an older or unreadable version is refused with `OutdatedTool` (ecosystem#152). The
-concentrator kit, whose installer runs per user, passes `per_machine=False` and
+elevated, that `makensis -VERSION` must report NSIS 3.12 or later (CVE-2025-43715
+and CVE-2026-42171); an older or unreadable version is refused with `OutdatedTool`
+(ecosystem#152). The concentrator kit, whose installer runs per user, passes `per_machine=False` and
 skips that check.
 
 ## NSIS reference

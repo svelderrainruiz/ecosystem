@@ -46,7 +46,7 @@ jobs:
 
   nsis:
     # The pinned NSIS of installer/pins.json, not a distribution's package (ecosystem#117: apt's is 3.09; NSIS before 3.11 has
-    # CVE-2025-43715). Its makensis.exe runs on Windows only.
+    # CVE-2025-43715, and NSIS before 3.12 CVE-2026-42171). Its makensis.exe runs on Windows only.
     name: makensis (pinned NSIS)
     runs-on: windows-2025
     timeout-minutes: 20

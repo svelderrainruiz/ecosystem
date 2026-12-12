@@ -52,8 +52,8 @@ def compile_command(makensis, pins, nsi, outfile, version):
 
 def build_installer(repo, out):
     pins = build.load_pins()
-    # The concentrator's installer runs per user without elevation, outside CVE-2025-43715's SYSTEM context, so on a host that is
-    # not Windows an older host makensis (Ubuntu 24.04's 3.09) still builds it (ecosystem#152).
+    # The concentrator's installer runs per user without elevation, outside the SYSTEM context of CVE-2025-43715 and
+    # CVE-2026-42171, so on a host that is not Windows an older host makensis (Ubuntu 24.04's 3.09) still builds it (ecosystem#152).
     makensis = build.fetch_nsis(pins, build.download_dir(), per_machine=False)
     nsis = Path(repo) / "concentrator" / "nsis"
     checked_run(compile_command(makensis, pins, nsis / "concentrator.nsi", out, __version__), nsis)

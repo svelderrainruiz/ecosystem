@@ -57,17 +57,17 @@ class Bug1HostMakensis(unittest.TestCase):
         self.assertEqual(got, "/usr/bin/makensis")
         self.assertEqual(run.calls, [["/usr/bin/makensis", "-VERSION"]])
 
-    def test_a_host_makensis_older_than_3_11_is_refused_and_named(self):
-        """ecosystem#152: NSIS before 3.11 has CVE-2025-43715; Ubuntu 24.04 ships 3.09."""
-        for out in ("v3.09-4\n", "v3.10\n", "v2.51\n"):
+    def test_a_host_makensis_older_than_3_12_is_refused_with_the_cves_it_has(self):
+        """ecosystem#152: NSIS before 3.11 has CVE-2025-43715 and NSIS before 3.12 CVE-2026-42171; Ubuntu 24.04 ships 3.09."""
+        for out, cves in (("v3.09-4\n", "CVE-2025-43715 and CVE-2026-42171"), ("v3.10\n", "CVE-2025-43715 and CVE-2026-42171"),
+                          ("v2.51\n", "CVE-2025-43715 and CVE-2026-42171"), ("v3.11\n", "CVE-2026-42171")):
             with self.subTest(out=out), self.assertRaises(build.OutdatedTool) as cm:
                 build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux",
                                  run=self.version(out))
-            self.assertIn(out.strip(), str(cm.exception))
-            self.assertIn("CVE-2025-43715", str(cm.exception))
+            self.assertIn(f"it is NSIS {out.strip()}, which has {cves} in an installer", str(cm.exception))
 
-    def test_a_host_makensis_of_3_11_or_later_is_used(self):
-        for out in ("v3.11\n", "v3.13-1\n", "v4.0\n"):
+    def test_a_host_makensis_of_3_12_or_later_is_used(self):
+        for out in ("v3.12\n", "v3.13-1\n", "v4.0\n"):
             with self.subTest(out=out):
                 got = build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux",
                                        run=self.version(out))
