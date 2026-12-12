@@ -1016,6 +1016,11 @@ class Inventory(unittest.TestCase):
                 # Every value that begins a longer one ends a shape there, and so does each value's own end (#173).
                 (["abcd", "abcdEF", "abcdEFGH"], "sn abcdEF1234567890 end", "sn [redacted] end"),
                 (["E-FGHI-JK", "E-FG", "OP-QR"], "key ABCDE-FGHI-JKLMNOP-QRST-UVWX end", "key [redacted] end"),
+                # The middle value's end, not only the shortest's or the longest's, and a value found alone before the longer one (#178).
+                (["xsec", "XSECRET", "XSECRETABC"], "key XSECRETABCD-EFGH-IJKL end", "key [redacted] end"),
+                (["abcd", "abcdEF"], "sn abcd abcdEF1234567890 end", "sn [redacted] [redacted] end"),
+                # A value's start ends a serial; it does not start one (#178).
+                (["1234"], "sn \u00e9ABCDEF1234XYZ567 end", "sn \u00e9ABCDEF[redacted]XYZ567 end"),
                 # Between those edges a serial still needs its shape: ten or more capitals and digits with both, the same in lower case
                 # with a letter beyond f, or the NI shape from a value's end (or the run's start) to a value's start (or the run's end).
                 (["1234"], "sn abcdef1234 end", "sn abcdef[redacted] end"),
@@ -1060,17 +1065,21 @@ class Inventory(unittest.TestCase):
     def test_values_that_begin_another_do_not_add_memory_for_each_place_they_are_found(self):
         """#173: such a value adds only the places where it ends, so the peak does not grow with how many there are. A span for each
         value and each place took 4 times the memory of one value with 16 nested values on 20 kB of A (1,833 MB against 330 MB on
-        1 MB)."""
-        peaks = []
+        1 MB), and building every end before the set took 1.6 times (#178). The peak is measured from where this test starts it, and
+        a trace that was already on, as under python -X tracemalloc, is left on (#178)."""
+        peaks, tracing = [], tracemalloc.is_tracing()
         for values in (["AAAA"], ["A" * k for k in range(4, 20)]):
             r = sbom.Redactor((), (), values)
             tracemalloc.start()
+            tracemalloc.reset_peak()
+            before = tracemalloc.get_traced_memory()[0]
             try:
                 self.assertEqual(r("A" * 20000), "[redacted]")
-                peaks.append(tracemalloc.get_traced_memory()[1])
+                peaks.append(tracemalloc.get_traced_memory()[1] - before)
             finally:
-                tracemalloc.stop()
-        self.assertLess(peaks[1], 2 * peaks[0], peaks)
+                if not tracing:
+                    tracemalloc.stop()
+        self.assertLess(peaks[1], 1.5 * peaks[0], peaks)
 
     def test_forward_slash_mixed_separator_and_spaced_paths_are_redacted(self):
         reg = registry({

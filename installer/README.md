@@ -40,9 +40,11 @@ skips that check.
 The build runs every tool it starts, makensis included, without `NSISDIR` and
 `NSISCONFDIR`, whatever their case (ecosystem#163): either would give makensis
 another NSIS's stubs, plugins or `nsisconf.nsh`. A host makensis that finds its
-data only through `NSISDIR` therefore fails to compile. Use a makensis built with
-its data path, as distribution packages are, or build on Windows, which uses the
-pinned ZIP (ecosystem#170).
+data only through `NSISDIR` therefore fails: `installer.exe` and the filing kit
+refuse it at the version read, because without its data it cannot report a
+version, and the concentrator kit, which reads no version, fails to compile
+(ecosystem#177). Use a makensis built with its data path, as distribution
+packages are, or build on Windows, which uses the pinned ZIP (ecosystem#170).
 
 ## NSIS reference
 

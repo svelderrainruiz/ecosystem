@@ -99,6 +99,12 @@ class Bug1HostMakensis(unittest.TestCase):
                                      run=self.version(out))
                 self.assertIn("could not be read", str(cm.exception))
 
+    def test_a_superscript_or_circled_digit_after_the_minor_part_does_not_refuse_the_line(self):
+        """ecosystem#177: only a decimal digit (Unicode Nd) there refuses it, so v3.12² reads as 3.12."""
+        for line in ("v3.12\u00b2", "v3.12\u2460"):
+            with self.subTest(line=line):
+                self.assertEqual(build._check_host_nsis("/usr/bin/makensis", self.version(line + "\n")), line)
+
     def test_the_version_read_has_a_short_timeout_of_its_own(self):
         """ecosystem#162: a makensis that hangs is refused after VERSION_TIMEOUT, not after the compile's RUN_TIMEOUT."""
         run = self.version("v3.13\n")
@@ -120,8 +126,9 @@ class Bug1HostMakensis(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 10)
 
     def test_a_refusal_quotes_the_first_line_or_the_start_of_the_output_when_that_line_is_blank(self):
-        """ecosystem#170: a blank first line would hide what makensis printed."""
-        for out, shown in (("\nv3.13\n", "\nv3.13\n"), (" \u2028v3.13\n", " \u2028v3.13\n"), ("makensis 3\nv3.13\n", "makensis 3")):
+        """ecosystem#170: a blank first line would hide what makensis printed. Either way the quote is cut at 40 characters (#177)."""
+        for out, shown in (("\nv3.13\n", "\nv3.13\n"), (" \u2028v3.13\n", " \u2028v3.13\n"), ("makensis 3\nv3.13\n", "makensis 3"),
+                           ("\n" + "x" * 100, "\n" + "x" * 39), ("makensis " + "x" * 100 + "\n", "makensis " + "x" * 31)):
             with self.subTest(out=out), self.assertRaises(build.OutdatedTool) as cm:
                 build.fetch_nsis(self.pins, self.tmp / "c", self.dl, which=lambda n: "/usr/bin/makensis", platform="linux",
                                  run=self.version(out))
@@ -135,7 +142,7 @@ class Bug1HostMakensis(unittest.TestCase):
         """ecosystem#162: the host makensis with the version it reported, apart from the pinned zip."""
         host = lambda n: "/usr/bin/makensis"
         self.assertEqual(build.locate_makensis(self.pins, self.tmp / "c", self.dl, which=host, platform="linux",
-                                               run=self.version("v3.13-1  \n")),
+                                               run=self.version("v3.13-1 \t\n")),
                          ("/usr/bin/makensis", "host makensis, which reports 'v3.13-1'"))
         self.assertEqual(build.locate_makensis(self.pins, self.tmp / "c", self.dl, which=host, platform="linux",
                                                run=self.version("v3.09-4\n"), per_machine=False),
