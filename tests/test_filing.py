@@ -963,6 +963,25 @@ class Inventory(unittest.TestCase):
             r = sbom.Redactor((), (), [value])
             self.assertEqual(r(text), "key [redacted][redacted] end", text)
             self.assertEqual((r(r(text)), r.leaks({"v": r(text)})), (r(text), []), text)
+        # Another value inside the same key does not break it (found in review: [redacted]ABCD-[redacted]-IJKL), a key may sit between
+        # two values, and a value may run on into the next one.
+        for values, text, expected in (
+                (["XSECRET", "EFGH"], "key XSECRETABCD-EFGH-IJKL end", "key [redacted][redacted] end"),
+                (["XSECRET", "EFGH"], "key XSECRETABCD-EFGH-IJKL-MNOP end", "key [redacted][redacted] end"),
+                (["XSECRET", "YSECRET"], "key XSECRETABCD-EFGH-IJKLYSECRET end", "key [redacted][redacted][redacted] end"),
+                (["XSECRET", "YSECRET", "EFGH"], "key XSECRETABCD-EFGH-IJKLYSECRET end", "key [redacted][redacted][redacted] end"),
+                (["XSECRET", "ABCD"], "key XSECRETABCD-EFGH-IJKL end", "key [redacted][redacted] end"),
+                (["XSECRET", "abcd"], "key XSECRETabcg1-abcd-1234 end", "key [redacted][redacted] end"),
+                (["XSECRET-ab", "GHIJ"], "key XSECRET-abCDEF-GHIJ-KLMN end", "key [redacted] end"),
+                (["ab-YSECRET", "GHIJ"], "key CDEF-GHIJ-KLMNab-YSECRET end", "key [redacted] end"),
+                # A value's start does not start a key, nor its end end one, as a letter beside a key does not.
+                (["CDEF"], "key abCDEF-GHIJ-KLMN end", "key ab[redacted]-GHIJ-KLMN end"),
+                (["KLMN"], "key CDEF-GHIJ-KLMNab end", "key CDEF-GHIJ-[redacted]ab end"),
+                # A control character in the text is not taken for a value's edge.
+                (["XSECRET"], "key ABCD\x01-EFGH-IJKL end", "key ABCD\x01-EFGH-IJKL end")):
+            r = sbom.Redactor((), (), values)
+            self.assertEqual(r(text), expected, (values, text))
+            self.assertEqual((r(r(text)), r.leaks({"v": r(text)})), (r(text), []), (values, text))
         # The kit's own lower-case hex in a key's shape stays beside a recorded value, as it does without one.
         self.assertEqual(sbom.Redactor((), (), ["XSECRET"])("XSECRETdead-beef-cafe-1234 x"), "[redacted]dead-beef-cafe-1234 x")
         self.assertEqual(sbom.Redactor((), (), ["ef01"])("id abcd-ef01-cdef-1234 end"), "id abcd-[redacted]-cdef-1234 end")

@@ -8,6 +8,7 @@ timestamp and a serial number derived from its content, so the same machine give
 Redaction: no serial or licence-key shape, no user name and no path under a user profile reaches the inventory or the receipt.
 `validate_inventory` is the structural check (the role of ProjectBuddy's Test-SbomArtifact.ps1, which this repository does not vendor).
 """
+import bisect
 import json
 import ntpath
 import os
@@ -93,12 +94,40 @@ def _spans_outside_markers(pattern, text):
     return spans
 
 
-def _blank(text, spans):
-    """text with each span replaced by as many NUL characters: the positions stay, and each span is an edge for a shape."""
-    chars = list(text)
-    for start, end in spans:
-        chars[start:end] = "\0" * (end - start)
-    return "".join(chars)
+# The licence-key shape in a view of the text with \x02 where a recorded value starts and \x01 where one ends (#134), in any case and in
+# upper case. Inside a key the marks are passed over, so a value inside a key leaves the key as it is; at a key's edges a value's end
+# may start a key and a value's start may end one, as an edge in the text does. A value joined to a key's first or last group
+# (XSECRETABCD-EFGH-IJKL-MNOP) thus does not hide that group, and another value inside the same key (EFGH) does not break it.
+def _key_in_view(flags):
+    group = "[A-Z0-9](?:[\x01\x02]*[A-Z0-9]){3,5}"
+    return re.compile(flags + r"(?<![^\W_])(?<![^\W_]\x02)" + group + "(?:[\x01\x02]*-[\x01\x02]*%s){2,}" % group
+                      + r"(?![^\W_])(?!\x01[^\W_])")
+
+
+_KEYS_IN_VIEW = (_key_in_view("(?i)"), _key_in_view(""))
+
+
+def _key_spans(text, values):
+    """The (start, end) spans in text of the licence keys mask_licence_keys takes off, where the start and end of each recorded
+    value's span in values may also end and start a key. A run in the key's shape is taken whole when it has a digit and a letter
+    beyond f, or a key in upper case with such edges inside it: XSECRET-abCDEF-GHIJ-KLMN, with values XSECRET-ab and GHIJ, holds
+    CDEF-GHIJ-KLMN, though the run found first starts at ab."""
+    starts, ends = {s for s, _ in values}, {e for _, e in values}
+    text = text.translate({1: 0, 2: 0})
+    parts, marks, last = [], [], 0
+    for pos in sorted(starts | ends):
+        parts.append(text[last:pos])
+        last = pos
+        for mark, at in (("\x01", ends), ("\x02", starts)):
+            if pos in at:
+                marks.append(pos + len(marks))
+                parts.append(mark)
+    view = "".join(parts) + text[last:]
+
+    def where(index):
+        return index - bisect.bisect_left(marks, index)
+    return [(where(m.start()), where(m.end() - 1) + 1) for m in _KEYS_IN_VIEW[0].finditer(view)
+            if _key_like(m) == REDACTED or _KEYS_IN_VIEW[1].search(view, m.start(), m.end())]
 
 
 def _mask_spans(text, spans):
@@ -147,12 +176,10 @@ class Redactor:
         if self._secrets:
             # Recorded values and licence keys are found in the same text and taken off together (#134). Values first left
             # ABCD-[redacted]-IJKL-MNOP when a value was one group of the key; keys first would leave the rest of a value that holds a
-            # key and more. Keys are also looked for with every value's span blanked, because a value that runs into a key hides the
-            # key's start: in XSECRETABCD-EFGH-IJKL-MNOP the text alone has only EFGH-IJKL-MNOP, which would leave ABCD- behind.
+            # key and more. A value's start and end also bound keys (_key_spans), because a value joined to a key's first or last
+            # group hides that group: in XSECRETABCD-EFGH-IJKL-MNOP the text alone has only EFGH-IJKL-MNOP, which would leave ABCD-.
             values = _spans_outside_markers(self._secrets, text)
-            keys = [m.span() for t in (text, _blank(text, values)) for m in _ANY_CASE_SHAPES[0].finditer(t)
-                    if _licence_like(m) == REDACTED]
-            text = _mask_spans(text, values + keys)
+            text = _mask_spans(text, values + _key_spans(text, values))
         text = mask_licence_keys(text)
         for shape in (_SERIAL_SHAPE, _NI_SERIAL_SHAPE):
             text = shape.sub(REDACTED, text)
