@@ -840,6 +840,11 @@ class LabviewDetection(unittest.TestCase):
     def test_the_process_list_names_every_process_the_kit_can_open_and_closes_each_handle_once(self):
         """running_images with a fake kernel32, on any OS. A process OpenProcess refuses (the Idle process, pid 0) or
         QueryFullProcessImageNameW cannot name is left out; a full array is asked for again with twice the room."""
+        import ctypes
+        from ctypes import wintypes
+        # A DWORD is 4 bytes on Windows; off Windows ctypes.wintypes makes it a C long, 8 bytes on 64-bit Linux and macOS.
+        d = ctypes.sizeof(wintypes.DWORD)
+
         def fake(pids, names, full=False, listed=True):
             seen = {"sizes": [], "opened": [], "closed": []}
 
@@ -847,7 +852,7 @@ class LabviewDetection(unittest.TestCase):
                 seen["sizes"].append(size)
                 n = min(len(pids), len(array))
                 array[:n] = pids[:n]
-                used._obj.value = size if full else n * 4
+                used._obj.value = size if full else n * d
                 return listed
 
             def open_process(access, inherit, pid):
@@ -870,12 +875,12 @@ class LabviewDetection(unittest.TestCase):
             return kernel32, seen
         kernel32, seen = fake([0, 4, 200, 100, 300], {100: LV_EXE, 200: None, 300: LV_2025})
         self.assertEqual(detect.running_images(kernel32), {LV_EXE, LV_2025})
-        self.assertEqual(seen, {"sizes": [4096], "opened": [(detect.PROCESS_QUERY_LIMITED_INFORMATION, False)] * 5,
+        self.assertEqual(seen, {"sizes": [1024 * d], "opened": [(detect.PROCESS_QUERY_LIMITED_INFORMATION, False)] * 5,
                                 "closed": [1200, 1100, 1300]})
         many = list(range(8, 8 + 4 * 1500, 4))
         kernel32, seen = fake(many, {pid: f"C:\\p\\{pid}.exe" for pid in many})
-        self.assertEqual((len(detect.running_images(kernel32)), seen["sizes"]), (1500, [4096, 8192]))
-        for kw, sizes in (({"listed": False}, [4096]), ({"full": True}, [4096 << i for i in range(8)])):
+        self.assertEqual((len(detect.running_images(kernel32)), seen["sizes"]), (1500, [1024 * d, 2048 * d]))
+        for kw, sizes in (({"listed": False}, [1024 * d]), ({"full": True}, [1024 * d << i for i in range(8)])):
             kernel32, seen = fake([100], {100: LV_EXE}, **kw)
             self.assertEqual((detect.running_images(kernel32), seen["sizes"], seen["opened"]), (None, sizes, []), kw)
         kernel32, seen = fake([100, 200], {100: OSError("the query raised"), 200: LV_EXE})
