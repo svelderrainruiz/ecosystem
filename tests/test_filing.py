@@ -2037,7 +2037,7 @@ class NsisScript(unittest.TestCase):
         self.assertIn("bootstrap exit 45", self.nsi)
 
     def test_the_bootstrap_ends_a_stalled_installer_with_a_taskkill_that_has_a_limit(self):
-        # ecosystem#145: started as a process, not with `&`, whose stderr ends the script with exit 1 under 'Stop' (measured).
+        # ecosystem#145: started as a process, not with `&`, whose stderr goes to the catch (exit 43, not 44) under 'Stop' (measured).
         ps1 = (PKG / "nsis" / "bootstrap-python.ps1").read_text(encoding="utf-8")
         self.assertIn("if (-not $kill.WaitForExit(30000)) { $kill.Kill() }", ps1)
         self.assertNotRegex(ps1, r"(?im)^\s*&.*taskkill")
