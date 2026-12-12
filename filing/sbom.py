@@ -86,12 +86,21 @@ def _outside_markers(pattern, text):
 
 
 def _spans_outside_markers(pattern, text):
-    """The (start, end) spans in text of the matches _outside_markers would replace."""
-    spans, offset = [], 0
+    """The (start, end) spans in text of the matches _outside_markers would replace. For a pattern with a group, the spans are the
+    group's, so a lookahead around the group finds overlapping occurrences too (#167)."""
+    spans, offset, group = [], 0, 1 if pattern.groups else 0
     for part in text.split(REDACTED):
-        spans.extend((offset + m.start(), offset + m.end()) for m in pattern.finditer(part))
+        spans.extend((offset + m.start(group), offset + m.end(group)) for m in pattern.finditer(part))
         offset += len(part) + len(REDACTED)
     return spans
+
+
+def _prefix_spans(prefixes, text, spans):
+    """The spans of the values in prefixes, patterns of values that begin a longer one, that start where a span in spans starts and
+    end inside it. The lookahead finds only its first alternative at each place, the longest, so such a value is not found there; its
+    end still bounds a key or a serial, as it does when it is recorded alone (#171 review)."""
+    return [(start, found.end()) for start, end in spans for q in prefixes
+            if (found := q.match(text, start, end)) and found.end() < end]
 
 
 # The licence-key shape in a view of the text with \x02 where a recorded value starts and \x01 where one ends (#134), in any case and in
@@ -111,7 +120,13 @@ def _key_spans(text, values):
     """The (start, end) spans in text of the licence keys mask_licence_keys takes off, where the start and end of each recorded
     value's span in values may also end and start a key. A run in the key's shape is taken whole when it has a digit and a letter
     beyond f, or a key in upper case with such edges inside it: XSECRET-abCDEF-GHIJ-KLMN, with values XSECRET-ab and GHIJ, holds
-    CDEF-GHIJ-KLMN, though the run found first starts at ab."""
+    CDEF-GHIJ-KLMN, though the run found first starts at ab.
+
+    Runs found one after another never share characters, but a key can share one group with the run before it (#169). With values
+    E-FGHI-JK and OP-QR, ABCDE-FGHI-JKLMNOP-QRST-UVWX holds the run ABCDE-FGHI-JKLMN, which ends where OP starts, and the key
+    LMNOP-QRST-UVWX, which starts where JK ends. Where a run ends at a mark, a key is also tried after each mark in its last group,
+    and the keys found are treated as runs too. A key that starts in an earlier group has the run's groups after it, so it cannot go
+    past the run's end."""
     starts, ends = {s for s, _ in values}, {e for _, e in values}
     text = text.translate({1: 0, 2: 0})
     parts, marks, last = [], [], 0
@@ -126,8 +141,59 @@ def _key_spans(text, values):
 
     def where(index):
         return index - bisect.bisect_left(marks, index)
-    return [(where(m.start()), where(m.end() - 1) + 1) for m in _KEYS_IN_VIEW[0].finditer(view)
-            if _key_like(m) == REDACTED or _KEYS_IN_VIEW[1].search(view, m.start(), m.end())]
+    spans, runs, tried = [], list(_KEYS_IN_VIEW[0].finditer(view)), set()
+    while runs:
+        m = runs.pop()
+        if _key_like(m) == REDACTED or _KEYS_IN_VIEW[1].search(view, m.start(), m.end()):
+            spans.append((where(m.start()), where(m.end() - 1) + 1))
+        if view[m.end():m.end() + 1] in ("\x01", "\x02"):
+            for at in range(view.rfind("-", m.start(), m.end()) + 1, m.end()):
+                if view[at] in "\x01\x02" and at not in tried:
+                    tried.add(at)
+                    key = _KEYS_IN_VIEW[0].match(view, at + 1)
+                    if key and key.end() > m.end():
+                        runs.append(key)
+    return spans
+
+
+# The serial shapes without their edges, and what a serial must hold: _serial_spans puts the edges at recorded values.
+_UPPER_RUN, _ANY_CASE_RUN = re.compile("[A-Z0-9]+"), re.compile("(?i)[A-Z0-9]+")
+_NI_SERIAL_BODY = re.compile(r"(?i)(?=[A-Z]\d{2}[A-Z]\d{5})")
+_DIGIT, _UPPER, _BEYOND_F = re.compile("[0-9]"), re.compile("[A-Z]"), re.compile("(?i)[G-Z]")
+_ALNUM_RUN = re.compile(r"[^\W_]*")
+
+
+def _serial_spans(text, values):
+    """The (start, end) spans in text of the serial shapes the passes after mask_licence_keys take off, where the start and end of each
+    recorded value's span in values may also end and start a serial, as they do a key in _key_spans (#167). A value inside a serial
+    breaks the serial's shape for those passes, and values that overlap can take off the part a value's edge would have shown: with
+    1234 recorded QRSTUV1234 goes whole, and with 3cabA99A and 9da33cab recorded so does the NI serial A99A67925 in 9da33cabA99A67925.
+
+    Only a run of letters and digits with a value's edge inside it is looked at; the union takes any other run whole or not at all,
+    so the passes see it as they do without values. Of the serials that start at the same place the longest is taken, which holds the
+    others, and in one run of a shape's letters and digits it ends at the same place from every start, so the first start is tried."""
+    starts, ends = sorted({s for s, _ in values}), sorted({e for _, e in values})
+    spans, back, done = [], None, 0
+    for edge in sorted(set(starts + ends)):
+        if edge == 0 or edge < done or _ALNUM_RUN.match(text, edge - 1).end() <= edge:
+            continue
+        back = back or text[::-1]
+        a = edge - (_ALNUM_RUN.match(back, len(text) - edge).end() - (len(text) - edge))
+        z = done = _ALNUM_RUN.match(text, edge).end()
+        if z - a < 9:  # shorter than the NI shape, so no serial
+            continue
+        firsts = [a] + ends[bisect.bisect_right(ends, a):bisect.bisect_left(ends, z)]
+        lasts = starts[bisect.bisect_right(starts, a):bisect.bisect_left(starts, z)] + [z]
+        for run, letter in ((_UPPER_RUN, _UPPER), (_ANY_CASE_RUN, _BEYOND_F)):
+            for m in run.finditer(text, a, z):
+                i, j = bisect.bisect_left(firsts, m.start()), bisect.bisect_right(lasts, m.end()) - 1
+                if i < len(firsts) and j >= 0 and lasts[j] - firsts[i] >= 10 and _DIGIT.search(text, firsts[i], lasts[j]) \
+                        and letter.search(text, firsts[i], lasts[j]):
+                    spans.append((firsts[i], lasts[j]))
+        firsts, lasts = set(firsts), set(lasts)
+        spans += [(m.start(), m.start() + 9) for m in _NI_SERIAL_BODY.finditer(text, a, z)
+                  if m.start() in firsts and m.start() + 9 in lasts]
+    return spans
 
 
 def _mask_spans(text, spans):
@@ -162,7 +228,12 @@ class Redactor:
                        key=len, reverse=True)
         self._paths = re.compile(r"(?i)(?:%s)%s" % ("|".join(_loose(p) for p in paths), _PATH_TAIL)) if paths else None
         values = sorted({s.strip() for s in secrets if isinstance(s, str) and len(s.strip()) >= 4}, key=len, reverse=True)
-        self._secrets = re.compile(r"(?i)(?:%s)" % "|".join(re.escape(s) for s in values)) if values else None
+        # A lookahead, so that occurrences that overlap are all found: AAAA twice in AAAAAA (#167).
+        self._secrets = re.compile(r"(?i)(?=(%s))" % "|".join(re.escape(s) for s in values)) if values else None
+        # The lookahead tries the longer value first, so a value that begins another is also looked for where the longer one is found
+        # (_prefix_spans): XSECRET and XSECRETAB in XSECRETABCD-EFGH-IJKL (#171 review).
+        self._prefixes = [re.compile("(?i)" + re.escape(p)) for p in values
+                          if any(len(v) > len(p) and re.match("(?i)" + re.escape(p), v) for v in values)]
 
     @classmethod
     def for_machine(cls, reg, environ, account_name=None):
@@ -178,8 +249,10 @@ class Redactor:
             # ABCD-[redacted]-IJKL-MNOP when a value was one group of the key; keys first would leave the rest of a value that holds a
             # key and more. A value's start and end also bound keys (_key_spans), because a value joined to a key's first or last
             # group hides that group: in XSECRETABCD-EFGH-IJKL-MNOP the text alone has only EFGH-IJKL-MNOP, which would leave ABCD-.
+            # Serials join them the same way (_serial_spans, #167), because a value inside a serial breaks its shape for the passes below.
             values = _spans_outside_markers(self._secrets, text)
-            text = _mask_spans(text, values + _key_spans(text, values))
+            edges = values + _prefix_spans(self._prefixes, text, values) if self._prefixes else values
+            text = _mask_spans(text, values + _key_spans(text, edges) + _serial_spans(text, edges))
         text = mask_licence_keys(text)
         for shape in (_SERIAL_SHAPE, _NI_SERIAL_SHAPE):
             text = shape.sub(REDACTED, text)
