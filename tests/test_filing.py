@@ -946,6 +946,52 @@ class Inventory(unittest.TestCase):
         self.assertEqual(r(r("redacted")), "[redacted]")
         self.assertEqual(r.leaks({"name": "[redacted]"}), [])
 
+    def test_a_recorded_value_and_a_licence_key_that_overlap_are_both_taken_off(self):
+        """#134: a recorded value that is one group of a key, a key inside a longer recorded value, or the two overlapping leave
+        nothing of either."""
+        for secrets, text in ((["EFGH"], "key ABCD-EFGH-IJKL-MNOP end"), (["efgh"], "key ABCD-EFGH-IJKL-MNOP end"),
+                              (["ABCD-EFGH-IJKL-MNOPQRS"], "key ABCD-EFGH-IJKL-MNOPQRS end"),
+                              (["MNOP x7"], "key ABCD-EFGH-IJKL-MNOP x7 end")):
+            r = sbom.Redactor((), (), secrets)
+            self.assertEqual(r(text), "key [redacted] end", secrets)
+            self.assertEqual(r(r(text)), r(text), secrets)
+        # A value joined to a key's first or last group hides that group from the shape; the key still goes whole (found in review:
+        # [redacted]ABCD-[redacted]).
+        for value, text in (("XSECRET", "key XSECRETABCD-EFGH-IJKL end"), ("XSECRET", "key XSECRETABCD-EFGH-IJKL-MNOP end"),
+                            ("XSECRET", "key ABCD-EFGH-IJKL-MNOPXSECRET end"), ("XSECRET", "key xsecretabcg1-ABCD-EFGH-1234 end"),
+                            ("fedb", "key giht2-ffsqsu-qpvhqd-b1ks9-oil3mafedb end"), ("1234", "key ABCD-EFGH-IJKL-QRSTUV1234 end")):
+            r = sbom.Redactor((), (), [value])
+            self.assertEqual(r(text), "key [redacted][redacted] end", text)
+            self.assertEqual((r(r(text)), r.leaks({"v": r(text)})), (r(text), []), text)
+        # Another value inside the same key does not break it (found in review: [redacted]ABCD-[redacted]-IJKL), a key may sit between
+        # two values, a value may run on into the next one, and the same values earlier in the text change nothing.
+        for values, text, expected in (
+                (["XSECRET", "EFGH"], "key XSECRETABCD-EFGH-IJKL end", "key [redacted][redacted] end"),
+                (["XSECRET", "EFGH"], "key XSECRETABCD-EFGH-IJKL-MNOP end", "key [redacted][redacted] end"),
+                (["XSECRET", "YSECRET"], "key XSECRETABCD-EFGH-IJKLYSECRET end", "key [redacted][redacted][redacted] end"),
+                (["XSECRET", "YSECRET", "EFGH"], "key XSECRETABCD-EFGH-IJKLYSECRET end", "key [redacted][redacted][redacted] end"),
+                (["XSECRET", "ABCD"], "key XSECRETABCD-EFGH-IJKL end", "key [redacted][redacted] end"),
+                (["XSECRET", "abcd"], "key XSECRETabcg1-abcd-1234 end", "key [redacted][redacted] end"),
+                (["XSECRET", "GH-IJ"], "key XSECRETABCD-EFGH-IJKL-MNOP end", "key [redacted][redacted] end"),
+                (["XSECRET"], "a XSECRET b XSECRETABCD-EFGH-IJKL-MNOP end", "a [redacted] b [redacted][redacted] end"),
+                (["XSECRET", "EFGH"], "a XSECRET EFGH b XSECRETABCD-EFGH-IJKL end", "a [redacted] [redacted] b [redacted][redacted] end"),
+                (["XSECRET-ab", "GHIJ"], "key XSECRET-abCDEF-GHIJ-KLMN end", "key [redacted] end"),
+                (["ab-YSECRET", "GHIJ"], "key CDEF-GHIJ-KLMNab-YSECRET end", "key [redacted] end"),
+                # A value's start does not start a key, nor its end end one, as a letter beside a key does not.
+                (["CDEF"], "key abCDEF-GHIJ-KLMN end", "key ab[redacted]-GHIJ-KLMN end"),
+                (["KLMN"], "key CDEF-GHIJ-KLMNab end", "key CDEF-GHIJ-[redacted]ab end"),
+                # A control character in the text is not taken for a value's edge.
+                (["XSECRET"], "key ABCD\x01-EFGH-IJKL end", "key ABCD\x01-EFGH-IJKL end")):
+            r = sbom.Redactor((), (), values)
+            self.assertEqual(r(text), expected, (values, text))
+            self.assertEqual((r(r(text)), r.leaks({"v": r(text)})), (r(text), []), (values, text))
+        # The kit's own lower-case hex in a key's shape stays beside a recorded value, as it does without one.
+        self.assertEqual(sbom.Redactor((), (), ["XSECRET"])("XSECRETdead-beef-cafe-1234 x"), "[redacted]dead-beef-cafe-1234 x")
+        self.assertEqual(sbom.Redactor((), (), ["ef01"])("id abcd-ef01-cdef-1234 end"), "id abcd-[redacted]-cdef-1234 end")
+        # A value after a marker is found too.
+        self.assertEqual(sbom.Redactor((), (), ["swordfish"])("C:\\Users\\jdoe\\x; licence swordfish"), "[redacted]; licence [redacted]")
+        self.assertEqual(sbom.Redactor((), (), ["swordfish"])("swordfish [redacted] swordfish"), "[redacted] [redacted] [redacted]")
+
     def test_forward_slash_mixed_separator_and_spaced_paths_are_redacted(self):
         reg = registry({
             (64, f"{PROFILES}\\S-1-5-21-1-1005"): {"ProfileImagePath": "D:\\Profiles\\Jane  Doe"},

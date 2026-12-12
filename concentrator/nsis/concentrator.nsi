@@ -1,7 +1,8 @@
 ; The ecosystem concentrator's per-user installer (ecosystem-control#491, J1). It never asks for elevation: it writes only into the
 ; user's own profile and HKCU. A newer version installed over an older one replaces every file, then rewrites the entry points (J3).
 ; The partner choice (/PARTNER when silent) installs only the pinned LabVIEW Benchmark Actor VSIX into VS Code, and nothing else.
-; Build: python -m concentrator.kit build --out kit-concentrator\<12-hex commit> (pinned NSIS 3.13 of installer/pins.json).
+; Build: python -m concentrator.kit build --out kit-concentrator\<12-hex commit> (on Windows the pinned NSIS 3.13 of
+; installer/pins.json; elsewhere the host makensis as it is, D-B1).
 Unicode true
 RequestExecutionLevel user
 !ifndef VERSION
