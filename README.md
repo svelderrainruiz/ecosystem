@@ -19,7 +19,7 @@ partly verified, with the evidence in [`syrs-evidence.md`](docs/installer-spec/s
 Windows or Linux, and exits 1 if any of them is not CPython 3.14.4.
 
 The SyRS specifies versioned releases of the Windows toolchain: immutable releases tagged `vX.Y.Z` from `v0.1.0`, each
-carrying the installer kit, the `verify/` package, the pinned NSIS 3.10 ZIP, `tools/build-windows.ps1`, the pinned
+carrying the installer kit, the `verify/` package, the pinned NSIS 3.13 ZIP, `tools/build-windows.ps1`, the pinned
 CPython 3.14.4 Windows embeddable ZIP, and npTDMS with its runtime dependencies pinned for an offline install, with one
 `SHA256SUMS` over all of them. None exists yet: every release so far is an `installer-test-*` test kit. Each versioned
 release of this repository (`vX.Y.Z` or `concentrator-vX.Y.Z`) also carries `ecosystem-requirements.json`, the public requirements
@@ -133,7 +133,7 @@ ecosystem-control commit it was built from. A kit holds four files:
 
 | File | What it is |
 |---|---|
-| `installer.exe` | The interactive installer (NSIS 3.10). **Test build**: its runner payload is a stand-in text file, not a pinned release payload. |
+| `installer.exe` | The interactive installer (NSIS 3.13 when built on Windows). **Test build**: its runner payload is a stand-in text file, not a pinned release payload. |
 | `VM-TEST.md` | The step-by-step check (T1 to T24) for a throwaway Windows VM. |
 | `vm-state.ps1` | Read-only state report the check runs after install, repair and uninstall. |
 | `SHA256SUMS` | The sha256 of the three files above. |
@@ -187,9 +187,11 @@ that run `makensis` are skipped when it is not on `PATH`.
 
 CI (`.github/workflows/ci.yml`, check `unit tests`) runs the same command on a runner without `makensis`, so those 19
 are skipped there. It then runs `python3 -m installer.footprint check`, `python3 -m installer.schema check` and
-`python3 -m installer.build check`, installs `makensis` (Ubuntu package `nsis`) and compiles
-`installer/nsis/main.nsi` with warnings as errors, once as is and once with the test-only engine override, and then
-`concentrator/nsis/concentrator.nsi` with warnings as errors.
+`python3 -m installer.build check`. Its check `makensis (pinned NSIS)` runs on Windows: `python -m installer.build fetch`
+downloads the NSIS 3.13 ZIP pinned in `installer/pins.json` and uses it only when its sha256 equals the pin, and the ZIP's
+own `makensis.exe` compiles `installer/nsis/main.nsi` with warnings as errors, once as is and once with the test-only
+engine override, and then `concentrator/nsis/concentrator.nsi` and `filing/nsis/filing.nsi` with warnings as errors
+(ecosystem#117; before, CI compiled with Ubuntu's package `nsis`, NSIS 3.09).
 
 On a pull request, CI's `partner files` check runs `tools/partner_check.py` on each of the pull request's commits: no
 commit of a partner's pull request may change a path outside `partners/<login>/`, no file that a commit adds or
@@ -209,7 +211,7 @@ any drift (SYS-REQ-007).
 ## How a kit is built
 
 On Linux, from a clean checkout of this repository, with Git, a container engine (`docker` or `podman`), `makensis`
-3.10 and internet access (the build downloads the pinned NSIS 3.10 ZIP and uses it only when its sha256 equals
+and internet access (the build downloads the pinned NSIS 3.13 ZIP and uses it only when its sha256 equals
 `installer/pins.json`):
 
 ```
@@ -224,9 +226,12 @@ The payload is any stand-in file outside the checkout; the build refuses a dirty
 is not the first 12 hex digits of `HEAD`. `PYTHONDONTWRITEBYTECODE=1` keeps Python cache files out of `installer/`, whose
 file list is a build input. `installer/README.md` has the details.
 
-A kit built on Linux compiles with the distribution's makensis 3.10; one built on Windows uses the pinned
-NSIS 3.10 ZIP. So the same commit gives different hashes on the two systems; each release states where it
-was built. The Windows build (`installer/BUILD-WINDOWS.md`, `tools/build-windows.ps1`) builds from this repository's own tree: it
+A kit built on Linux compiles with the distribution's makensis (Ubuntu 24.04's is 3.09), because the pinned ZIP's
+`makensis.exe` runs only on Windows; one built on Windows uses the pinned NSIS 3.13 ZIP. So the same commit gives
+different hashes on the two systems; each release states where it was built. NSIS before 3.11 has CVE-2025-43715
+(an installer running as SYSTEM can load a file planted in a pre-created `$PLUGINSDIR`), so build `installer.exe`
+and the filing kit, which run elevated, on Windows; nothing refuses an older host makensis yet (ecosystem#152).
+The Windows build (`installer/BUILD-WINDOWS.md`, `tools/build-windows.ps1`) builds from this repository's own tree: it
 clones this public repository without credentials and builds the branch, tag or commit given by `-Ref` (ecosystem#36).
 
 ## Licence

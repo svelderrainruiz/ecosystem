@@ -287,7 +287,7 @@ python -m concentrator.kit build --out kit-concentrator\<12-hex commit> --releas
 python -m concentrator.kit verify kit-concentrator\<12-hex commit>
 ```
 
-It downloads the NSIS 3.10 zip pinned in `installer/pins.json`, checks its sha256, compiles `nsis/concentrator.nsi` with the pinned
+It downloads the NSIS 3.13 zip pinned in `installer/pins.json`, checks its sha256, compiles `nsis/concentrator.nsi` with the pinned
 defines, script commands and flags, and writes `concentrator-installer.exe` and `SHA256SUMS`. It installs nothing. A release attaches
 both files to the tag `concentrator-vX.Y.Z`.
 

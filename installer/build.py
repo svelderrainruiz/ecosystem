@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Installer build script (ARCH-2): verify NSIS 3.10, check Git and the container engine, compile with fixed inputs, compare the hash.
+"""Installer build script (ARCH-2): verify the pinned NSIS (3.13), check Git and the container engine, compile with fixed inputs, compare the hash.
 
   python3 -m installer.build check                          # Git and container engine present? versions only
   python3 -m installer.build fetch                          # download the pinned NSIS zip, verify sha256, unpack

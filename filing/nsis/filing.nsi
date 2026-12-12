@@ -3,7 +3,7 @@
 ; commits, and writes the detection receipt, filing.json and the machine inventory SBOM under %ProgramData%\VITechnologies\ecosystem.
 ; Running it again repairs: every step is checked first and the three files are rewritten from the machine as it is now.
 ; The pinned Python 3.14 (all users) is installed first when the machine has none; the helper then runs from the install folder.
-; Build: python -m filing.kit build --out kit-filing\<12-hex commit> (pinned NSIS 3.10 of installer/pins.json).
+; Build: python -m filing.kit build --out kit-filing\<12-hex commit> (pinned NSIS 3.13 of installer/pins.json).
 Unicode true
 RequestExecutionLevel admin
 !ifndef VERSION

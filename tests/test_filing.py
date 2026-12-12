@@ -2057,18 +2057,26 @@ class NsisScript(unittest.TestCase):
         powershell = os.path.join(detect.known_folders()["System"], "WindowsPowerShell", "v1.0", "powershell.exe")
         taskkill = os.path.join(detect.known_folders()["System"], "taskkill.exe")
         sleep = '-c "import time; time.sleep(120)"'
-        # (taskkill, its program, its arguments, exit code, a line it prints, whether the installer has exited when the block exits)
-        cases = (("succeeds", taskkill, "/PID @ID@ /T /F", 44, "and was ended.", True),
-                 ("cannot find its PID", taskkill, "/PID 4194300 /T /F", 46, "taskkill ended with 128.", True),
-                 ("hangs", sys.executable, sleep, 46, "taskkill did not finish within 30 s.", True),
+        # The installer exits just before the fallback Kill(), which then throws (Windows PowerShell 5.1: "Cannot process request because
+        # the process (<PID>) has exited."): here the "taskkill" ends the installer and exits 1, and the block waits for that exit first.
+        guard = "if (-not $p.HasExited) { $p.Kill() }"
+        self.assertEqual(block.count(guard), 1)
+        raced = block.replace(guard, "[void]$p.WaitForExit(10000); $p.Kill()")
+        # (taskkill, its program, its arguments, exit code, a line it prints, whether the installer has exited when the block exits, block)
+        cases = (("succeeds", taskkill, "/PID @ID@ /T /F", 44, "and was ended.", True, block),
+                 ("cannot find its PID", taskkill, "/PID 4194300 /T /F", 46, "taskkill ended with 128.", True, block),
+                 ("hangs", sys.executable, sleep, 46, "taskkill did not finish within 30 s.", True, block),
                  ("is missing", os.path.join(tempfile.gettempdir(), "no-such-folder", "taskkill.exe"), "", 46, "taskkill could not be run",
-                  True),
-                 ("succeeds, but the installer does not exit", sys.executable, '-c "pass"', 46, "could not be ended for certain", False))
+                  True, block),
+                 ("succeeds, but the installer does not exit", sys.executable, '-c "pass"', 46, "could not be ended for certain", False, block),
+                 ("fails after the installer exited, so Kill() throws", sys.executable, '-c "import os, sys; os.kill(@ID@, 15); sys.exit(1)"',
+                  46, "The Python installer could not be ended: Cannot process request because the process (", True, raced))
         with tempfile.TemporaryDirectory() as tmp:
-            for name, exe, args, code, said, ended in cases:
+            for name, exe, args, code, said, ended, timeout_block in cases:
                 with self.subTest(taskkill=name):
                     script = Path(tmp) / "block.ps1"
-                    # Exit-Bootstrap reports, then ends whatever the block left running; so does the finally, on any other way out.
+                    # Exit-Bootstrap reports, then ends whatever the block left running; so does the finally, on any other way out. The catch is
+                    # the bootstrap's own: an error that leaves the block exits 43.
                     script.write_text(
                         "$ErrorActionPreference = 'Stop'\n$TimeoutSeconds = 0\n"
                         f"$TaskKill = '{exe}'\n$KillArgs = '{args}'\n"
@@ -2078,7 +2086,9 @@ class NsisScript(unittest.TestCase):
                         "function Exit-Bootstrap([int]$code) {\n"
                         "    Write-Output \"installer ended: $($p.HasExited)\"\n    Stop-Left\n    exit $code\n}\n"
                         f"$p = Start-Process -FilePath '{sys.executable}' -ArgumentList '-c', '\"import time; time.sleep(120)\"' "
-                        "-PassThru -WindowStyle Hidden\ntry {\n" + block + "} finally { Stop-Left }\n", encoding="utf-8-sig")
+                        "-PassThru -WindowStyle Hidden\ntry {\n" + timeout_block + "} catch {\n"
+                        "    Write-Output \"could not be checked or started: $($_.Exception.GetBaseException().Message)\"\n    Exit-Bootstrap 43\n"
+                        "} finally { Stop-Left }\n", encoding="utf-8-sig")
                     r = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)],
                                        capture_output=True, text=True, timeout=60)
                     self.assertEqual(r.returncode, code, r.stdout + r.stderr)

@@ -10,7 +10,7 @@ The build installs nothing and never starts `installer.exe`. The installer never
 - Python 3 (`python --version`) and Git. No GitHub account or sign-in: the build clones this public repository with Git's credential helpers disabled, so it can reach no private repository (ecosystem#36).
 - Visual Studio Code, for the build task.
 - Docker Desktop running. The build only checks that `docker` (or `podman`) answers `--version`; it starts no container.
-- Internet during the build. It downloads the pinned NSIS 3.10 ZIP from SourceForge and refuses it unless its sha256 equals `installer/pins.json`.
+- Internet during the build. It downloads the pinned NSIS 3.13 ZIP from SourceForge and refuses it unless its sha256 equals `installer/pins.json`.
 
 ## Build from VS Code
 

@@ -20,7 +20,7 @@ PINS = json.loads((ROOT / "installer" / "pins.json").read_text())
 
 def make_zip(path, payload=b"fake"):
     # A fixed timestamp keeps the digest independent of the wall clock (#200).
-    info = zipfile.ZipInfo("nsis-3.10/Bin/makensis", date_time=(1980, 1, 1, 0, 0, 0))
+    info = zipfile.ZipInfo(f"{PINS['nsis']['root']}/Bin/makensis", date_time=(1980, 1, 1, 0, 0, 0))
     with zipfile.ZipFile(path, "w") as z:
         z.writestr(info, payload)
 
@@ -70,7 +70,7 @@ class TestZip(Base):
         cache = self.tmp / "c"
         exe = Path(build.fetch_nsis(self.pins, cache, fake_download_factory()))
         exe.write_bytes(b"tampered compiler")
-        archive = cache / "nsis-3.10.zip"
+        archive = cache / f"nsis-{PINS['nsis']['version']}.zip"
         archive.write_bytes(b"tampered zip")
         stale = exe.parent / "stale"
         stale.touch()
@@ -89,7 +89,7 @@ class TestZip(Base):
         self.assertIn("REFUSED", msg)
         self.assertIn(self.pins["nsis"]["sha256"], msg)
         self.assertFalse(list((self.tmp / "c").glob("*.zip")))
-        self.assertFalse((self.tmp / "c" / "nsis-3.10").exists())
+        self.assertFalse((self.tmp / "c" / PINS["nsis"]["root"]).exists())
 
     def test_refusal_is_printed_to_user_without_traceback(self):
         """INST-REQ-070: the CLI tells the user and exits 2."""
@@ -121,7 +121,11 @@ class TestPins(Base):
     def test_pins_file_is_the_only_hash_source(self):
         """INST-REQ-007: the real pins file is complete; hashes are valid hex; build.py holds no 64-hex literal."""
         pins = build.load_pins()
-        self.assertEqual(pins["nsis"]["version"], "3.10")
+        version = pins["nsis"]["version"]
+        # NSIS before 3.11 has CVE-2025-43715: an elevated installer may load a planted file from $PLUGINSDIR (ecosystem#117).
+        self.assertGreaterEqual(tuple(int(n) for n in version.split(".")), (3, 11))
+        self.assertEqual(pins["nsis"]["root"], f"nsis-{version}")
+        self.assertTrue(pins["nsis"]["url"].endswith(f"/{version}/nsis-{version}.zip"))
         self.assertTrue(pins["nsis"]["url"].startswith("https://"))
         import re
         self.assertIsNone(re.search(r"[0-9a-f]{64}", (ROOT / "installer" / "build.py").read_text()))

@@ -19,7 +19,7 @@ Contributors and partners build an NSIS installer from public source on their ow
 | Id | Block | Responsibility | Requirements |
 |----|-------|----------------|--------------|
 | ARCH-1 | Trust chain | Signed release, published fingerprint, first-run comparison, stored signer, key replacement. | INST-REQ-001 to 006, 056 to 059 |
-| ARCH-2 | Build script | Downloads and verifies NSIS 3.10, checks Git and container engine, compiles with fixed inputs, compares the hash. | INST-REQ-005 to 015 |
+| ARCH-2 | Build script | Downloads and verifies NSIS 3.13, checks Git and container engine, compiles with fixed inputs, compares the hash. | INST-REQ-005 to 015 |
 | ARCH-3 | Input schema | One schema generates the screens and the silent keys; secrets never on a command line, and silent mode takes none (D-R6-2). | INST-REQ-020 to 026 |
 | ARCH-4 | Host check | Edition gate (only the listed editions pass; every other edition is refused with a plain reason, D-R6-6), licence screens (only when a container image is chosen, D-R6-8), the harmless "will it work?" check. Needs no administrator rights. | INST-REQ-016 to 019, 033 |
 | ARCH-5 | Elevation moment | The screen before the administrator prompt; everything before it is unelevated. | INST-REQ-027 to 029 |

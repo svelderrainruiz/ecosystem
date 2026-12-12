@@ -3,7 +3,7 @@
 Build script for the installer (ARCH-2). Standard library only.
 
 - `build.py`: `check`, `fetch`, `build`, `verify` (see its docstring). Expected refusals are typed errors (`HashMismatch`, `MissingTool`, `PinsError`, `ElevationRefused`, `CompileError`, `PublishedMismatch`), printed as one line, exit 2.
-- `pins.json`: the only source of hashes: NSIS 3.10 portable zip (url, sha256) and the fixed compile inputs (defines, script commands, flags). The zip hash was recorded on first download (trust on first use); confirm it against the publisher before relying on it. `cpython` pins the CPython 3.14.4 Windows embeddable ZIP for amd64 (INST-REQ-105) and `wheels` pins npTDMS and its run-time closure for CPython 3.14 on Windows amd64 (INST-REQ-106), each by URL, size and sha256 matched with python.org's or PyPI's published hash; `wheel-closure.json` records that closure as resolved from each release's `Requires-Dist`. No build step reads them yet; `tests/test_installer_pins.py` checks them (INST-TC-061, INST-TC-062 at L0).
+- `pins.json`: the only source of hashes: NSIS 3.13 portable zip (url, sha256, root) and the fixed compile inputs (defines, script commands, flags). The zip's sha256 was the same on two downloads, and its SHA-1 and MD5 equal the ones SourceForge lists for `nsis-3.13.zip` (ecosystem#117). `cpython` pins the CPython 3.14.4 Windows embeddable ZIP for amd64 (INST-REQ-105) and `wheels` pins npTDMS and its run-time closure for CPython 3.14 on Windows amd64 (INST-REQ-106), each by URL, size and sha256 matched with python.org's or PyPI's published hash; `wheel-closure.json` records that closure as resolved from each release's `Requires-Dist`. No build step reads them yet; `tests/test_installer_pins.py` checks them (INST-TC-061, INST-TC-062 at L0).
 - Git and the container engine are only checked, never installed. The zip is downloaded into `$XDG_CACHE_HOME/ecosystem-installer` (default `~/.cache/ecosystem-installer`), per user; the script refuses to run as root.
 - Fixed inputs (INST-REQ-013): `SetDateSave off`, `Unicode true`, `SetCompressor /SOLID lzma`, dictionary size, sorted file list, no date or time macros. Passing the script commands with `-X` and the resulting equal hashes are INFERRED, not yet proven (INST-REQ-014); SL-4's guest run compiles for real.
 - The repository holds no installer binary and no signature (INST-REQ-005); a release publishes the installer and its expected sha256 (INST-REQ-068).
@@ -19,7 +19,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m installer.guest.vmkit build --out ~/work/vm
 ```
 
 The kit uses the selected checkout, payload and pinned NSIS ZIP. The ordinary
-builder keeps `nsis-3.10.zip`, the extracted `nsis-3.10/` tree and
+builder keeps `nsis-3.13.zip`, the extracted `nsis-3.13/` tree and
 `work/filelist.txt` in its per-user cache. Every fetch/build downloads the ZIP
 again, checks its SHA-256 against `pins.json`, deletes the old extracted tree,
 and extracts the verified ZIP; the work file list is overwritten.

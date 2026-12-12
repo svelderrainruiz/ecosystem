@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from installer.guest import vmkit
-from tests.test_installer_build import make_zip, pins_for
+from tests.test_installer_build import PINS, make_zip, pins_for
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -211,7 +211,7 @@ class VmKitTests(unittest.TestCase):
             "from pathlib import Path\n"
             "from installer import compiler\n"
             "def download(url, dest):\n"
-            "    tree = Path(dest).parent / 'nsis-3.10' / 'Bin'\n"
+            f"    tree = Path(dest).parent / '{PINS['nsis']['root']}' / 'Bin'\n"
             "    tree.mkdir(parents=True, exist_ok=True)\n"
             "    (tree / 'makensis').write_bytes(b'tampered compiler')\n"
             "    (tree / 'stale').touch()\n"
@@ -256,10 +256,10 @@ class VmKitTests(unittest.TestCase):
                 cache_root = self.base / ("xdg-cache" if use_xdg else "home/.cache")
                 self.env["XDG_CACHE_HOME"] = str(cache_root) if use_xdg else ""
                 cache = cache_root / "ecosystem-installer"
-                exe = cache / "nsis-3.10" / "Bin" / "makensis"
+                exe = cache / PINS["nsis"]["root"] / "Bin" / "makensis"
                 exe.parent.mkdir(parents=True)
                 exe.write_bytes(b"tampered user compiler")
-                archive = cache / "nsis-3.10.zip"
+                archive = cache / f"nsis-{PINS['nsis']['version']}.zip"
                 archive.write_bytes(b"tampered user zip")
                 before = self.outside_kit_listing()
                 result = self.cache_build_cli()
