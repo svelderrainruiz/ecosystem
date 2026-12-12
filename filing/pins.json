@@ -9,6 +9,7 @@
       "inputs": [20, 22],
       "expected": 42,
       "timeoutSeconds": 300,
+      "closeTimeoutSeconds": 60,
       "portNumber": 3363,
       "vi": {
         "path": "probe\\activation-probe.vi",

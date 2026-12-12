@@ -41,6 +41,10 @@ KIT = "C:\\Program Files\\VITechnologies\\ecosystem-filing\\filing"
 VI = KIT + "\\probe\\activation-probe.vi"
 # The target's LabVIEW.ini once VI Server TCP/IP is on with the default port, as LabVIEW writes it (ecosystem#187).
 LV_INI = b"[LabVIEW]\r\nserver.tcp.enabled=True\r\n"
+# The target LabVIEW.exe as a process image, and another LabVIEW version's, which is never the target (ecosystem#183).
+LV_EXE = LV_DIR + "LabVIEW.exe"
+LV_2025 = "C:\\Program Files\\National Instruments\\LabVIEW 2025\\LabVIEW.exe"
+CLOSE = [CLI, "-OperationName", "CloseLabVIEW", "-LabVIEWPath", LV_EXE, "-PortNumber", "3363"]
 VIPM = "C:\\Program Files\\JKI\\VI Package Manager\\support\\vipm.exe"
 CODE_DIR = "C:\\Program Files\\Microsoft VS Code\\"
 CODE = CODE_DIR + "bin\\code.cmd"
@@ -178,6 +182,7 @@ class World:
         self.untracked = set()
         rules = [
             (exe(VIPM), vipm),
+            (has("CloseLabVIEW"), lambda a: self.close),
             (exe(CLI), probe),
             (exe(NODE), ok("v24.24.0\n")),
             (exe(PY), ok("Python 3.14.4\n")),
@@ -195,9 +200,12 @@ class World:
         self.reg = reg or registry()
         self.accounts = {}
         self.ini = LV_INI
+        # The process lists the probe reads in turn, the last one repeated; CloseLabVIEW answers close.
+        self.images, self.listed, self.slept, self.close = [[]], 0, [], ok()
         self.m = provision.Machine(run=self.run, registry=self.reg, exists=self.files.__contains__, environ=dict(ENV),
                                    folders=dict(FOLDERS), fetch=self._fetch, verify=self._verify, trust=self._trust,
-                                   secure=self._secure, account_name=self.accounts.get, kit=KIT, read_head=self._read_head)
+                                   secure=self._secure, account_name=self.accounts.get, kit=KIT, read_head=self._read_head,
+                                   processes=self._processes, sleep=self.slept.append)
         self.fetched = []
         self.fetched_to = []
         self.verified = []
@@ -259,6 +267,11 @@ class World:
         if path != LV_DIR + "LabVIEW.ini":
             raise FileNotFoundError(path)
         return self.ini[:size]
+
+    def _processes(self):
+        self.listed += 1
+        images = self.images[min(self.listed, len(self.images)) - 1]
+        return None if images is None else set(images)
 
     def setup(self, **kw):
         out = io.StringIO()
@@ -652,18 +665,29 @@ class LabviewDetection(unittest.TestCase):
         for reg in (Registry({}), q1, only32, q3_2025):
             self.assertFalse(self.detect(reg)[0]["present"])
 
-    def probe(self, result, exe_=LV_DIR + "LabVIEW.exe", cli_=CLI, files=(VI,), problem=None, ini=LV_INI, port=None):
-        """ini is LabVIEW.ini's bytes, or the OSError reading it raises; port, when given, replaces the pinned probe port."""
-        run, checked, self.read = Runner([(exe(CLI), result)]), [], []
+    def probe(self, result, exe_=LV_EXE, cli_=CLI, files=(VI,), problem=None, ini=LV_INI, port=None, images=((),), close=ok(),
+              close_timeout=None):
+        """ini is LabVIEW.ini's bytes, or the OSError reading it raises; port, when given, replaces the pinned probe port. images are
+        the process lists the probe reads in turn (None: Windows did not list them), the last one repeated; close answers
+        CloseLabVIEW, and close_timeout, when given, replaces the pinned closeTimeoutSeconds."""
+        run, checked, self.read = Runner([(has("CloseLabVIEW"), close), (exe(CLI), result)]), [], []
         verify = lambda path, pin: checked.append((path, pin)) or problem
+        self.lists, self.slept = [], []
 
         def read_head(path, size):
             self.read.append(path)
             if isinstance(ini, OSError):
                 raise ini
             return ini[:size]
+
+        def processes():
+            listed = images[min(len(self.lists), len(images) - 1)]
+            self.lists.append(listed)
+            return None if listed is None else set(listed)
         pin = dict(PINS["labview"]["probe"], portNumber=port) if port else PINS["labview"]["probe"]
-        p = detect.probe_labview(run, {}, exe_, cli_, pin, KIT, set(files).__contains__, verify, read_head)
+        pin = dict(pin, closeTimeoutSeconds=close_timeout) if close_timeout else pin
+        p = detect.probe_labview(run, {}, exe_, cli_, pin, KIT, set(files).__contains__, verify, read_head, processes,
+                                 self.slept.append)
         self.checked = checked
         return p, run
 
@@ -748,6 +772,123 @@ class LabviewDetection(unittest.TestCase):
             self.assertRaises(OSError, detect.read_head, path, 4)
             Path(path).write_bytes(LV_INI)
             self.assertEqual((detect.read_head(path, 4), detect.read_head(path, 1000)), (LV_INI[:4], LV_INI))
+
+    def test_the_probe_closes_the_labview_its_call_started_whatever_the_call_s_outcome(self):
+        # ecosystem#183: the CLI starts LabVIEW when it is not running and leaves it running, also after a probe that passed.
+        for result, state, reason, code in ((ok("42"), "passed", None, 0), (Result(exit_code=1), "failed", "exit-code", 1),
+                                            (Result(timed_out=True), "failed", "timeout", None),
+                                            (ok("41"), "failed", "wrong-answer", 0)):
+            p, run = self.probe(result, images=([], [LV_EXE], []))
+            self.assertEqual((p["state"], p["reason"], p["exitCode"], p["labviewWasRunning"], p["labviewClose"]),
+                             (state, reason, code, False, "closed"))
+            self.assertEqual(run.calls[1:], [(CLOSE, PINS["labview"]["probe"]["closeTimeoutSeconds"], {})])
+            self.assertEqual((len(self.lists), self.slept), (3, []))
+        # The target is matched by its full path, in any case and with either separator; another LabVIEW version never is.
+        for image in (LV_EXE.upper(), LV_EXE.replace("\\", "/"), LV_DIR + ".\\LabVIEW.exe"):
+            p, run = self.probe(ok("42"), images=([LV_2025], [LV_2025, image], [LV_2025]))
+            self.assertEqual((p["labviewWasRunning"], p["labviewClose"], run.calls[1][0]), (False, "closed", CLOSE), image)
+        # A LabVIEW that takes a while to quit is looked for once a second.
+        p, run = self.probe(ok("42"), images=([], [LV_EXE], [LV_EXE], [LV_EXE], []))
+        self.assertEqual((p["labviewClose"], self.slept, len(self.lists)), ("closed", [1, 1], 5))
+
+    def test_a_labview_that_was_running_before_the_call_is_never_closed(self):
+        for image in (LV_EXE, LV_EXE.lower()):
+            p, run = self.probe(ok("42"), images=([LV_2025, image],))
+            self.assertEqual((p["state"], p["labviewWasRunning"], p["labviewClose"]), ("passed", True, "not-started-by-probe"))
+            self.assertEqual((len(run.calls), len(self.lists)), (1, 1))
+        # Not running after the call, or only another LabVIEW version is: there is nothing to close.
+        for after in ([], [LV_2025]):
+            p, run = self.probe(Result(exit_code=1), images=([LV_2025], after))
+            self.assertEqual((p["labviewWasRunning"], p["labviewClose"], len(run.calls)), (False, "not-running", 1), after)
+
+    def test_without_the_process_list_nothing_is_closed(self):
+        # The kit cannot tell a LabVIEW the user had open from the one the probe started, so it leaves LabVIEW as it is.
+        for images, was, lists in (((None, [LV_EXE]), None, 1), (([], None), False, 2)):
+            p, run = self.probe(ok("42"), images=images)
+            self.assertEqual((p["state"], p["labviewWasRunning"], p["labviewClose"]), ("passed", was, "process-list-failed"))
+            self.assertEqual((len(run.calls), len(self.lists)), (1, lists))
+
+    def test_a_close_that_fails_or_leaves_labview_running_is_recorded_and_no_process_is_ended(self):
+        for close, want in ((ok(), "still-running"), (Result(exit_code=1), "close-failed"),
+                            (Result(timed_out=True), "close-failed"), (Result(missing=True), "close-failed")):
+            p, run = self.probe(ok("42"), images=([], [LV_EXE]), close=close, close_timeout=2.5)
+            self.assertEqual((p["state"], p["reason"], p["exitCode"], p["labviewClose"]), ("passed", None, 0, want), close)
+            # Only CloseLabVIEW, bounded by closeTimeoutSeconds, then a look once a second for at most as long: 3 looks, 2 waits.
+            self.assertEqual([c[:2] for c in run.calls[1:]], [(CLOSE, 2.5)], close)
+            self.assertEqual((len(self.lists), self.slept), (2 + 3, [1, 1]), close)
+        n = PINS["labview"]["probe"]["closeTimeoutSeconds"]
+        p, _ = self.probe(ok("42"), images=([], [LV_EXE]))
+        self.assertEqual((p["labviewClose"], len(self.lists), len(self.slept)), ("still-running", 2 + n, n - 1))
+        # A LabVIEW that quits although the close failed is closed; a list that cannot be read never shows it gone.
+        p, _ = self.probe(ok("42"), images=([], [LV_EXE], [LV_EXE], []), close=Result(exit_code=1))
+        self.assertEqual(p["labviewClose"], "closed")
+        p, _ = self.probe(ok("42"), images=([], [LV_EXE], None), close_timeout=2)
+        self.assertEqual((p["labviewClose"], len(self.lists)), ("still-running", 4))
+
+    def test_the_probe_reads_no_process_list_and_closes_nothing_when_it_does_not_call_the_cli(self):
+        for kw, reason in (({"exe_": None}, "labview-absent"), ({"cli_": None}, "labviewcli-missing"),
+                           ({"files": ()}, "probe-vi-missing"), ({"problem": "sha256-mismatch"}, "probe-vi-sha256-mismatch"),
+                           ({"ini": b""}, "vi-server-tcp-off"), ({"ini": FileNotFoundError()}, "labview-ini-unreadable")):
+            p, run = self.probe(ok("42"), images=([], [LV_EXE]), **kw)
+            self.assertEqual((p["reason"], p["labviewWasRunning"], p["labviewClose"], run.calls, self.lists),
+                             (reason, None, "not-run", [], []), kw)
+        # A CLI that could not be started started no LabVIEW either.
+        p, run = self.probe(Result(missing=True), images=([], [LV_EXE]))
+        self.assertEqual((p["state"], p["reason"], p["labviewWasRunning"], p["labviewClose"], len(run.calls), len(self.lists)),
+                         ("not-run", "labviewcli-missing", False, "not-run", 1, 1))
+
+    def test_the_process_list_names_every_process_the_kit_can_open_and_closes_each_handle_once(self):
+        """running_images with a fake kernel32, on any OS. A process OpenProcess refuses (the Idle process, pid 0) or
+        QueryFullProcessImageNameW cannot name is left out; a full array is asked for again with twice the room."""
+        def fake(pids, names, full=False, listed=True):
+            seen = {"sizes": [], "opened": [], "closed": []}
+
+            def enum(array, size, used):
+                seen["sizes"].append(size)
+                n = min(len(pids), len(array))
+                array[:n] = pids[:n]
+                used._obj.value = size if full else n * 4
+                return listed
+
+            def open_process(access, inherit, pid):
+                seen["opened"].append((access, inherit))
+                return pid + 1000 if pid in names else None
+
+            def query(handle, flags, name, size):
+                image = names[handle - 1000]
+                if isinstance(image, Exception):
+                    raise image
+                if image is None:
+                    return False
+                name.value, size._obj.value = image, len(image)
+                return True
+
+            def close(handle):
+                seen["closed"].append(handle)
+            kernel32 = types.SimpleNamespace(K32EnumProcesses=enum, OpenProcess=open_process, QueryFullProcessImageNameW=query,
+                                             CloseHandle=close)
+            return kernel32, seen
+        kernel32, seen = fake([0, 4, 200, 100, 300], {100: LV_EXE, 200: None, 300: LV_2025})
+        self.assertEqual(detect.running_images(kernel32), {LV_EXE, LV_2025})
+        self.assertEqual(seen, {"sizes": [4096], "opened": [(detect.PROCESS_QUERY_LIMITED_INFORMATION, False)] * 5,
+                                "closed": [1200, 1100, 1300]})
+        many = list(range(8, 8 + 4 * 1500, 4))
+        kernel32, seen = fake(many, {pid: f"C:\\p\\{pid}.exe" for pid in many})
+        self.assertEqual((len(detect.running_images(kernel32)), seen["sizes"]), (1500, [4096, 8192]))
+        for kw, sizes in (({"listed": False}, [4096]), ({"full": True}, [4096 << i for i in range(8)])):
+            kernel32, seen = fake([100], {100: LV_EXE}, **kw)
+            self.assertEqual((detect.running_images(kernel32), seen["sizes"], seen["opened"]), (None, sizes, []), kw)
+        kernel32, seen = fake([100, 200], {100: OSError("the query raised"), 200: LV_EXE})
+        with self.assertRaisesRegex(OSError, "the query raised"):
+            detect.running_images(kernel32)
+        self.assertEqual(seen["closed"], [1100])
+        with mock.patch.object(detect, "os", types.SimpleNamespace(name="posix")):
+            self.assertIsNone(detect.running_images())
+
+    @unittest.skipUnless(os.name == "nt", "the process list is Windows only")
+    def test_the_process_list_comes_from_windows(self):
+        images = detect.running_images()
+        self.assertIn(detect.image_key(sys.executable), {detect.image_key(i) for i in images})
 
 
 class RuntimeDetection(unittest.TestCase):
@@ -1182,10 +1323,11 @@ class Inventory(unittest.TestCase):
         self.assertEqual(r.inventory_leaks(sbom.build_inventory([], [("C:/Users/x/Tool", "", "")], "0.1.0")), ["C:/Users/x/Tool"])
 
     def test_short_account_names_do_not_corrupt_the_kit_s_own_values(self):
-        r = sbom.Redactor(["pro", "vcs", "kit", "machine", "Q3", "14"])
+        r = sbom.Redactor(["pro", "vcs", "kit", "machine", "Q3", "14", "running"])
         receipt = {"schema": "ecosystem-filing-detection@1", "kit": {"name": sbom.KIT_NAME},
                    "capabilities": {"refusalReasons": ["vipm-not-pro"]}, "vipm": {"state": "pro", "edition": "Pro by pro"},
-                   "labview": {"target": PINS["labview"]["label"]}, "python": {"pinned": "3.14.4"}, "vscode": {"scope": "machine"}}
+                   "labview": {"target": PINS["labview"]["label"], "probe": {"labviewClose": "still-running"}},
+                   "python": {"pinned": "3.14.4"}, "vscode": {"scope": "machine"}}
         out = r.deep(receipt)
         self.assertEqual(out["capabilities"]["refusalReasons"], ["vipm-not-pro"])
         self.assertEqual((out["vipm"]["state"], out["kit"]["name"]), ("pro", sbom.KIT_NAME))
@@ -1338,6 +1480,27 @@ class Setup(unittest.TestCase):
                          (False, False, ["labview-activation-not-proven"]))
         self.assertEqual((probe["state"], probe["reason"], probe["exitCode"]), ("not-run", "vi-server-tcp-off", None))
         self.assertFalse([c for c in w.run.calls if c[0][0] == CLI])
+
+    def test_the_probe_closes_the_labview_it_started_and_the_close_leaves_the_activation_as_it_was(self):
+        # ecosystem#183: on the VM, a cold run that passed left the 26.3.3 the probe had started running, on port 3363.
+        for probe, met in ((ok("42"), True), (Result(timed_out=True), False)):
+            for close, after, closed in ((ok(), [LV_2025], "closed"), (Result(exit_code=1), [LV_2025, LV_EXE], "close-failed")):
+                w = World(self, probe=probe)
+                w.images, w.close = [[LV_2025], [LV_2025, LV_EXE], after], close
+                code, _ = w.setup()
+                self.assertEqual(code, 0)
+                receipt = w.read("receipts/detection.json")
+                caps, p = receipt["capabilities"], receipt["labview"]["probe"]
+                self.assertEqual((caps["prerequisitesMet"], caps["labviewActivation"]), (met, met))
+                self.assertEqual((p["state"], p["labviewWasRunning"], p["labviewClose"]), ("passed" if met else "failed", False, closed))
+                self.assertEqual([c[0] for c in w.run.calls if "CloseLabVIEW" in c[0]], [CLOSE])
+        # A LabVIEW the user had open stays open.
+        w = World(self)
+        w.images = [[LV_EXE]]
+        self.assertEqual(w.setup()[0], 0)
+        p = w.read("receipts/detection.json")["labview"]["probe"]
+        self.assertEqual((p["state"], p["labviewWasRunning"], p["labviewClose"]), ("passed", True, "not-started-by-probe"))
+        self.assertFalse([c for c in w.run.calls if "CloseLabVIEW" in c[0]])
 
     def test_missing_vscode_and_node_are_installed_from_their_pins(self):
         reg = registry({(64, detect.VSCODE_SYSTEM_KEY): None, (64, detect.NODE_KEY): None})
@@ -2575,6 +2738,7 @@ class Cli(unittest.TestCase):
             ("labview.probe.inputs.1", -10 ** 400), ("vipm.timeoutSeconds", 1e308), ("labview.probe.timeoutSeconds", 1e308),
             ("vipm.timeoutSeconds", provision.MAX_TIME_LIMIT + 0.001), ("labview.probe.timeoutSeconds", 2 ** 32 / 1000 + 0.5),
             ("labview.probe.portNumber", 70000), ("labview.probe.vi", gone), ("labview.probe.vi", "probe\\activation-probe.vi"),
+            ("labview.probe.closeTimeoutSeconds", gone), ("labview.probe.closeTimeoutSeconds", 0),
             ("labview.probe.vi.path", None), ("labview.probe.vi.size", 0), ("labview.probe.vi.sha256", gone),
             ("python.registryTag", gone), ("python.registryTag", 3.14),
             ("python.version", gone), ("node.minimumMajor", gone), ("node.minimumMajor", "24"), ("node.size", 0),
