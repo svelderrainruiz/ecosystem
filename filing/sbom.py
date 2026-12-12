@@ -84,6 +84,11 @@ def _outside_markers(pattern, text):
     return REDACTED.join(pattern.sub(REDACTED, part) for part in text.split(REDACTED))
 
 
+# Name passes that change a value before it is taken off whole (Redactor.__call__): jdoe_ repeated 15 times before admin still
+# comes out name by name.
+_NAME_PASSES = 16
+
+
 class Redactor:
     """Removes user-profile paths (under Users and every profile folder of the machine, relocated ones included), licence-key and
     serial shapes in any case, the machine's recorded serial values, and the given user names (any case, any length, where no letter or
@@ -115,10 +120,15 @@ class Redactor:
         text = _ANY_CASE_SHAPES[1].sub(_key_like, text)
         if names and self._names:
             # A marker is an edge, so taking one name off can end another name at it (accounts jdoe_ and admin: jdoe_jdoe_admin gives
-            # jdoe_jdoe_[redacted], then jdoe_[redacted][redacted]). Names are taken off until nothing changes; a pass that changes
-            # the text replaces at least one character outside the markers, so this ends.
-            while (masked := _outside_markers(self._names, text)) != text:
+            # jdoe_jdoe_[redacted], then jdoe_[redacted][redacted]). Names are taken off until nothing changes, for at most
+            # _NAME_PASSES passes that change the text; a value that would still change is a chain built for it and is taken off
+            # whole, so the work stays linear in the value's length and nothing of it is left.
+            for _ in range(_NAME_PASSES):
+                masked = _outside_markers(self._names, text)
+                if masked == text:
+                    return text
                 text = masked
+            return text if _outside_markers(self._names, text) == text else REDACTED
         return text
 
     def deep(self, obj, names=True):

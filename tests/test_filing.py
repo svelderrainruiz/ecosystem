@@ -929,6 +929,14 @@ class Inventory(unittest.TestCase):
         self.assertIn(("[redacted]" * 3, "1.0", "x_[redacted]"), programs)
         doc = sbom.build_inventory(PINS["pluginsCopies"], programs, "0.1.0", "ab" * 32)
         self.assertEqual(r.inventory_leaks(doc), [])
+        # Copilot on c5ac842: each pass rescans the whole value, so a long chain took quadratic work (44 s for 100,005 characters).
+        # A value that still changes after 16 passes is taken off whole, after at most 17 passes.
+        self.assertEqual(r("jdoe_" * 15 + "admin v1"), "[redacted]" * 16 + " v1")
+        self.assertEqual(r("jdoe_" * 16 + "admin v1"), "[redacted]")
+        self.assertEqual(r(r("jdoe_" * 16 + "admin v1")), "[redacted]")
+        with mock.patch.object(sbom, "_outside_markers", wraps=sbom._outside_markers) as passes:
+            self.assertEqual(r("jdoe_" * 2048 + "admin"), "[redacted]")
+        self.assertEqual(passes.call_count, 17)
 
     def test_an_account_or_recorded_value_named_redacted_leaves_redacted_text_as_it_is(self):
         r = sbom.Redactor(["redacted"], secrets=["Redacted"])
