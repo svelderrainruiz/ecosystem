@@ -1,6 +1,14 @@
 """ecosystem#111: a test that starts pwsh with a /bin/sh stand-in runs only on a POSIX host. On Windows, pwsh hands an extensionless
 stand-in to ShellExecute, which opens the "Pick an app" dialog (OpenWith.exe) once per call, and cmd.exe runs a .cmd stand-in's sh text
-as batch commands. The check reads the test modules with ast and runs nothing, so it runs on every host."""
+as batch commands. The check reads the test modules with ast and runs nothing, so it runs on every host.
+
+The one guard form it accepts is unittest.skipUnless(os.name == "posix", ...), alone or as an `and` part of the condition, on the
+test or its class. What it does not see (ecosystem#148): pwsh started by an imported helper such as tests.guest_pwsh.run_functions,
+or written otherwise ("pwsh.exe", another name); a stand-in or pwsh that reaches a test through a base class, a mixin, a base class's
+setUp, setUpClass or a default argument, or through getattr(self, "S"), type(self).S or ClassName.S; a shebang that is not a str
+constant starting "#!/" (a dedent text, "#!" + "/bin/sh", bytes, an f-string, "#! /bin/sh", a copied binary); a constant under if
+or try, one from tuple unpacking, a class under if or a nested class. A class that reaches both must be added to the set in
+StubGuardTests.test_every_test_that_starts_pwsh_with_a_stand_in_runs_only_on_a_posix_host, or that test fails."""
 import ast
 import unittest
 from pathlib import Path
@@ -102,6 +110,7 @@ HEAD = "#!/bin/sh\\n"
 STUBS = {"git": HEAD + "exit 0\\n"}
 ARGS = ["pwsh", "-NoProfile"]
 RUN = [*ARGS, "-File"]
+ANNOTATED: list = RUN
 def start(args):
     return ["pwsh", *args]
 def parse(path):
@@ -129,6 +138,11 @@ class Unguarded(unittest.TestCase):
         parse("x")
     def test_stub_only(self):
         return ["bash", STUB]
+    def test_through_an_annotated_constant(self):
+        return ANNOTATED, STUB
+    @unittest.skipUnless(os.name == "posix", "POSIX only")
+    def test_guarded_by_a_bare_posix_condition(self):
+        start([STUB])
     @unittest.skipUnless(PWSH and os.name == "posix", "needs pwsh on a POSIX host")
     def test_guarded_itself(self):
         start([STUB])
@@ -147,7 +161,9 @@ class Guarded(unittest.TestCase):
             ("Unguarded.test_through_a_derived_constant", False), ("Unguarded.test_through_a_pwsh_constant", False),
             ("Unguarded.test_through_a_class_stand_in_from_a_module_constant", False),
             ("Unguarded.test_through_a_class_pwsh_from_a_module_constant", False),
-            ("Unguarded.test_guarded_itself", True), ("Unguarded.test_another_condition", False), ("Guarded.test_through_set_up", True)])
+            ("Unguarded.test_through_an_annotated_constant", False),
+            ("Unguarded.test_guarded_by_a_bare_posix_condition", True), ("Unguarded.test_guarded_itself", True),
+            ("Unguarded.test_another_condition", False), ("Guarded.test_through_set_up", True)])
 
 
 if __name__ == "__main__":
