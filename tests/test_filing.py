@@ -647,7 +647,7 @@ class LabviewDetection(unittest.TestCase):
         return detect.detect_labview(reg, PINS["labview"], set(files).__contains__)
 
     def test_present_and_no_serial_or_owner_is_read_into_the_result(self):
-        lv, path, folder = self.detect(registry())
+        lv, path = self.detect(registry())
         self.assertEqual((lv["present"], lv["version"], lv["versionString"], lv["typeAdvisory"]), (True, "26.3.3", "2026 Q3 Patch 3", "Eval"))
         self.assertEqual(path, LV_DIR + "LabVIEW.exe")
         self.assertEqual([(i["key"], i["bitness"]) for i in lv["installed"]], [("26.0", "64-bit"), ("24.0", "32-bit")])

@@ -604,7 +604,7 @@ def capabilities(vipm, labview, probe):
 def detect_all(m, pins, env):
     """Detection only (no install): the NI and VIPM part of the receipt."""
     vipm = detect.detect_vipm(m.run, env, m.folders, m.exists, pins["vipm"]["timeoutSeconds"])
-    labview, exe, _ = detect.detect_labview(m.registry, pins["labview"], m.exists)
+    labview, exe = detect.detect_labview(m.registry, pins["labview"], m.exists)
     cli = detect.find_labview_cli(m.folders, m.exists)
     labview["probe"] = detect.probe_labview(m.run, env, exe, cli, pins["labview"]["probe"], m.kit, m.exists, m.verify, m.read_head,
                                             m.processes, m.sleep, m.clock)
