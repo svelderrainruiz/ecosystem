@@ -1,5 +1,6 @@
 """ecosystem#37: the host check of SYS-REQ-006, tools/check-host-python.py. Each test feeds the check recorded outputs of
-`py -0p`, `where.exe`, the PEP 514 keys and `which -a` through a fake probe, so the tests run on any host."""
+`py -0p`, `where.exe`, the PEP 514 keys and `which -a` through a fake probe, as text or as the bytes the tools print, so
+the tests run on any host."""
 import importlib.util
 import io
 import os
@@ -33,6 +34,17 @@ WHERE = "\n".join([
 ]) + "\n"
 REG_314 = Reg("HKCU", "HKCU\\Software\\Python", "PythonCore", "3.14", WIN_HOME + "\\AppData\\Local\\Python\\pythoncore-3.14-64",
               CORE)
+# A path outside the home folder whose `é` is one byte in a Windows code page and two in UTF-8 (ecosystem#58): 0x82 in
+# code page 850 (and 437), 0xe9 in 1252, 0xc3 0xa9 in UTF-8, the code page 65001.
+CAFE = "C:\\Tools\\café\\python.exe"
+WHERE_ARGV = ("where.exe", "python", "python3", "py")
+PY_0P_ARGV = ("py", "-0p")
+WHERE_850 = b"C:\\Tools\\caf\x82\\python.exe\n"
+WHERE_1252 = b"C:\\Tools\\caf\xe9\\python.exe\n"
+WHERE_UTF8 = b"C:\\Tools\\caf\xc3\xa9\\python.exe\n"
+PY_0P_1252 = b" -V:3.14[-64] *   C:\\Tools\\caf\xe9\\python.exe\n"
+PY_0P_UTF8 = b" -V:3.14[-64] *   C:\\Tools\\caf\xc3\xa9\\python.exe\n"
+CAFE_LINE = " -V:3.14[-64] *   " + CAFE + "\n"
 
 
 class FakeProbe:
@@ -93,6 +105,23 @@ class FakeProbe:
         return self._names
 
 
+class ByteProbe(FakeProbe):
+    """FakeProbe whose `py -0p` and `where.exe` answers are the bytes the tools print (raw: {tuple(argv): bytes}): they
+    go through the real Probe.run_stdout, which decodes them in `pages`, what windows_code_pages() returns."""
+
+    def __init__(self, raw, pages=(850, 1252), **answers):
+        super().__init__({}, **answers)
+        self.raw, self.pages = dict(raw), pages
+
+    def run_stdout(self, argv):
+        done = chp.subprocess.CompletedProcess(argv, 0, self.raw[tuple(argv)])
+        with mock.patch.object(chp.subprocess, "run", return_value=done):
+            return chp.Probe.run_stdout(self, argv)
+
+    def code_pages(self):
+        return self.pages
+
+
 class FakeWinreg:
     """winreg over a dict tree: a key is a dict of subkeys, with its values under "=" and an OSError standing for a key
     that exists but cannot be opened; a value may be an OSError too."""
@@ -131,10 +160,13 @@ class FakeWinreg:
         return value, 1
 
 
-def laptop(py_0p=PY_0P, where=WHERE, regs=(REG_314,), extra_versions=None, py_0p_exit=0, where_exit=0):
+def laptop(py_0p=PY_0P, where=WHERE, regs=(REG_314,), extra_versions=None, py_0p_exit=0, where_exit=0, raw=None,
+           pages=(850, 1252)):
     versions = {p: "Python 3.14.4\n" for p in where.split()}
     versions[CORE] = "Python 3.14.4\n"
     versions.update(extra_versions or {})
+    if raw is not None:  # the bytes `py -0p` and `where.exe` print, decoded in `pages`; `where` is then their text
+        return ByteProbe(raw, pages, versions=versions, registrations=regs)
     return FakeProbe({("py", "-0p"): (py_0p_exit, py_0p), ("where.exe", "python", "python3", "py"): (where_exit, where)},
                      versions, regs)
 
@@ -303,6 +335,54 @@ class TestWindows(unittest.TestCase):
         self.assertIn("OK    where.exe: ~\\gone\\python3.exe: Python 3.14.4", lines)
         self.assertFalse([line for line in lines if "~1" in line or "ALICE" in line.upper()])
 
+    # Only when os.name is "nt" does the check decode the bytes in a code page, whatever host the tests run on.
+    @mock.patch.object(chp.os, "name", "nt")
+    def test_where_exe_bytes_in_the_console_code_page_decode_to_the_path_and_pass(self):
+        # The console output code page is 850: where.exe prints `é` as byte 0x82, which is not UTF-8.
+        probe = laptop(raw={WHERE_ARGV: WHERE_850, PY_0P_ARGV: PY_0P.encode()}, where=CAFE + "\n")
+        self.assertEqual(probe.run_stdout(WHERE_ARGV), (0, CAFE + "\n"))
+        code, lines = run(probe, "win32")
+        self.assertEqual((code, lines[-1]), (0, "RESULT: PASS"))
+        self.assertIn("OK    where.exe: C:\\Tools\\café\\python.exe: Python 3.14.4", lines)
+        self.assertFalse([line for line in lines if "\ufffd" in line])
+
+    @mock.patch.object(chp.os, "name", "nt")
+    def test_where_exe_bytes_in_the_ansi_code_page_without_a_console_decode_to_the_path_and_pass(self):
+        # Without a console the console output code page is 0: where.exe prints in the ANSI code page, 0xe9 for `é`.
+        probe = laptop(raw={WHERE_ARGV: WHERE_1252, PY_0P_ARGV: PY_0P.encode()}, pages=(0, 1252), where=CAFE + "\n")
+        self.assertEqual(probe.run_stdout(WHERE_ARGV), (0, CAFE + "\n"))
+        code, lines = run(probe, "win32")
+        self.assertEqual((code, lines[-1]), (0, "RESULT: PASS"))
+        self.assertIn("OK    where.exe: C:\\Tools\\café\\python.exe: Python 3.14.4", lines)
+
+    @mock.patch.object(chp.os, "name", "nt")
+    def test_py_0p_bytes_in_the_ansi_code_page_decode_to_the_path_and_are_a_registration(self):
+        # py prints in the ANSI code page 1252, 0xe9 for `é`, whatever the console output code page, 437 here.
+        probe = laptop(raw={PY_0P_ARGV: PY_0P_1252, WHERE_ARGV: WHERE.encode()}, pages=(437, 1252),
+                       extra_versions={CAFE: "Python 3.14.4\n"})
+        self.assertEqual(probe.run_stdout(PY_0P_ARGV), (0, CAFE_LINE))
+        code, lines = run(probe, "win32")
+        self.assertIn("OK    py -0p -V:3.14[-64]: C:\\Tools\\café\\python.exe: Python 3.14.4", lines)
+        self.assertFalse([line for line in lines if line.startswith("FAIL")])
+        self.assertEqual((code, lines[-1]), (0, "RESULT: PASS"))
+
+    @mock.patch.object(chp.os, "name", "nt")
+    def test_py_0p_bytes_in_utf_8_decode_to_the_path_and_are_a_registration(self):
+        probe = laptop(raw={PY_0P_ARGV: PY_0P_UTF8, WHERE_ARGV: WHERE.encode()},
+                       extra_versions={CAFE: "Python 3.14.4\n"})
+        self.assertEqual(probe.run_stdout(PY_0P_ARGV), (0, CAFE_LINE))
+        code, lines = run(probe, "win32")
+        self.assertIn("OK    py -0p -V:3.14[-64]: C:\\Tools\\café\\python.exe: Python 3.14.4", lines)
+        self.assertEqual((code, lines[-1]), (0, "RESULT: PASS"))
+
+    @mock.patch.object(chp.os, "name", "nt")
+    def test_where_exe_bytes_in_utf_8_with_console_code_page_65001_decode_to_the_path_and_pass(self):
+        probe = laptop(raw={WHERE_ARGV: WHERE_UTF8, PY_0P_ARGV: PY_0P.encode()}, pages=(65001, 1252), where=CAFE + "\n")
+        self.assertEqual(probe.run_stdout(WHERE_ARGV), (0, CAFE + "\n"))
+        code, lines = run(probe, "win32")
+        self.assertEqual((code, lines[-1]), (0, "RESULT: PASS"))
+        self.assertIn("OK    where.exe: C:\\Tools\\café\\python.exe: Python 3.14.4", lines)
+
 
 class TestProbe(unittest.TestCase):
     def test_exists_is_false_only_for_a_missing_path_and_realpath_is_strict(self):
@@ -422,6 +502,17 @@ class TestLinux(unittest.TestCase):
         code, lines = run(self.probe(which, versions, links, which_exit=-9), "linux")
         self.assertEqual((code, lines[-1]), (1, "RESULT: FAIL"))
         self.assertIn("FAIL  which -a: killed by signal 9, not 0 (found) or 1 (some not found)", lines)
+
+    def test_a_which_a_answer_in_utf_8_bytes_is_decoded_to_the_path(self):
+        cafe = "/opt/outils/café/bin/python3"
+        links = {"/usr/bin/python3": "/usr/bin/python3.14", "/usr/bin/python3.14": "/usr/bin/python3.14"}
+        which = b"/usr/bin/python3\n/opt/outils/caf\xc3\xa9/bin/python3\n"
+        probe = ByteProbe({("which", "-a", "python", "python3"): which},
+                          versions={"/usr/bin/python3": "Python 3.14.4\n", cafe: "Python 3.14.4\n"}, links=links)
+        with mock.patch.object(chp.os, "name", "posix"):
+            code, lines = run(probe, "linux")
+        self.assertIn(f"OK    which -a: {cafe}: Python 3.14.4", lines)
+        self.assertEqual((code, lines[-1]), (0, "RESULT: PASS"))
 
 
 if __name__ == "__main__":
