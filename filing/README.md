@@ -186,7 +186,8 @@ python -m filing validate %ProgramData%\VITechnologies\ecosystem\sbom\inventory.
   untracked `.gitignore` that also ignores itself (for example `installer\build\.gitignore` holding `*`). And the code imported from
   the checkout runs before any check. Build only from a fresh clone that no one else can write to. The other build inputs are the
   host's Python and git, and the pinned NSIS toolchain on Windows; on any other host, the pinned zip is checked but the host's
-  `makensis` compiles, so that `makensis` is an input too. Unlike the Runner and concentrator kits, it has no `--repo` option.
+  `makensis` compiles, so that `makensis` is an input too. The filing kit and the concentrator kit (since ecosystem#122) have no
+  `--repo` option.
 - `python -m filing detect` prints the VIPM and LabVIEW detection. It installs and writes nothing.
 - `python -m filing validate` checks a `filing.json` or an inventory: exit 0 when it is valid, 1 with each fault, and 2 when the file
   cannot be read or parsed (one nested too deeply included).
