@@ -1344,7 +1344,7 @@ class Inventory(unittest.TestCase):
     def test_values_that_begin_another_do_not_add_memory_for_each_place_they_are_found(self):
         """#173: such a value adds only the places where it ends, so the peak does not grow with how many there are. A span for each
         value and each place took 4 times the memory of one value with 16 nested values on 20 kB of A (1,833 MB against 330 MB on
-        1 MB), and building every end before the set took 1.6 times (#178). The peak is measured from where this test starts it, and
+        1 MB), and building every end before the set took about twice (#178). The peak is measured from where this test starts it, and
         a trace that was already on, as under python -X tracemalloc, is left on (#178)."""
         peaks, tracing = [], tracemalloc.is_tracing()
         for values in (["AAAA"], ["A" * k for k in range(4, 20)]):
