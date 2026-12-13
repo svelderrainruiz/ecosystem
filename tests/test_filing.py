@@ -739,13 +739,16 @@ class LabviewDetection(unittest.TestCase):
 
     def test_without_vi_server_tcp_ip_on_the_probe_port_the_cli_is_never_called(self):
         # ecosystem#187: then every RunVI fails with -350000, which looks like a slow start (ecosystem#183) but is a setting.
+        # ecosystem#189: a ":" key line and a value with % are off and not unreadable, which pins delimiters=("=",) and
+        # interpolation=None; with strict=False the last of a repeated key wins.
         off = (b"", b"[LabVIEW]\r\n", b"[LabVIEW]\r\nserver.tcp.port=3363\r\n", b"[LabVIEW]\r\nserver.tcp.enabled=False\r\n",
                b"[LabVIEW]\r\nserver.tcp.enabled=\r\n", b"[LabVIEW]\r\nserver.tcp.enabled\r\n", b'[LabVIEW]\r\nserver.tcp.enabled="True"\r\n',
                b"[LabVIEW]\r\nserver.tcp.enabled=True1\r\n", b"[LabVIEW]\r\n;server.tcp.enabled=True\r\n",
-               b"[Other]\r\nserver.tcp.enabled=True\r\n")
+               b"[Other]\r\nserver.tcp.enabled=True\r\n", b"[LabVIEW]\r\nserver.tcp.enabled:True\r\n",
+               b"[LabVIEW]\r\nserver.tcp.enabled=Tr%ue\r\n", b"[LabVIEW]\r\nserver.tcp.enabled=True\r\nserver.tcp.enabled=False\r\n")
         cases = [("vi-server-tcp-off", ini) for ini in off]
         cases += [("vi-server-port-mismatch", LV_INI + b"server.tcp.port=" + port + b"\r\n")
-                  for port in (b"3364", b"", b"+3363", b"3363.0", b"3_363", b"port", b"9" * 5000)]
+                  for port in (b"3364", b"", b"+3363", b"3363.0", b"3_363", b"port", b"9" * 5000, b"33%63")]
         cases += [("labview-ini-unreadable", ini) for ini in (FileNotFoundError(), PermissionError(), IsADirectoryError(),
                                                               b"server.tcp.enabled=True\r\n" + LV_INI,
                                                               LV_INI + b";" * (detect.LABVIEW_INI_MAX_BYTES + 1 - len(LV_INI)))]
@@ -757,8 +760,13 @@ class LabviewDetection(unittest.TestCase):
         self.assertEqual((p["reason"], run.calls), ("vi-server-port-mismatch", []))
 
     def test_vi_server_tcp_ip_on_the_probe_port_runs_the_probe(self):
+        # ecosystem#189: each line is stripped before parsing, so an indented key is a key and an indented line after it is not
+        # a continuation of the key; the last of a repeated key wins.
         ons = (LV_INI, b"[LabVIEW]\r\nserver.tcp.enabled=true\r\n", b"[LabVIEW]\r\nserver.tcp.enabled = TRUE \r\n",
-               b"[LabVIEW]\nServer.TCP.Enabled=\ttRuE\t\n")
+               b"[LabVIEW]\nServer.TCP.Enabled=\ttRuE\t\n", b"[LabVIEW]\r\n  server.tcp.enabled=True\r\n",
+               b"[LabVIEW]\r\n\tserver.tcp.enabled = True \r\n", b"[LabVIEW]\r\nserver.tcp.enabled=True\r\n  x=1\r\n",
+               b"[LabVIEW]\r\n  server.tcp.enabled=True\r\n  server.tcp.port=3363\r\n",
+               b"[LabVIEW]\r\nserver.tcp.enabled=False\r\nserver.tcp.enabled=True\r\n")
         ports = (b"", b"server.tcp.port=3363\r\n", b"server.tcp.port= 3363 \r\n", b"server.tcp.port=03363\r\n")
         inis = [on + port for on in ons for port in ports]
         # A UTF-8 BOM, other sections and keys, and a path in the system code page; a file of exactly 1 MiB is still read.

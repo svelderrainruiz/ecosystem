@@ -335,7 +335,9 @@ def vi_server_problem(read_head, exe, port):
     """Why LabVIEW's VI Server cannot answer the probe on port, from LabVIEW.ini beside exe, or None (ecosystem#187). The CLI reaches
     LabVIEW only through VI Server TCP/IP, and when that is off every call fails with -350000, which looks like a slow start
     (ecosystem#183) but is a setting. The INI's [LabVIEW] section must set server.tcp.enabled to True (in any case, spaces around
-    it ignored), and server.tcp.port, 3363 when absent, must be port: otherwise vi-server-tcp-off or vi-server-port-mismatch. An
+    it ignored), and server.tcp.port, 3363 when absent, must be port: otherwise vi-server-tcp-off or vi-server-port-mismatch. Each
+    line is stripped before it is parsed, so an indented key is a key and an indented line after it is not read as part of the
+    line before; a key that is repeated keeps its last value. An
     INI that is missing, unreadable, larger than 1 MiB or not an INI is labview-ini-unreadable. The kit only reads the file: it is
     LabVIEW's own configuration, outside the kit's footprint, and the kit never edits it."""
     try:
@@ -347,7 +349,8 @@ def vi_server_problem(read_head, exe, port):
     # LabVIEW writes its INI in the system code page: Latin-1 reads every byte, and the two keys and their values are ASCII.
     ini = configparser.ConfigParser(delimiters=("=",), interpolation=None, strict=False, allow_no_value=True)
     try:
-        ini.read_string(data.removeprefix(codecs.BOM_UTF8).decode("latin-1"))
+        text = "\n".join(line.strip() for line in data.removeprefix(codecs.BOM_UTF8).decode("latin-1").splitlines())
+        ini.read_string(text)
     except configparser.Error:
         return "labview-ini-unreadable"
     section = ini["LabVIEW"] if ini.has_section("LabVIEW") else {}
