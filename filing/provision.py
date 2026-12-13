@@ -317,6 +317,8 @@ class Machine:
     # The image paths of the running processes, or None: the probe closes only a LabVIEW its call started (ecosystem#183).
     processes: object = detect.running_images
     sleep: object = time.sleep
+    # Measures the probe's timeoutSeconds across its call and its one retry after -350000 (ecosystem#183).
+    clock: object = time.monotonic
     trust: object = acl.trust_problem
     secure: object = acl.secure_dir
     remove_tree: object = remove_tree_nofollow
@@ -605,7 +607,7 @@ def detect_all(m, pins, env):
     labview, exe, _ = detect.detect_labview(m.registry, pins["labview"], m.exists)
     cli = detect.find_labview_cli(m.folders, m.exists)
     labview["probe"] = detect.probe_labview(m.run, env, exe, cli, pins["labview"]["probe"], m.kit, m.exists, m.verify, m.read_head,
-                                            m.processes, m.sleep)
+                                            m.processes, m.sleep, m.clock)
     return vipm, labview
 
 

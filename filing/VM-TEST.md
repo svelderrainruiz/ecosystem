@@ -86,5 +86,5 @@ and Node installs and the clones.
 5. Start a capture in LBA and check that LBA merges the inventory into its own `machine.cdx.json` (labview-benchmark-actor#247).
    That check belongs to LBA: the kit does not write that file.
 6. Report in ecosystem#106: the kit's SHA256SUMS line, the exit codes of both runs, `capabilities`, the probe's state, reason,
-   `labviewWasRunning` and `labviewClose`, and the number of components per subject. Do not report the paths, the user name or
+   `labviewWasRunning`, `labviewClose` and `retry`, and the number of components per subject. Do not report the paths, the user name or
    the program list.
