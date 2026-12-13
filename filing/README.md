@@ -65,6 +65,14 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
      running before the call, so it is the user's and stays open); `not-running` (nothing to close); `process-list-failed`
      (without the list before or after the call, the kit cannot tell the user's LabVIEW from the probe's, so it closes nothing);
      or `not-run` (the CLI was not called). The close changes neither the probe's state nor `prerequisitesMet`.
+     On a cold start the CLI waits for LabVIEW for `AfterLaunchOpenAppReferenceTimeoutInSecond` seconds (NI's default is 60) and
+     then fails with error -350000, while LabVIEW keeps starting (ecosystem#183). So when the call fails with -350000 in its
+     output, the kit makes the same call exactly once more, with what is left of `labview.probe.timeoutSeconds` (300), which
+     bounds both calls together; the second call's outcome is the probe's. `retry` records `retried`, `no-time-left` (nothing
+     was left), `not-needed` (the first call did not fail that way) or `not-run` (the CLI was not called). On a PC whose LabVIEW
+     needs longer to start, the operator raises `AfterLaunchOpenAppReferenceTimeoutInSecond` in `LabVIEWCLI.ini`, beside
+     `LabVIEWCLI.exe`. The installed file may have more than one `[LabVIEWCLI]` section, so set it in each. The kit never edits
+     `LabVIEWCLI.ini`, which is NI's configuration.
    - **Runtimes and tools.** The kit also detects Node (24 or later), Python (PEP 514 registry), Git and the system-wide VS Code.
 2. **Install what is missing.** NI products are never installed: they are only detected.
    - **VS Code.** The kit installs VS Code with its system installer, run silently.
@@ -103,7 +111,7 @@ The kit runs elevated (HKLM, all users) and does these steps in order:
 
 | File | Content |
 |------|---------|
-| `receipts\detection.json` | Schema `ecosystem-filing-detection@1`. Holds the VIPM edition and activation, the LabVIEW installs, the probe (with `labviewWasRunning` and `labviewClose`, see above), the Node, Python, Git and VS Code versions, the extension (always `skipped`, see above), `filingJson` (`current`, or `not-written` with reason `no-plugins-copy-ready`), each step's final state (`ready`, `failed` or `skipped`, never whether this run installed it, so the rerun is identical), and `capabilities`, with `prerequisitesMet` and `refusalReasons` (`vipm-absent`, `vipm-not-pro`, `labview-absent`, `labview-activation-not-proven`). It holds no serial, installation id, user name, path or time stamp. |
+| `receipts\detection.json` | Schema `ecosystem-filing-detection@1`. Holds the VIPM edition and activation, the LabVIEW installs, the probe (with `labviewWasRunning`, `labviewClose` and `retry`, see above), the Node, Python, Git and VS Code versions, the extension (always `skipped`, see above), `filingJson` (`current`, or `not-written` with reason `no-plugins-copy-ready`), each step's final state (`ready`, `failed` or `skipped`, never whether this run installed it, so the rerun is identical), and `capabilities`, with `prerequisitesMet` and `refusalReasons` (`vipm-absent`, `vipm-not-pro`, `labview-absent`, `labview-activation-not-proven`). It holds no serial, installation id, user name, path or time stamp. |
 | `filing.json` | `{ "schema": "ecosystem-filing@1", "pluginsCopies": ["<abs path>", ...], "labview": "2026 Q3 64-bit" }`. It lists only the copies that are ready at their pinned commit, and never an empty list (LBA rejects one): when no copy is ready, the kit neither writes nor replaces `filing.json`, leaves an existing one as it is, records why in the receipt and exits 3. |
 | `sbom\inventory.cdx.json` | CycloneDX 1.5. Subject 2: the plugins copies at their commits (purl and VCS reference). Subject 3: the installed programs of the machine's uninstall registry (name, version and publisher only). Subject 4: this kit (name, version and the sha256 of the exe that ran: the helper reads the file at the kit's path while the kit runs, and the kit, like every NSIS installer, holds that file open from before its first instruction until it exits without letting it be deleted, so no other process can rename, replace or delete it in between). It has no time stamp and a serial number derived from its content. |
 

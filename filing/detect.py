@@ -36,6 +36,8 @@ LABVIEW_INI_MAX_BYTES = 1 << 20
 # LabVIEW it closed has gone (ecosystem#183).
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 CLOSE_CHECK_SECONDS = 1
+# The LabVIEW CLI's error when it could not connect to LabVIEW in time, as a whole number: not -3500001, 350000 or -350000.5.
+CLI_NOT_CONNECTED = re.compile(r"(?<![\w.])-350000(?!\w|\.\d)")
 # KNOWNFOLDERIDs of the machine folders the elevated helper runs programs from or writes below (ProgramFiles is FOLDERID_ProgramFilesX64).
 KNOWN_FOLDERS = {"System": "1AC14E77-02E7-4E5D-B744-2EB1AE5198B7", "ProgramFiles": "6D809377-6AF0-444B-8957-A3773F02200E",
                  "ProgramFilesX86": "7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E", "ProgramData": "62AB5D82-FDC1-4DC3-A9DD-070D1D495D97"}
@@ -391,7 +393,14 @@ def close_started_labview(run, env, exe, cli, probe, was_running, processes, sle
     return "still-running" if r.ok else "close-failed"
 
 
-def probe_labview(run, env, exe, cli, probe, kit, exists, verify, read_head, processes, sleep):
+def cli_not_connected(result):
+    """Whether a CLI call failed with error -350000 in its output: the CLI could not connect to LabVIEW in time (ecosystem#183). On
+    a cold start it gives up after AfterLaunchOpenAppReferenceTimeoutInSecond (NI's default is 60 s) while LabVIEW keeps starting,
+    so a second call finds it."""
+    return not result.ok and bool(CLI_NOT_CONNECTED.search(f"{result.stdout}\n{result.stderr}"))
+
+
+def probe_labview(run, env, exe, cli, probe, kit, exists, verify, read_head, processes, sleep, clock):
     """The known-answer probe: LabVIEWCLI RunVI adds 20 and 22 and must print 42 and exit 0. The VI is the kit's own
     (probe\\activation-probe.vi in the installed filing package, ecosystem#181): no LabVIEW or LabVIEW CLI on Windows ships one. It
     runs only when it still has its pinned size and sha256 (verify is provision.download_problem); otherwise the probe is not run,
@@ -400,9 +409,14 @@ def probe_labview(run, env, exe, cli, probe, kit, exists, verify, read_head, pro
     vi-server-tcp-off, vi-server-port-mismatch or labview-ini-unreadable. Just before the call the kit reads the process list
     (processes, running_images) and records whether the target LabVIEW.exe, matched by its full path, is running (labviewWasRunning,
     None without the list); after the call, whatever its outcome, close_started_labview closes it only when the call started it
-    (labviewClose, not-run when the CLI was not called). The close changes neither the state nor the reason."""
+    (labviewClose, not-run when the CLI was not called). The close changes neither the state nor the reason.
+
+    A call that fails with -350000 in its output (cli_not_connected) is made exactly once more, with what is left of
+    timeoutSeconds, which bounds both calls together (clock is time.monotonic): retry records retried, no-time-left when nothing is
+    left, not-needed when the first call did not fail that way, and not-run when the CLI was not called. The second call's outcome
+    is the probe's; a CLI that has gone missing by then leaves the first call's."""
     out = {"state": "not-run", "reason": None, "exitCode": None, "inputs": list(probe["inputs"]), "expected": probe["expected"],
-           "labviewWasRunning": None, "labviewClose": "not-run"}
+           "labviewWasRunning": None, "labviewClose": "not-run", "retry": "not-run"}
     if not exe:
         out["reason"] = "labview-absent"
         return out
@@ -422,10 +436,20 @@ def probe_labview(run, env, exe, cli, probe, kit, exists, verify, read_head, pro
             *(str(i) for i in probe["inputs"])]
     before = processes()
     out["labviewWasRunning"] = None if before is None else image_key(exe) in {image_key(i) for i in before}
-    r = run(argv, probe["timeoutSeconds"], env=env)
+    budget, start = probe["timeoutSeconds"], clock()
+    r = run(argv, budget, env=env)
     if r.missing:
         out["reason"] = "labviewcli-missing"
         return out
+    out["retry"] = "not-needed"
+    if cli_not_connected(r):
+        left = budget - (clock() - start)
+        if left > 0:
+            out["retry"] = "retried"
+            again = run(argv, left, env=env)
+            r = r if again.missing else again
+        else:
+            out["retry"] = "no-time-left"
     out["exitCode"] = r.exit_code
     if r.timed_out:
         out.update(state="failed", reason="timeout")

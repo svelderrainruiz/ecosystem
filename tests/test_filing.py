@@ -45,6 +45,8 @@ LV_INI = b"[LabVIEW]\r\nserver.tcp.enabled=True\r\n"
 LV_EXE = LV_DIR + "LabVIEW.exe"
 LV_2025 = "C:\\Program Files\\National Instruments\\LabVIEW 2025\\LabVIEW.exe"
 CLOSE = [CLI, "-OperationName", "CloseLabVIEW", "-LabVIEWPath", LV_EXE, "-PortNumber", "3363"]
+# The LabVIEW CLI's answer when it could not connect to LabVIEW in time (ecosystem#183).
+NOT_CONNECTED = Result(exit_code=1, stdout="Error code : -350000\nError message : No connection established with application.\n")
 VIPM = "C:\\Program Files\\JKI\\VI Package Manager\\support\\vipm.exe"
 CODE_DIR = "C:\\Program Files\\Microsoft VS Code\\"
 CODE = CODE_DIR + "bin\\code.cmd"
@@ -666,11 +668,14 @@ class LabviewDetection(unittest.TestCase):
             self.assertFalse(self.detect(reg)[0]["present"])
 
     def probe(self, result, exe_=LV_EXE, cli_=CLI, files=(VI,), problem=None, ini=LV_INI, port=None, images=((),), close=ok(),
-              close_timeout=None):
-        """ini is LabVIEW.ini's bytes, or the OSError reading it raises; port, when given, replaces the pinned probe port. images are
-        the process lists the probe reads in turn (None: Windows did not list them), the last one repeated; close answers
-        CloseLabVIEW, and close_timeout, when given, replaces the pinned closeTimeoutSeconds."""
-        run, checked, self.read = Runner([(has("CloseLabVIEW"), close), (exe(CLI), result)]), [], []
+              close_timeout=None, clock=(0,)):
+        """result answers RunVI, or a list answers its calls in turn, the last one repeated. ini is LabVIEW.ini's bytes, or the
+        OSError reading it raises; port, when given, replaces the pinned probe port. images are the process lists the probe reads in
+        turn (None: Windows did not list them), the last one repeated; close answers CloseLabVIEW, and close_timeout, when given,
+        replaces the pinned closeTimeoutSeconds. clock is the times the probe's clock reads in turn, the last one repeated."""
+        answers, times = list(result) if isinstance(result, list) else [result], list(clock)
+        nxt = lambda items: items.pop(0) if len(items) > 1 else items[0]
+        run, checked, self.read = Runner([(has("CloseLabVIEW"), close), (exe(CLI), lambda argv: nxt(answers))]), [], []
         verify = lambda path, pin: checked.append((path, pin)) or problem
         self.lists, self.slept = [], []
 
@@ -687,7 +692,7 @@ class LabviewDetection(unittest.TestCase):
         pin = dict(PINS["labview"]["probe"], portNumber=port) if port else PINS["labview"]["probe"]
         pin = dict(pin, closeTimeoutSeconds=close_timeout) if close_timeout else pin
         p = detect.probe_labview(run, {}, exe_, cli_, pin, KIT, set(files).__contains__, verify, read_head, processes,
-                                 self.slept.append)
+                                 self.slept.append, lambda: nxt(times))
         self.checked = checked
         return p, run
 
@@ -836,6 +841,52 @@ class LabviewDetection(unittest.TestCase):
         p, run = self.probe(Result(missing=True), images=([], [LV_EXE]))
         self.assertEqual((p["state"], p["reason"], p["labviewWasRunning"], p["labviewClose"], len(run.calls), len(self.lists)),
                          ("not-run", "labviewcli-missing", False, "not-run", 1, 1))
+
+    def test_a_call_that_fails_with_minus_350000_is_made_once_more_with_the_time_left(self):
+        # ecosystem#183: on a cold start the CLI gives up after about 60 s while LabVIEW keeps starting, so a second call finds it.
+        budget = PINS["labview"]["probe"]["timeoutSeconds"]
+        for first in (NOT_CONNECTED, Result(exit_code=1, stderr="Error -350000 occurred."), Result(exit_code=-350000, stdout="-350000")):
+            p, run = self.probe([first, ok("42")], clock=(10, 70), images=([], [LV_EXE], []))
+            self.assertEqual((p["state"], p["reason"], p["exitCode"], p["retry"], p["labviewClose"]),
+                             ("passed", None, 0, "retried", "closed"), first)
+            argv = run.calls[0][0]
+            # The same call again, bounded by what is left of timeoutSeconds; the close comes after both.
+            self.assertEqual([c[:2] for c in run.calls], [(argv, budget), (argv, budget - 60), (CLOSE, 60)])
+        # The retry's outcome is the probe's.
+        for second, reason, code in ((Result(timed_out=True), "timeout", None), (Result(exit_code=2), "exit-code", 2),
+                                     (ok("41"), "wrong-answer", 0)):
+            p, _ = self.probe([NOT_CONNECTED, second])
+            self.assertEqual((p["state"], p["reason"], p["exitCode"], p["retry"]), ("failed", reason, code, "retried"))
+        # A CLI that has gone missing by the retry leaves the first call's outcome.
+        p, run = self.probe([NOT_CONNECTED, Result(missing=True)])
+        self.assertEqual((p["state"], p["reason"], p["exitCode"], p["retry"], len(run.calls)), ("failed", "exit-code", 1, "retried", 2))
+
+    def test_the_probe_retries_at_most_once(self):
+        p, run = self.probe([NOT_CONNECTED, NOT_CONNECTED, ok("42")])
+        self.assertEqual((p["state"], p["reason"], p["exitCode"], p["retry"]), ("failed", "exit-code", 1, "retried"))
+        self.assertEqual(len([c for c in run.calls if "RunVI" in c[0]]), 2)
+
+    def test_both_calls_together_stay_within_timeout_seconds(self):
+        budget = PINS["labview"]["probe"]["timeoutSeconds"]
+        for times in ((0, budget), (0, budget + 1), (5, budget + 5)):
+            p, run = self.probe([NOT_CONNECTED, ok("42")], clock=times)
+            self.assertEqual((p["state"], p["reason"], p["retry"], len(run.calls)), ("failed", "exit-code", "no-time-left", 1), times)
+        # A call that timed out has spent the budget, whatever its output says.
+        p, run = self.probe([Result(timed_out=True, stdout="Error code : -350000"), ok("42")], clock=(0, budget))
+        self.assertEqual((p["state"], p["reason"], p["retry"], len(run.calls)), ("failed", "timeout", "no-time-left", 1))
+        p, run = self.probe([NOT_CONNECTED, ok("42")], clock=(100, budget + 99.5))
+        self.assertEqual((p["state"], p["retry"], run.calls[1][1]), ("passed", "retried", 0.5))
+
+    def test_only_a_failed_call_with_minus_350000_is_retried(self):
+        for result in (Result(exit_code=1), Result(exit_code=1, stdout="Error code : -3500001"), Result(exit_code=1, stdout="350000"),
+                       Result(exit_code=1, stdout="-350000.5"), Result(exit_code=1, stdout="x-350000"), ok("-350000\n42"),
+                       ok("41 -350000")):
+            p, run = self.probe([result, ok("42")])
+            self.assertEqual((p["retry"], len(run.calls)), ("not-needed", 1), result)
+        self.assertEqual(self.probe(ok("42"))[0]["retry"], "not-needed")
+        for kw in ({"exe_": None}, {"cli_": None}, {"files": ()}, {"ini": b""}):
+            self.assertEqual(self.probe(NOT_CONNECTED, **kw)[0]["retry"], "not-run", kw)
+        self.assertEqual(self.probe(Result(missing=True))[0]["retry"], "not-run")
 
     def test_the_process_list_names_every_process_the_kit_can_open_and_closes_each_handle_once(self):
         """running_images with a fake kernel32, on any OS. A process OpenProcess refuses (the Idle process, pid 0) or
@@ -1506,6 +1557,17 @@ class Setup(unittest.TestCase):
         p = w.read("receipts/detection.json")["labview"]["probe"]
         self.assertEqual((p["state"], p["labviewWasRunning"], p["labviewClose"]), ("passed", True, "not-started-by-probe"))
         self.assertFalse([c for c in w.run.calls if "CloseLabVIEW" in c[0]])
+
+    def test_a_probe_that_finds_labview_on_its_retry_proves_the_activation(self):
+        answers = [NOT_CONNECTED, ok("42")]
+        w = World(self, probe=lambda argv: answers.pop(0))
+        w.images = [[], [LV_EXE], []]
+        self.assertEqual(w.setup()[0], 0)
+        receipt = w.read("receipts/detection.json")
+        caps, p = receipt["capabilities"], receipt["labview"]["probe"]
+        self.assertEqual((caps["prerequisitesMet"], caps["labviewActivation"]), (True, True))
+        self.assertEqual((p["state"], p["retry"], p["labviewWasRunning"], p["labviewClose"]), ("passed", "retried", False, "closed"))
+        self.assertEqual(len([c for c in w.run.calls if "RunVI" in c[0]]), 2)
 
     def test_missing_vscode_and_node_are_installed_from_their_pins(self):
         reg = registry({(64, detect.VSCODE_SYSTEM_KEY): None, (64, detect.NODE_KEY): None})
