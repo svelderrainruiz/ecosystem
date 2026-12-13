@@ -1,10 +1,10 @@
 """The filing setup itself (ecosystem#106): detect, install what is missing, clone the plugins copies, then write the detection receipt,
 filing.json and the machine inventory SBOM under %ProgramData%\\VITechnologies\\ecosystem.
 
-The kit installs VS Code (system installer), Node 24+ (MSI, all users) and the IE and AF plugins copies at their pinned commits;
-Python is bootstrapped by the NSIS kit before this helper runs. Each installer is downloaded into a new folder of its own in the
-admin-only downloads folder under ProgramData, checked against its pin again just before it runs and deleted with its folder
-afterwards (ecosystem#112). NI products are only
+The kit installs VS Code (system installer), Node 24+ (MSI, all users), Git for Windows when no Git is found in a machine location
+(ecosystem#108) and the IE and AF plugins copies at their pinned commits; Python is bootstrapped by the NSIS kit before this helper
+runs. Each installer is downloaded into a new folder of its own in the admin-only downloads folder under ProgramData, checked against
+its pin again just before it runs and deleted with its folder afterwards (ecosystem#112). NI products are only
 detected. The LBA extension is neither installed
 nor checked: VS Code extensions are per user, and this helper runs elevated (it would land in the administrator's profile).
 Without VIPM Pro, without LabVIEW or without a passing probe, the receipt says so and the kit still writes all three files. LBA after
@@ -46,6 +46,8 @@ FETCH_ATTEMPTS = 3
 FETCH_DEADLINE = 1800
 READ_TIMEOUT = 120
 VSCODE_ARGS = ("/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES", "/MERGETASKS=!runcode")
+# Inno Setup, run elevated: Git for Windows installs for all users into Program Files, the only place find_git looks.
+GIT_ARGS = ("/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES", "/NOCANCEL", "/SP-")
 EXIT_OK, EXIT_USAGE, EXIT_STEP_FAILED = 0, 2, 3
 
 
@@ -367,6 +369,7 @@ PINS_SCHEMA = {
     "python": {"version": "a string", "registryTag": "a string", **_DOWNLOAD},
     "node": {"minimumMajor": "a positive integer", **_DOWNLOAD},
     "vscode": _DOWNLOAD,
+    "git": {"version": "a string", **_DOWNLOAD},
     "extension": {"id": "a string", "source": "a string"},
     "pluginsCopies": [{"name": "a string", "url": "a string", "commit": "a string"}],
 }
@@ -462,6 +465,18 @@ def ensure_node(m, pins, downloads, env):
     if step["state"] == "installed" and not found["meetsMinimum"]:
         step = {"state": "failed", "reason": "not-detected-after-install"}
     return step, found
+
+
+def ensure_git(m, pins, downloads, env):
+    """Git from a machine location as it is (a Git that is found is never replaced), or the pinned Git for Windows installed for all
+    users (ecosystem#108)."""
+    if detect.find_git(m.folders, m.exists):
+        return {"state": "present"}
+    pin = pins["git"]
+    step = _download_and_run(m, pin, downloads, pin["url"].rsplit("/", 1)[-1], lambda p: [p, *GIT_ARGS], env)
+    if step["state"] == "installed" and not detect.find_git(m.folders, m.exists):
+        step = {"state": "failed", "reason": "not-found-after-install"}
+    return step
 
 
 def extension_receipt(pins):
@@ -656,6 +671,7 @@ def setup(m, pins, program_data, kit_version=__version__, kit_exe=None, log=prin
     extension = extension_receipt(pins)
     steps["extension"] = {"state": "skipped", "reason": EXTENSION_SKIPPED}
     python = detect.detect_python(m.run, env, m.registry, pins["python"], m.exists)
+    steps["git"] = ensure_git(m, pins, downloads, env)
     git_exe = detect.find_git(m.folders, m.exists)
     genv = git_env(env)
     git = detect.detect_git(m.run, genv, git_exe)
@@ -673,7 +689,7 @@ def setup(m, pins, program_data, kit_version=__version__, kit_exe=None, log=prin
         log(f"plugins copy {copy['name']}: {state['state']}{' (' + state['reason'] + ')' if state.get('reason') else ''}")
     steps["pluginsCopies"] = {"state": "ready"} if len(ready) == len(copies) else \
         {"state": "failed", "reason": "copies-not-ready" if git["present"] else "git-missing"}
-    for name in ("vscode", "node", "extension"):
+    for name in ("vscode", "node", "git", "extension"):
         log(f"{name}: {steps[name]['state']}{' (' + steps[name]['reason'] + ')' if steps[name].get('reason') else ''}")
 
     redact = sbom.Redactor.for_machine(m.registry, m.environ, m.account_name)

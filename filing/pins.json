@@ -1,6 +1,6 @@
 {
   "schema": "ecosystem-filing-pins@1",
-  "note": "Pinned inputs of the filing setup kit (ecosystem#106). Every download is checked against its size and sha256 before it runs; NI products are never installed, only detected. Hashes: python.org's release-file API, nodejs.org's SHASUMS256.txt and the VS Code update API, read on 2026-12-10.",
+  "note": "Pinned inputs of the filing setup kit (ecosystem#106). Every download is checked against its size and sha256 before it runs; NI products are never installed, only detected. Hashes: python.org's release-file API, nodejs.org's SHASUMS256.txt and the VS Code update API, read on 2026-12-10; Git: the Git for Windows release's asset digest in GitHub's API and its release notes, read on 2026-12-13.",
   "labview": {
     "label": "2026 Q3 64-bit",
     "registryKey": "26.0",
@@ -40,6 +40,12 @@
     "url": "https://vscode.download.prss.microsoft.com/dbazure/download/stable/c1c08d4bc39acf595a956a93846b9cd257d466af/VSCodeSetup-x64-1.150.0.exe",
     "size": 260069600,
     "sha256": "5a1c2d31bb091e879e107c948893d541a474b7ddb068f2248488ce54a3b31b68"
+  },
+  "git": {
+    "version": "2.56.1.2",
+    "url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe",
+    "size": 75244576,
+    "sha256": "4666c08263a3d9e2b2631cc27a4b4b4fac67ce9815470b8fe10219dc09bd8b1f"
   },
   "extension": {
     "id": "svelderrainruiz.labview-benchmark-actor",
