@@ -175,7 +175,7 @@ def _serial_spans(text, starts, ends):
     so the passes see it as they do without values. Of the serials that start at the same place the longest is taken, which holds the
     others, and in one run of a shape's letters and digits it ends at the same place from every start, so the first start is tried."""
     spans, back, done = [], None, 0
-    for edge in sorted(set(starts + ends)):
+    for edge in sorted({*starts, *ends}):
         if edge == 0 or edge < done or _ALNUM_RUN.match(text, edge - 1).end() <= edge:
             continue
         back = back or text[::-1]
