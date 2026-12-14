@@ -110,6 +110,7 @@ HEAD = "#!/bin/sh\\n"
 STUBS = {"git": HEAD + "exit 0\\n"}
 ARGS = ["pwsh", "-NoProfile"]
 RUN = [*ARGS, "-File"]
+# Deliberately unguarded, like every test of Unguarded below: the detector must report this constant's test as unguarded.
 ANNOTATED: list = RUN
 def start(args):
     return ["pwsh", *args]
