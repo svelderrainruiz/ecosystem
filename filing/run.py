@@ -71,19 +71,23 @@ def _read(f):
 
 
 def run_bounded(argv, timeout, env=None, cwd=None):
-    """Run argv with no console input and return a Result within about `timeout` seconds (plus the time to end the tree)."""
-    with tempfile.TemporaryDirectory(prefix="filing-run-", ignore_cleanup_errors=True) as tmp:
-        with open(os.path.join(tmp, "out"), "w+b") as out, open(os.path.join(tmp, "err"), "w+b") as err:
-            try:
-                proc = subprocess.Popen(list(argv), stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env, cwd=cwd,
-                                        creationflags=NO_WINDOW)
-            except FileNotFoundError:
-                return Result(missing=True)
-            except OSError as e:
-                return Result(error=type(e).__name__)
-            try:
-                code = proc.wait(timeout)
-            except subprocess.TimeoutExpired:
-                _kill_tree(proc)
-                return Result(timed_out=True, stdout=_read(out), stderr=_read(err))
-            return Result(exit_code=code, stdout=_read(out), stderr=_read(err))
+    """Run argv with no console input and return a Result within about `timeout` seconds (plus the time to end the tree). An OSError
+    of the helper's own temporary folder or files is returned as Result(error=...) too, as one of Popen is (ecosystem#207)."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="filing-run-", ignore_cleanup_errors=True) as tmp:
+            with open(os.path.join(tmp, "out"), "w+b") as out, open(os.path.join(tmp, "err"), "w+b") as err:
+                try:
+                    proc = subprocess.Popen(list(argv), stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env, cwd=cwd,
+                                            creationflags=NO_WINDOW)
+                except FileNotFoundError:
+                    return Result(missing=True)
+                except OSError as e:
+                    return Result(error=type(e).__name__)
+                try:
+                    code = proc.wait(timeout)
+                except subprocess.TimeoutExpired:
+                    _kill_tree(proc)
+                    return Result(timed_out=True, stdout=_read(out), stderr=_read(err))
+                return Result(exit_code=code, stdout=_read(out), stderr=_read(err))
+    except OSError as e:
+        return Result(error=type(e).__name__)
