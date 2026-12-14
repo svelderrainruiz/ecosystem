@@ -609,16 +609,18 @@ class TestKit(unittest.TestCase):
         self.assertEqual(refused.exception.code, 2)
         self.assertIn("--repo", err.getvalue())
 
-    def test_the_compile_runs_makensis_with_noconfig_first(self):
-        # Without the insert, the pins' flags follow makensis at once (["makensis", "-V2"]); inserted at index 0, the command starts
-        # with ["-NOCONFIG", "makensis"].
+    def test_the_compile_runs_makensis_with_noconfig_once(self):
+        # The pinned flags carry -NOCONFIG (ecosystem#166). A second -NOCONFIG inserted by the kit makes the count 2; dropped from
+        # the pins, it is missing.
         calls = []
         with patch.object(kit.build, "fetch_nsis", lambda pins, folder, per_machine=True: "makensis"), \
                 patch.object(kit.build, "download_dir", lambda: self.base), \
                 patch.object(kit, "checked_run", lambda argv, cwd: calls.append((argv, cwd))):
             kit.build_installer(kit.REPO, self.base / "out.exe")
-        self.assertEqual(calls[0][0][:2], ["makensis", "-NOCONFIG"], "no nsisconf.nsh from outside the checkout")
-        self.assertEqual(calls[0][0].count("-NOCONFIG"), 1)
+        argv = calls[0][0]
+        self.assertEqual(argv[0], "makensis")
+        self.assertEqual(argv.count("-NOCONFIG"), 1, "no nsisconf.nsh from outside the checkout")
+        self.assertLess(argv.index("-NOCONFIG"), min(i for i, a in enumerate(argv) if a.startswith(("-D", "-X"))))
         self.assertEqual(Path(calls[0][1]), kit.REPO / "concentrator" / "nsis")
 
     def test_refusals(self):

@@ -7,9 +7,9 @@ The kit holds exactly concentrator-installer.exe and SHA256SUMS. A release's SHA
 after the installer's line (SYS-REQ-067): verify accepts that one line, and checks it against the file when the folder holds it.
 It is built only from the checkout that holds this code, which must be clean and whose commit names the folder: the script, the pins,
 the version and the build code all come from that commit, and there is no option to build another checkout. The compile uses the same
-pinned zip, defines, script commands and flags as the Runner installer, with no date or time macro, plus -NOCONFIG, so no nsisconf.nsh
-outside the checkout is read. The build installs nothing and never starts the installer. This module runs from a checkout; the
-installer does not copy it.
+pinned zip, defines, script commands and flags as the Runner installer, with no date or time macro. The pinned flags include -NOCONFIG
+(ecosystem#166), so no nsisconf.nsh outside the checkout is read. The build installs nothing and never starts the installer. This
+module runs from a checkout; the installer does not copy it.
 """
 import argparse
 import hashlib
@@ -61,10 +61,7 @@ def build_installer(repo, out):
     # CVE-2026-42171, so on a host that is not Windows an older host makensis (Ubuntu 24.04's 3.09) still builds it (ecosystem#152).
     makensis = build.fetch_nsis(pins, build.download_dir(), per_machine=False)
     nsis = Path(repo) / "concentrator" / "nsis"
-    command = compile_command(makensis, pins, nsis / "concentrator.nsi", out, __version__)
-    # No nsisconf.nsh from the toolchain, NSISCONFDIR or the builder's profile: only the checkout's files define the build.
-    command.insert(1, "-NOCONFIG")
-    checked_run(command, nsis)
+    checked_run(compile_command(makensis, pins, nsis / "concentrator.nsi", out, __version__), nsis)
 
 
 def checksums(kit):
