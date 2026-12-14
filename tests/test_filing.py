@@ -2432,6 +2432,9 @@ class DeadlineOverTls(unittest.TestCase):
         # The clock is switched by connect() itself, socket.socket.connect being wrapped, rather than by counting the calls of the
         # clock: every call before connect has returned gets 0.0 and the first one after it 1.0, so one more or one fewer call on
         # either side changes nothing.
+        # Why that replacement is the one the handshake's connect goes through: wrap_socket wraps the very socket.socket instance
+        # that connected, and a call on an instance looks the method up on the class, where the replacement stands. The check
+        # timeouts == [1.5] below fails on an empty list, so it proves that the replacement was called, not passed over.
         class Clock:
             connected = False
             calls = 0
