@@ -8,7 +8,10 @@ import hashlib
 import importlib.util
 import io
 import json
+import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -506,6 +509,199 @@ class HostJob(FormRoot):
         with contextlib.redirect_stderr(buffer), self.assertRaises(SystemExit):
             job.main(["host", "--commit", COMMIT, "--work", str(self.tmp)])
         self.assertFalse((self.tmp / "record.json").exists())
+
+
+_GUEST = importlib.util.spec_from_file_location("partner_guest_job", ROOT / "tools" / "partner_guest_job.py")
+guest = importlib.util.module_from_spec(_GUEST)
+_GUEST.loader.exec_module(guest)
+
+IDS = ("FK-0.1", "FK-0.2", "FK-2.2", "FK-2.3", "FK-2.4", "FK-2.8", "FK-2.7")
+GUEST_ENV = {"elevated-powershell": True, "vmware-vm": True, "windows-vm": True, "vipm-pro": True}
+
+
+def host_of_guest(**changes):
+    """The record of the host job on a form of seven steps: its two, the four the guest job covers and one more."""
+    steps = {"FK-0.1": {"executed": True, "seen": [seen()], "elapsedMs": 1200},
+             "FK-0.2": {"executed": True, "seen": [seen()], "elapsedMs": 900},
+             "FK-2.7": {"executed": False, "reason": job.NOT_RUN["FK-2.7"]}}
+    for step_id in guest.GUEST_STEPS:
+        steps[step_id] = {"executed": False, "reason": job.NOT_RUN[step_id]}
+    fields = {"steps": steps, "environment": {}, "sourceCommit": COMMIT, "procedureSha256": PROCEDURE, "kitSha256": EXE_SHA}
+    return record(**{**fields, **changes})
+
+
+def guest_record(**changes):
+    """A record of the guest job in which every step it ran was seen with the expected result."""
+    data = {"schema": guest.SCHEMA, "sourceCommit": COMMIT, "procedureSha256": PROCEDURE, "kitSha256": EXE_SHA,
+            "environment": dict(GUEST_ENV),
+            "steps": {
+                "FK-2.2": {"executed": True, "seen": [seen("the exit code of the first run of the kit", "0", "0"),
+                                                      seen("labview.probe.labviewWasRunning", "False", "False")], "elapsedMs": 90000},
+                "FK-2.3": {"executed": True, "seen": [seen("vipm.state", "pro", "pro"),
+                                                      seen("LabVIEW processes running after the cold run", "0", "0")], "elapsedMs": 10},
+                "FK-2.4": {"executed": True, "seen": [seen("the exit code of the second run of the kit", "0", "0"),
+                                                      seen("the SHA-256 of a file after the second run", "same as before", "same as before")],
+                           "elapsedMs": 20000},
+                "FK-2.8": {"executed": False, "reason": "not in this job: the forced slow start"},
+            }}
+    for key, value in changes.items():
+        data[key] = value(data[key]) if callable(value) else value
+    return data
+
+
+def write_json(data, path):
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return path
+
+
+class GuestJob(FormRoot):
+    """The guest job on the seven-step form: the build of the job folder, and the merge of what came back."""
+
+    def setUp(self):
+        super().setUp()
+        self.host = write_json(host_of_guest(), self.tmp / "host.json")
+        self.kit = self.tmp / "kit"
+        self.kit.mkdir()
+        (self.kit / job.EXE).write_bytes(b"the installer")
+        (self.kit / job.SUMS).write_text(f"{EXE_SHA}  {job.EXE}\n", encoding="ascii", newline="\n")
+
+    def run_main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = guest.main(list(argv))
+        return code, err.getvalue()
+
+    def status(self, data, step_id):
+        return ns.observe(step_id, ns.check_record(data, "merged", IDS)[step_id])
+
+    def test_build_makes_the_flat_job_folder_from_the_host_record_and_its_kit(self):
+        out = self.tmp / "job"
+        self.assertEqual(self.run_main("build", "--host", str(self.host), "--kit", str(self.kit), "--out", str(out))[0], 0)
+        self.assertEqual(sorted(p.name for p in out.iterdir()), sorted((job.EXE, job.SUMS, *guest.JOB_FILES, guest.EXPECTED)))
+        self.assertEqual(json.loads((out / guest.EXPECTED).read_text(encoding="utf-8")),
+                         {"sourceCommit": COMMIT, "procedureSha256": PROCEDURE, "kitSha256": EXE_SHA})
+        self.assertEqual(hashlib.sha256((out / job.EXE).read_bytes()).hexdigest(), EXE_SHA)
+        for name in guest.JOB_FILES:
+            self.assertEqual((out / name).read_bytes(), (ROOT / "tools" / "partner_guest_job" / name).read_bytes())
+
+    def test_build_refuses_a_kit_that_is_not_the_one_the_host_record_names_and_writes_nothing(self):
+        out = self.tmp / "job"
+        (self.kit / job.EXE).write_bytes(b"another installer")
+        code, err = self.run_main("build", "--host", str(self.host), "--kit", str(self.kit), "--out", str(out))
+        self.assertEqual((code, out.exists()), (2, False))
+        self.assertIn("does not hold the installer the host record names", err)
+        (self.kit / job.EXE).write_bytes(b"the installer")
+        (self.kit / job.SUMS).write_text(f"{'0' * 64}  {job.EXE}\n", encoding="ascii", newline="\n")
+        self.assertEqual(self.run_main("build", "--host", str(self.host), "--kit", str(self.kit), "--out", str(out))[0], 2)
+        (self.kit / job.SUMS).write_text(f"{EXE_SHA}  {job.EXE}\n", encoding="ascii", newline="\n")
+        self.host = write_json(dict(host_of_guest(), kitSha256=None), self.tmp / "host.json")
+        code, err = self.run_main("build", "--host", str(self.host), "--kit", str(self.kit), "--out", str(out))
+        self.assertIn("verified no kit", err)
+        self.assertFalse(out.exists())
+
+    def test_build_leaves_a_folder_that_exists_as_it_is(self):
+        out = self.tmp / "job"
+        out.mkdir()
+        (out / "kept.txt").write_text("kept", encoding="ascii")
+        self.assertEqual(self.run_main("build", "--host", str(self.host), "--kit", str(self.kit), "--out", str(out))[0], 2)
+        self.assertEqual([p.name for p in out.iterdir()], ["kept.txt"])
+
+    def test_merge_takes_the_steps_of_the_guest_and_keeps_every_other_step_of_the_host(self):
+        back = self.tmp / "back"
+        back.mkdir()
+        write_json(guest_record(), back / guest.RECORD)
+        merged = guest.merge(self.host, back, self.tmp / "merged.json")
+        ns.check_record(merged, "merged", IDS)
+        self.assertEqual([self.status(merged, step_id) for step_id in ("FK-2.2", "FK-2.3", "FK-2.4")], ["OBSERVED"] * 3)
+        self.assertEqual(merged["steps"]["FK-2.8"], {"executed": False, "reason": "not in this job: the forced slow start"})
+        self.assertEqual(merged["steps"]["FK-2.7"], host_of_guest()["steps"]["FK-2.7"])
+        self.assertEqual(merged["steps"]["FK-0.1"], dict(host_of_guest()["steps"]["FK-0.1"], blocked=False))
+        self.assertEqual((merged["environment"], merged["notice"], merged["sourceCommit"]), (GUEST_ENV, guest.NOTICE, COMMIT))
+        out = self.tmp / "deep" / "merged.json"
+        self.assertEqual(self.run_main("merge", "--host", str(self.host), "--guest", str(back), "--out", str(out))[0], 0)
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8")), merged)
+
+    def test_a_seen_check_that_differs_or_a_run_that_blocked_is_never_observed(self):
+        back = self.tmp / "back"
+        back.mkdir()
+        write_json(guest_record(steps=lambda steps: dict(steps, **{
+            "FK-2.3": {"executed": True, "seen": [seen("vipm.state", "pro", "community", False)], "elapsedMs": 1},
+            "FK-2.4": {"executed": True, "seen": [seen("the exit code of the second run of the kit", "0", "3", False)], "blocked": True},
+        })), back / guest.RECORD)
+        merged = guest.merge(self.host, back, self.tmp / "merged.json")
+        self.assertEqual((self.status(merged, "FK-2.2"), self.status(merged, "FK-2.3"), self.status(merged, "FK-2.4")),
+                         ("OBSERVED", "DEVIATES", "BLOCKED"))
+
+    def test_merge_without_a_guest_record_keeps_the_steps_of_the_guest_not_run_and_copies_nothing_from_the_folder(self):
+        back = self.tmp / "back"
+        back.mkdir()
+        merged = guest.merge(self.host, back, self.tmp / "merged.json")
+        self.assertEqual([merged["steps"][step_id] for step_id in guest.GUEST_STEPS],
+                         [{"executed": False, "reason": guest.NO_RECORD_REASON}] * len(guest.GUEST_STEPS))
+        (back / guest.POLICY).write_text("CurrentUser C:\\Users\\someone RemoteSigned\n", encoding="ascii")
+        (back / "job.log").write_text("C:\\Users\\someone\\agent-job-7\\guest.ps1 : the message", encoding="ascii")
+        merged = guest.merge(self.host, back, self.tmp / "merged.json")
+        self.assertEqual([merged["steps"][step_id] for step_id in guest.GUEST_STEPS],
+                         [{"executed": False, "reason": guest.POLICY_REASON}] * len(guest.GUEST_STEPS))
+        self.assertEqual({step_id: self.status(merged, step_id) for step_id in guest.GUEST_STEPS},
+                         {step_id: "NOT RUN" for step_id in guest.GUEST_STEPS})
+        self.assertNotIn("someone", json.dumps(merged))
+
+    def test_merge_refuses_a_guest_record_that_is_not_the_host_records_and_writes_nothing(self):
+        back = self.tmp / "back"
+        back.mkdir()
+        out = self.tmp / "merged.json"
+        cases = {
+            "sourceCommit": guest_record(sourceCommit="0" * 40),
+            "kitSha256": guest_record(kitSha256="0" * 64),
+            "schema": guest_record(schema="ecosystem/partner-observed-record@1"),
+            "steps are not exactly": guest_record(steps=lambda steps: dict(steps, **{"FK-2.7": steps.pop("FK-2.8")})),
+            "a personal folder": guest_record(steps=lambda steps: dict(steps, **{
+                "FK-2.3": {"executed": True, "seen": [seen("vipm.state", "pro", "C:\\Users\\someone\\vipm", False)]}})),
+            "known capabilities": guest_record(environment={"telepathy": True}),
+        }
+        for needle, data in cases.items():
+            with self.subTest(needle):
+                write_json(data, back / guest.RECORD)
+                code, err = self.run_main("merge", "--host", str(self.host), "--guest", str(back), "--out", str(out))
+                self.assertEqual((code, out.exists()), (2, False))
+                self.assertIn(needle, err)
+        short = write_json(dict(host_of_guest(), steps={k: v for k, v in host_of_guest()["steps"].items() if k != "FK-2.8"}),
+                           self.tmp / "short-host.json")
+        write_json(guest_record(), back / guest.RECORD)
+        code, err = self.run_main("merge", "--host", str(short), "--guest", str(back), "--out", str(out))
+        self.assertEqual((code, out.exists()), (2, False))
+        self.assertIn("a step the host record does not have (FK-2.8)", err)
+        self.assertEqual(self.run_main("merge", "--host", str(self.host), "--guest", str(back), "--out", str(out))[0], 0)
+
+    def test_the_job_changes_no_execution_policy_and_starts_nothing_but_the_kit(self):
+        folder = ROOT / "tools" / "partner_guest_job"
+        cmd = ns.normal((folder / "job.cmd").read_bytes()).decode("utf-8")
+        script = ns.normal((folder / "guest.ps1").read_bytes()).decode("utf-8")
+        for text in (cmd, script):
+            lower = text.lower()
+            self.assertIsNone(re.search(r"executionpolicy\s+(bypass|unrestricted)", lower))
+            for word in ("set-executionpolicy", "stop-process", "taskkill", "invoke-expression", "scriptblock", "remove-item"):
+                self.assertNotIn(word, lower)
+        self.assertIn('-File "%~dp0guest.ps1"', cmd)
+        self.assertIn("Get-Process -Name 'LabVIEW', 'vipm', 'ecosystem-filing-setup'", script)
+        starts = [line for line in script.split("\n") if "Start-Process" in line]
+        self.assertEqual(len(starts), 2)
+        self.assertTrue(all(line.count("-FilePath $kit ") == 1 and " -ArgumentList '/S' " in line for line in starts))
+        powershell = shutil.which("powershell.exe")
+        if sys.platform == "win32" and powershell:
+            parse = ("$t = $null; $e = $null; [System.Management.Automation.Language.Parser]::ParseFile('{}', [ref]$t, [ref]$e) | Out-Null; "
+                     "if ($e.Count -gt 0) { $e | ForEach-Object { $_.Message }; exit 1 } else { 'parsed' }")
+            proc = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", parse.replace("{}", str(folder / "guest.ps1"), 1)],
+                                  capture_output=True, text=True)
+            self.assertEqual((proc.returncode, proc.stdout.strip()), (0, "parsed"), proc.stderr.strip()[:300])
+
+    def test_the_job_covers_exactly_the_steps_the_host_job_leaves_to_it(self):
+        self.assertEqual(set(guest.GUEST_STEPS), {"FK-2.2", "FK-2.3", "FK-2.4", "FK-2.8"})
+        for step_id in guest.GUEST_STEPS:
+            self.assertIn("guest job", job.NOT_RUN[step_id])
+        for text in (guest.NOTICE, guest.POLICY_REASON, guest.NO_RECORD_REASON):
+            ns.check_text(text, "the text of the job")
 
 
 class CommittedFixture(unittest.TestCase):
