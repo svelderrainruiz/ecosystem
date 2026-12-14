@@ -233,13 +233,26 @@ class TestCompile(Base):
         build.build(src, out, self.pins, "/x/makensis", self.tmp / "w", run)
         cmd = run.calls[0]
         for fixed in ("-XSetDateSave off", "-XUnicode true", "-XSetCompressor /SOLID lzma", "-XSetCompressorDictSize 8",
-                      "-DINSTALLER_UNICODE=1", "-INPUTCHARSET", "UTF8"):
+                      "-DINSTALLER_UNICODE=1", "-INPUTCHARSET", "UTF8", "-NOCONFIG"):
             self.assertIn(fixed, cmd)
         self.assertEqual((self.tmp / "w" / "filelist.txt").read_text().split(), ["Z.txt", "a.txt", "nsis/b.nsh", "nsis/main.nsi"])
         self.assertFalse(any("__DATE__" in a or "__TIME__" in a for a in cmd))
         self.assertEqual(cmd[-1], str(src / "installer" / "nsis" / "main.nsi"))
         defs = [a for a in cmd if a.startswith("-D")]
         self.assertEqual(defs, sorted(defs[:1]) + defs[1:])
+
+    def test_every_compile_command_from_the_pins_carries_noconfig_once(self):
+        """ecosystem#166: the pinned flags carry -NOCONFIG, so every compile command built from the real pins has it once, before the script's arguments."""
+        from concentrator import kit
+        from installer.guest import pack
+        pins = build.load_pins()
+        commands = (build.compile_command("/m", pins, "main.nsi", "o.exe", "f.txt"),
+                    kit.compile_command("/m", pins, "c.nsi", "o.exe", "1.0"),
+                    pack.harness_command("/m", pins, "h.nsi", "o.exe"))
+        for cmd in commands:
+            self.assertEqual(cmd.count("-NOCONFIG"), 1, cmd)
+            # A switch of makensis, not of the script: it comes before the defines and the script commands (-X).
+            self.assertLess(cmd.index("-NOCONFIG"), min(i for i, a in enumerate(cmd) if a.startswith(("-D", "-X"))), cmd)
 
     def test_date_macro_in_pins_is_refused(self):
         p = copy.deepcopy(self.pins)

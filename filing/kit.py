@@ -22,10 +22,10 @@ comparing the inode, so it also hides a file replaced by a rename.
 Files git ignores are not checked: bytecode caches in __pycache__, or a file that shadows a module and is hidden by .git/info/exclude
 or by an untracked .gitignore that also ignores itself (installer/build/.gitignore holding *). And code imported from the checkout
 runs before any check. So build only from a fresh clone that no one else can write to. It uses the same pinned zip, defines, script
-commands and flags as the Runner and concentrator installers, plus -NOCONFIG, so no nsisconf.nsh outside the checkout is read. The
-build installs nothing. The host's Python and git are build inputs too; on a host that is not Windows, the pinned zip is checked but
-the host's makensis compiles (installer/build.py), so that makensis is a build input as well, and the build refuses one older than
-NSIS 3.12 (CVE-2025-43715 and CVE-2026-42171; the kit's setup runs elevated, ecosystem#152).
+commands and flags as the Runner and concentrator installers. The pinned compile flags include -NOCONFIG, so no nsisconf.nsh outside
+the checkout is read. The build installs nothing. The host's Python and git are build inputs too; on a host that is not Windows, the
+pinned zip is checked but the host's makensis compiles (installer/build.py), so that makensis is a build input as well, and the build
+refuses one older than NSIS 3.12 (CVE-2025-43715 and CVE-2026-42171; the kit's setup runs elevated, ecosystem#152).
 """
 import argparse
 import hashlib
@@ -48,8 +48,6 @@ def build_installer(repo, out):
     makensis = build.fetch_nsis(pins, build.download_dir())
     nsis = Path(repo) / "filing" / "nsis"
     command = compile_command(makensis, pins, nsis / "filing.nsi", out, __version__)
-    # No nsisconf.nsh from the toolchain, NSISCONFDIR or the builder's profile: only the checkout's files define the build.
-    command.insert(1, "-NOCONFIG")
     checked_run(command, nsis)
 
 
