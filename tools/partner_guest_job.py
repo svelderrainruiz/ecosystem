@@ -9,13 +9,19 @@ back into the host's record:
     python tools/partner_guest_job.py merge --host <record.json> --guest <returned folder> --out <record.json>
 
 `build` copies the kit the host job verified (its installer and SHA256SUMS, whose SHA-256 must be the one the host record
-names), the job's two files and expected.json flat into one new folder; the runner copies that folder into the guest and
+names), the job's files and expected.json flat into one new folder; the runner copies that folder into the guest and
 starts job.cmd elevated. job.cmd starts guest.ps1 with -File under the guest's own execution policy: the job changes and
-bypasses no policy, so under a blocking policy the script does not run. The script runs steps FK-2.2, FK-2.3 and FK-2.4
-and writes guest-record.json; step FK-2.8 is not in this job. `merge` checks the guest record against the host record
-(same commit, procedure and kit; only steps the guest job covers; no personal path) and writes one record of every step
-of the form, which `tools/partner_rehearsal.py --observed <record>` labels. When no guest record came back, the steps of
-the guest stay not executed, with a reason that copies no text from the returned folder.
+bypasses no policy, so under a blocking policy the script does not run. There are two jobs, and expected.json names the
+one the folder was built for (`--job`, default install); the starter of that job is copied as job.cmd:
+
+    install      steps FK-2.2, FK-2.3 and FK-2.4 (the starter job.cmd); step FK-2.8 is not in this job
+    slow-start   step FK-2.8, the forced slow start (the starter slow-start.cmd): the job sets the LabVIEW CLI's launch
+                 wait in LabVIEWCLI.ini to 2 seconds, runs the kit, writes the file's kept bytes back and runs the kit once more
+
+The script writes guest-record.json. `merge` checks the guest record against the host record (same commit, procedure and
+kit; exactly the steps of one job; no personal path) and writes one record of every step of the form, which
+`tools/partner_rehearsal.py --observed <record>` labels. When no guest record came back, the steps of the guest stay not
+executed, with a reason that copies no text from the returned folder.
 
 Exit status: 0 when the folder or the record is written; 2 when it is not, with the reason. This tool starts no machine,
 no installer and no program in any guest.
@@ -32,15 +38,19 @@ from partner_observed_job import EXE, SUMS, file_sha256  # noqa: E402
 from partner_rehearsal import CAPABILITIES, HEX64, RECORD_SCHEMA, RehearsalError, check_record  # noqa: E402
 
 HERE = Path(__file__).resolve().parent / "partner_guest_job"
-JOB_FILES = ("job.cmd", "guest.ps1")
+JOB_FILES = ("job.cmd", "guest.ps1", "cli-ini.ps1")
+JOBS = {"install": "steps FK-2.2, FK-2.3 and FK-2.4 (the kit installed cold, checked, and installed once more)",
+        "slow-start": "step FK-2.8, the forced slow start of the LabVIEW CLI (LabVIEWCLI.ini changed for one run, then as it was)"}
+STARTERS = {"install": "job.cmd", "slow-start": "slow-start.cmd"}
 EXPECTED = "expected.json"
 RECORD = "guest-record.json"
 POLICY = "policy.txt"
 SCHEMA = "ecosystem/partner-observed-guest@1"
 KEYS = {"schema", "sourceCommit", "procedureSha256", "kitSha256", "environment", "steps"}
+JOB_STEPS = {"install": ("FK-2.2", "FK-2.3", "FK-2.4", "FK-2.8"), "slow-start": ("FK-2.8",)}
 GUEST_STEPS = ("FK-2.2", "FK-2.3", "FK-2.4", "FK-2.8")
-NOTICE = ("Collected by the host job and the guest job at one pinned commit: the build and the verify of the kit on the host, "
-          "and steps FK-2.2, FK-2.3 and FK-2.4 in the clone's guest. Not installer acceptance, not a partner's completed run.")
+NOTICE = ("Collected by the host job and the guest jobs at one pinned commit: the build and the verify of the kit on the host, "
+          "and steps FK-2.2, FK-2.3, FK-2.4 and FK-2.8 in the clone's guest. Not installer acceptance, not a partner's completed run.")
 POLICY_REASON = ("the guest job wrote no record in the guest: its script did not run or ended before the record "
                  "(policy.txt lists the execution-policy scopes at the time; the job bypasses no policy)")
 NO_RECORD_REASON = "the guest job returned no record and no policy.txt: it did not run in the guest, or nothing of it came back"
@@ -79,9 +89,11 @@ def clean(entry):
     return {key: value for key, value in entry.items() if value is not None}
 
 
-def build(host_path, kit, out):
-    """The flat job folder `out` (new) for the kit `kit` and the host record `host_path`."""
+def build(host_path, kit, out, job="install"):
+    """The flat job folder `out` (new) for the kit `kit`, the host record `host_path` and the job `job`."""
     identity, _ = host_identity(read_json(host_path, "the host record"), "the host record")
+    if job not in STARTERS:
+        raise JobError(f"the job {job!r} is not one of: {', '.join(STARTERS)}")
     kit = Path(kit)
     exe, sums = kit / EXE, kit / SUMS
     if not exe.is_file() or not sums.is_file():
@@ -96,9 +108,10 @@ def build(host_path, kit, out):
         shutil.copyfile(kit / name, out / name)
     for name in JOB_FILES:
         shutil.copyfile(HERE / name, out / name)
+    shutil.copyfile(HERE / STARTERS[job], out / "job.cmd")
     if file_sha256(out / EXE) != exe_sha:
         raise JobError("the installer copied into the job folder is not the one the host record names")
-    (out / EXPECTED).write_text(json.dumps(identity, indent=2) + "\n", encoding="utf-8", newline="\n")
+    (out / EXPECTED).write_text(json.dumps(dict(identity, job=job), indent=2) + "\n", encoding="utf-8", newline="\n")
     return out
 
 
@@ -112,11 +125,12 @@ def guest_entries(guest, identity, name):
         if guest[key] != value:
             raise JobError(f"{name}: its {key} is not the one of the host record")
     steps = guest["steps"]
-    if not isinstance(steps, dict) or set(steps) != set(GUEST_STEPS):
-        raise JobError(f"{name}: its steps are not exactly {', '.join(GUEST_STEPS)}")
+    wanted = [", ".join(job_steps) for job_steps in JOB_STEPS.values()]
+    if not isinstance(steps, dict) or not any(set(steps) == set(job_steps) for job_steps in JOB_STEPS.values()):
+        raise JobError(f"{name}: its steps are not exactly the steps of one job ({'; '.join(wanted)})")
     try:
         probe = dict(identity, schema=RECORD_SCHEMA, notice="checked", environment=guest["environment"], steps=steps)
-        entries = check_record(probe, name, list(GUEST_STEPS))
+        entries = check_record(probe, name, list(steps))
     except RehearsalError as e:
         raise JobError(str(e)) from e
     return {step_id: clean(entry) for step_id, entry in entries.items()}, dict(guest["environment"])
@@ -165,6 +179,8 @@ def main(argv=None):
     builder.add_argument("--host", required=True, help="the record of the host job")
     builder.add_argument("--kit", required=True, help="the kit folder the host job verified (the installer and SHA256SUMS)")
     builder.add_argument("--out", required=True, help="a folder that does not exist yet: the job")
+    builder.add_argument("--job", choices=sorted(STARTERS), default="install",
+                         help="the job the folder is built for (default install): " + "; ".join(f"{name}: {text}" for name, text in JOBS.items()))
     merger = commands.add_parser("merge", help="merge what came back from the guest into the host record")
     merger.add_argument("--host", required=True, help="the record of the host job")
     merger.add_argument("--guest", required=True, help="the folder the clean-room runner copied back from the guest")
@@ -172,8 +188,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "build":
-            out = build(args.host, args.kit, args.out)
-            print(f"guest job: {out.name} built; the clean-room runner starts job.cmd in the guest of the clone")
+            out = build(args.host, args.kit, args.out, args.job)
+            print(f"guest job: {out.name} built for the {args.job} job; the clean-room runner starts job.cmd in the guest of the clone")
         else:
             out = write_json(merge(args.host, args.guest, args.out), args.out)
             print(f"guest job: merged record written to {out.name}; label it with tools/partner_rehearsal.py --observed")
