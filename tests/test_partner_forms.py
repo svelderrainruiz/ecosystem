@@ -210,5 +210,28 @@ class Forms(unittest.TestCase):
         self.assertIn(f"{forms.OTHER_FORM}: the privacy block has an option that is not required", err)
 
 
+class CommittedForm(unittest.TestCase):
+    """The form committed in the repository, checked against the committed files it is generated from."""
+
+    def setUp(self):
+        self.form = (ROOT / forms.FORM).read_bytes().decode("utf-8").replace("\r\n", "\n")
+
+    def test_the_committed_form_is_what_the_script_writes_from_the_committed_files(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            rc = forms.main(["--check"], ROOT)
+        self.assertEqual((rc, out.getvalue()), (0, "partner forms: up to date\n"))
+
+    def test_the_committed_form_holds_every_step_once_in_order_and_the_test_file_s_hash(self):
+        ids = [st["id"] for st in forms.steps(forms.parse(forms.read(ROOT / forms.TEST), forms.TEST))]
+        items = [line.strip() for line in self.form.split("\n") if line.startswith("        - [ ] **")]
+        self.assertTrue(ids and items)
+        self.assertEqual([item.split("**")[1] for item in items], ids)
+        self.assertEqual(len(set(items)), len(items))
+        test_sha = hashlib.sha256((ROOT / forms.TEST).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        self.assertEqual(self.form.count(f"procedure {forms.TEST} sha256 "), 1)
+        self.assertIn(f"procedure {forms.TEST} sha256 {test_sha} ·", self.form)
+
+
 if __name__ == "__main__":
     unittest.main()
