@@ -232,6 +232,18 @@ class CommittedForm(unittest.TestCase):
         self.assertEqual(self.form.count(f"procedure {forms.TEST} sha256 "), 1)
         self.assertIn(f"procedure {forms.TEST} sha256 {test_sha} ·", self.form)
 
+    def test_the_committed_spanish_sibling_gives_each_step_its_spanish_line_and_its_own_hash_in_the_stamp(self):
+        english_steps = forms.steps(forms.parse(forms.read(ROOT / forms.TEST), forms.TEST))
+        spanish_file = (ROOT / forms.SPANISH).read_bytes().replace(b"\r\n", b"\n")
+        texts = forms.pair(english_steps, forms.parse(spanish_file.decode("utf-8"), forms.SPANISH, spanish=True))
+        lines = self.form.split("\n")
+        for n, line in enumerate(lines):
+            if line.startswith("        - [ ] **"):
+                step_id = line.split("**")[1].strip()
+                self.assertEqual(lines[n + 1], "          " + texts[step_id], step_id)
+        self.assertNotIn("spanish sha256 none ", self.form)
+        self.assertIn(f"spanish sha256 {hashlib.sha256(spanish_file).hexdigest()} ·", self.form)
+
 
 if __name__ == "__main__":
     unittest.main()
