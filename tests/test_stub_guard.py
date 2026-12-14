@@ -111,6 +111,8 @@ STUBS = {"git": HEAD + "exit 0\\n"}
 ARGS = ["pwsh", "-NoProfile"]
 RUN = [*ARGS, "-File"]
 # Deliberately unguarded, like every test of Unguarded below: the detector must report this constant's test as unguarded.
+# ANNOTATED is a line of this synthetic module, a string that stand_in_tests parses, not a test or a class of this file: no
+# skip decorator can or may be written on a constant, and the class Unguarded's own guard names PWSH, not POSIX.
 ANNOTATED: list = RUN
 def start(args):
     return ["pwsh", *args]
@@ -162,7 +164,7 @@ class Guarded(unittest.TestCase):
             ("Unguarded.test_through_a_derived_constant", False), ("Unguarded.test_through_a_pwsh_constant", False),
             ("Unguarded.test_through_a_class_stand_in_from_a_module_constant", False),
             ("Unguarded.test_through_a_class_pwsh_from_a_module_constant", False),
-            ("Unguarded.test_through_an_annotated_constant", False),
+            ("Unguarded.test_through_an_annotated_constant", False),  # the detector reports it: ANNOTATED carries RUN to the test
             ("Unguarded.test_guarded_by_a_bare_posix_condition", True), ("Unguarded.test_guarded_itself", True),
             ("Unguarded.test_another_condition", False), ("Guarded.test_through_set_up", True)])
 
