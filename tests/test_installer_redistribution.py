@@ -23,7 +23,7 @@ def notice_text(notice):
 class Release:
     """A synthetic release folder and pins file whose sha256s are computed here, built from the committed terms."""
 
-    def __init__(self, folder, terms=None, drop_member=None):
+    def __init__(self, folder, terms=None, drop_member=None, expressions=None):
         self.dir = Path(folder)
         self.release = self.dir / "release"
         self.release.mkdir()
@@ -36,7 +36,7 @@ class Release:
             if name == "nsis":
                 (self.release / entry["output"]).write_bytes(b"MZ synthetic NSIS output")
             else:
-                pin.update(self.write_asset(pin, name, entry, drop_member))
+                pin.update(self.write_asset(pin, name, entry, drop_member, expressions))
             for n in entry["notices"]:
                 if "file" in n:
                     (self.release / n["file"]).write_text(notice_text(n), encoding="utf-8")
@@ -45,7 +45,7 @@ class Release:
         self.pins_path.write_text(json.dumps(self.pins), encoding="utf-8")
         self.terms_path.write_text(json.dumps(self.terms), encoding="utf-8")
 
-    def write_asset(self, pin, name, entry, drop_member):
+    def write_asset(self, pin, name, entry, drop_member, expressions):
         path = self.release / licences.asset_name(pin)
         with zipfile.ZipFile(path, "w") as z:
             z.writestr("payload.txt", f"synthetic {name}\n")
@@ -55,7 +55,9 @@ class Release:
             if path.suffix == ".whl":
                 info = f"{pin['name'].lower()}-{pin['version']}.dist-info"
                 lic = [n["member"].split("/licenses/", 1)[1] for n in entry["notices"] if n.get("member", "").startswith(info + "/licenses/")]
-                meta = [f"Name: {pin['name']}", f"Version: {pin['version']}", f"License-Expression: {entry['licence']}"]
+                exprs = expressions if name == "npTDMS" and expressions is not None else [entry["licence"]]
+                meta = [f"Name: {pin['name']}", f"Version: {pin['version']}"]
+                meta += [f"License-Expression: {expr}" for expr in exprs]
                 z.writestr(f"{info}/METADATA", "\n".join(meta + [f"License-File: {f}" for f in lic]) + "\n\nbody\n")
         data = path.read_bytes()
         return {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
@@ -100,6 +102,31 @@ class RedistributionCheck(unittest.TestCase):
         code, out = Release(self.tmp, drop_member=member).run_release()
         self.assertEqual(code, 1, out)
         self.assertIn(f"FAIL: npTDMS: missing notice {member}", out)
+
+    def test_wheel_requires_one_matching_licence_expression(self):
+        cases = [
+            ([], "METADATA must contain exactly one License-Expression"),
+            ([TERMS["npTDMS"]["licence"]] * 2, "METADATA must contain exactly one License-Expression"),
+            (["MIT"], "METADATA License-Expression 'MIT' differs from the entry"),
+        ]
+        for expressions, failure in cases:
+            with self.subTest(expressions=expressions), tempfile.TemporaryDirectory() as folder:
+                code, out = Release(folder, expressions=expressions).run_release()
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"FAIL: npTDMS: {failure}", out)
+
+    def test_invalid_entries_fail_without_processing_them_in_both_modes(self):
+        for field, failure in (("licence", "the entry gives no SPDX licence expression"),
+                               ("notices", "the entry names no notice")):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as folder:
+                rel = Release(folder)
+                del rel.terms["npTDMS"][field]
+                rel.terms_path.write_text(json.dumps(rel.terms), encoding="utf-8")
+                for code, out in (rel.run(), rel.run_release()):
+                    self.assertEqual(code, 1, out)
+                    self.assertIn(f"FAIL: npTDMS: {failure}", out)
+                    self.assertIn("licence check: FAILED", out)
+                    self.assertIn("cpython: ", out)
 
     def test_an_entry_for_an_unpinned_component_fails_naming_it(self):
         terms = copy.deepcopy(TERMS)

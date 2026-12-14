@@ -88,18 +88,24 @@ def check_terms(pins, terms):
     failures = [f"{n}: pinned in pins.json but has no entry in redistribution.json" for n in comps if n not in terms]
     failures += [f"{n}: has an entry in redistribution.json but is not pinned in pins.json" for n in terms if n not in comps]
     for n, e in terms.items():
-        if not (isinstance(e.get("licence"), str) and e["licence"].strip()):
-            failures.append(f"{n}: the entry gives no SPDX licence expression")
-        notices = e.get("notices") or []
-        if not notices:
-            failures.append(f"{n}: the entry names no notice")
-        for x in notices:
-            if ("member" in x) == ("file" in x):
-                failures.append(f"{n}: a notice must name exactly one of member or file")
-        markers = [c for x in notices for c in x.get("contains", [])]
-        for b in e.get("bundled", []):
-            if not any(b["name"] in c for c in markers):
-                failures.append(f"{n}: bundled {b['name']} is covered by no notice")
+        failures.extend(_check_entry(n, e))
+    return failures
+
+
+def _check_entry(n, e):
+    failures = []
+    if not (isinstance(e.get("licence"), str) and e["licence"].strip()):
+        failures.append(f"{n}: the entry gives no SPDX licence expression")
+    notices = e.get("notices") or []
+    if not notices:
+        failures.append(f"{n}: the entry names no notice")
+    for x in notices:
+        if ("member" in x) == ("file" in x):
+            failures.append(f"{n}: a notice must name exactly one of member or file")
+    markers = [c for x in notices for c in x.get("contains", [])]
+    for b in e.get("bundled", []):
+        if not any(b["name"] in c for c in markers):
+            failures.append(f"{n}: bundled {b['name']} is covered by no notice")
     return failures
 
 
@@ -135,7 +141,7 @@ def check_release(release, pins, terms):
     lines = []
     for n, pin in pinned_components(pins).items():
         e = terms.get(n)
-        if e is None:
+        if e is None or _check_entry(n, e):
             continue
         asset = release / asset_name(pin)
         output = release / e["output"] if e.get("output") else None
@@ -159,9 +165,11 @@ def check_release(release, pins, terms):
                 if info is None:
                     failures.append(f"{n}: {asset.name} has no single dist-info/METADATA")
                 else:
-                    for expr in meta.get("License-Expression", []):
-                        if expr != e["licence"]:
-                            failures.append(f"{n}: METADATA License-Expression {expr!r} differs from the entry {e['licence']!r}")
+                    expressions = meta.get("License-Expression", [])
+                    if len(expressions) != 1:
+                        failures.append(f"{n}: METADATA must contain exactly one License-Expression")
+                    elif expressions[0] != e["licence"]:
+                        failures.append(f"{n}: METADATA License-Expression {expressions[0]!r} differs from the entry {e['licence']!r}")
                     for lf in meta.get("License-File", []):
                         if f"{info}/licenses/{lf}" not in z.namelist():
                             failures.append(f"{n}: missing notice {info}/licenses/{lf} (License-File of METADATA)")
@@ -205,7 +213,8 @@ def main(argv=None, pins_path=PINS, terms_path=TERMS):
         lines, failures = check_release(args[2], pins, terms)
     else:
         failures = check_terms(pins, terms)
-        lines = [f"{n}: {terms[n]['licence']}" for n in pinned_components(pins) if n in terms]
+        lines = [f"{n}: {terms[n]['licence']}" for n in pinned_components(pins)
+                 if n in terms and not _check_entry(n, terms[n])]
     for line in lines:
         print(line)
     for f in failures:
