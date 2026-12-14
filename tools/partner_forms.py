@@ -63,7 +63,9 @@ class Procedure:
 
     ``number`` says how a step line names its step: "item" in the filing kit (a numbered item of a numbered section, with the
     section and the item in its ID); "kit" in the Runner installer (one bullet line per step, with the number of the step in
-    the kit in its ID). ``intros`` says that a section may hold text of its own before its first step, which the form shows.
+    the kit in its ID). A part heading opens a part of the kit's procedure, in English (``Part A: ...``) or in
+    Spanish (``Parte A: ...``). ``intros`` says that a section may hold text of its own before its first step, which the
+    form shows.
     """
 
     def __init__(self, key, test, spanish, form, step, bold_id, number, intros, name, title, label, description, intro,
@@ -86,7 +88,7 @@ class Procedure:
             if m:
                 return int(m.group(1)), True
             return None, False
-        m = re.match(r"Part ([A-Z]): .+$", title)
+        m = re.match(r"Parte? ([A-Z]): .+$", title)
         return (m.group(1), True) if m else (None, False)
 
     def step_line(self):
