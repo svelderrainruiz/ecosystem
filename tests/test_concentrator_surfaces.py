@@ -1,9 +1,11 @@
 """ecosystem-control#491: the concentrator's surfaces (127.0.0.1 server, OpenAPI, CORS), its entry points (.wsb, .url, .lnk), the
 per-user NSIS script and the kit. PowerShell, Windows Sandbox and makensis are never started: their calls are fakes."""
 import argparse
+import contextlib
 import hashlib
 import http.client
 import inspect
+import io
 import json
 import re
 import socket
@@ -578,6 +580,48 @@ class TestKit(unittest.TestCase):
         (out / "concentrator-installer.exe").write_bytes(b"MZ changed")
         with self.assertRaises(kit.KitError):
             kit.verify(out)
+
+    def test_the_command_line_builds_only_the_checkout_that_holds_the_code(self):
+        # With the old default, Path("."), the clean check, the commit and the builder record the temporary folder three times.
+        seen = []
+
+        def git(argv, cwd):
+            seen.append(Path(cwd))
+            return "" if argv[1] == "status" else HEAD + "\n"
+
+        def builder(repo, out):
+            seen.append(Path(repo))
+            Path(out).write_bytes(b"MZ installer")
+
+        with tempfile.TemporaryDirectory() as d, contextlib.chdir(d), contextlib.redirect_stdout(io.StringIO()):
+            with patch.object(kit, "checked_run", git), patch.object(kit, "build_installer", builder):
+                self.assertEqual(kit.main(["build", "--out", str(Path(d) / HEAD[:12])]), 0)
+            self.assertEqual({p.name for p in (Path(d) / HEAD[:12]).iterdir()}, {"SHA256SUMS", "concentrator-installer.exe"})
+        self.assertEqual(seen, [kit.REPO, kit.REPO, kit.REPO],
+                         "the clean check, the commit and the builder must all be given the checkout that holds the code")
+        self.assertEqual(kit.REPO, Path(kit.__file__).resolve().parents[1])
+
+    def test_a_repo_option_is_refused(self):
+        # With a --repo argument back on the parser, this command line is accepted and no SystemExit is raised.
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as refused:
+            kit.main(["build", "--out", str(self.base / "other"), "--repo", str(self.base)])
+        self.assertEqual(refused.exception.code, 2)
+        self.assertIn("--repo", err.getvalue())
+
+    def test_the_compile_runs_makensis_with_noconfig_once(self):
+        # The pinned flags carry -NOCONFIG (ecosystem#166). A second -NOCONFIG inserted by the kit makes the count 2; dropped from
+        # the pins, it is missing.
+        calls = []
+        with patch.object(kit.build, "fetch_nsis", lambda pins, folder, per_machine=True: "makensis"), \
+                patch.object(kit.build, "download_dir", lambda: self.base), \
+                patch.object(kit, "checked_run", lambda argv, cwd: calls.append((argv, cwd))):
+            kit.build_installer(kit.REPO, self.base / "out.exe")
+        argv = calls[0][0]
+        self.assertEqual(argv[0], "makensis")
+        self.assertEqual(argv.count("-NOCONFIG"), 1, "no nsisconf.nsh from outside the checkout")
+        self.assertLess(argv.index("-NOCONFIG"), min(i for i, a in enumerate(argv) if a.startswith(("-D", "-X"))))
+        self.assertEqual(Path(calls[0][1]), kit.REPO / "concentrator" / "nsis")
 
     def test_refusals(self):
         good = self.base / HEAD[:12]

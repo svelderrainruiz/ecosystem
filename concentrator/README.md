@@ -288,8 +288,10 @@ python -m concentrator.kit verify kit-concentrator\<12-hex commit>
 ```
 
 It downloads the NSIS 3.13 zip pinned in `installer/pins.json`, checks its sha256, compiles `nsis/concentrator.nsi` with the pinned
-defines, script commands and flags, and writes `concentrator-installer.exe` and `SHA256SUMS`. It installs nothing. A release attaches
-both files to the tag `concentrator-vX.Y.Z`.
+defines, script commands and flags, and writes `concentrator-installer.exe` and `SHA256SUMS`. It installs nothing. The build runs only
+from the checkout that holds the code being run, which must be clean; there is no `--repo` option to build another checkout, so the
+script, the pins, the version and the build code all come from the commit that names the kit folder. `makensis` runs with `-NOCONFIG`,
+so no `nsisconf.nsh` outside the checkout is read. A release attaches both files to the tag `concentrator-vX.Y.Z`.
 
 ## Release
 

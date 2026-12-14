@@ -5,9 +5,11 @@
 
 The kit holds exactly concentrator-installer.exe and SHA256SUMS. A release's SHA256SUMS may also list ecosystem-requirements.json
 after the installer's line (SYS-REQ-067): verify accepts that one line, and checks it against the file when the folder holds it.
-It is built from a clean checkout whose commit names the folder; the
-compile uses the same pinned zip, defines, script commands and flags as the Runner installer, with no date or time macro. The build
-installs nothing and never starts the installer. This module runs from a checkout; the installer does not copy it.
+It is built only from the checkout that holds this code, which must be clean and whose commit names the folder: the script, the pins,
+the version and the build code all come from that commit, and there is no option to build another checkout. The compile uses the same
+pinned zip, defines, script commands and flags as the Runner installer, with no date or time macro. The pinned flags include -NOCONFIG
+(ecosystem#166), so no nsisconf.nsh outside the checkout is read. The build installs nothing and never starts the installer. This
+module runs from a checkout; the installer does not copy it.
 """
 import argparse
 import hashlib
@@ -25,6 +27,8 @@ KIT_FILES = (EXE,)
 SNAPSHOT = "ecosystem-requirements.json"
 SNAPSHOT_LINE = re.compile(rb"([0-9a-f]{64})  ecosystem-requirements\.json\n")
 RUN_TIMEOUT = 600
+# The checkout this code runs from: the only one the kit is built from, so its clean check and commit cover every build input.
+REPO = Path(__file__).resolve().parents[1]
 
 
 class KitError(Exception):
@@ -64,7 +68,8 @@ def checksums(kit):
     return "".join(f"{hashlib.sha256((kit / name).read_bytes()).hexdigest()}  {name}\n" for name in KIT_FILES).encode("ascii")
 
 
-def make_kit(out, repo=Path("."), release_tag=None, builder=build_installer, git=checked_run):
+def make_kit(out, repo=REPO, release_tag=None, builder=None, git=None):
+    builder, git = builder or build_installer, git or checked_run
     repo, out = Path(repo).resolve(), Path(out).absolute()
     if release_tag is not None and release_tag != f"concentrator-v{__version__}":
         raise KitError(f"release tag {release_tag} does not name version {__version__} (expected concentrator-v{__version__})")
@@ -115,14 +120,13 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build")
     b.add_argument("--out", required=True, type=Path)
-    b.add_argument("--repo", default=Path("."), type=Path)
     b.add_argument("--release-tag")
     v = sub.add_parser("verify")
     v.add_argument("dir", type=Path)
     args = ap.parse_args(argv)
     try:
         if args.cmd == "build":
-            kit = make_kit(args.out, args.repo, args.release_tag)
+            kit = make_kit(args.out, release_tag=args.release_tag)
             print((kit / "SHA256SUMS").read_text(encoding="ascii").strip())
         else:
             verify(args.dir)
