@@ -91,8 +91,8 @@ and Node installs and the clones.
    within the probe's timeout (ecosystem#183, closed by #191) and records it in `labview.probe.retry`: `retried`,
    `no-time-left`, `not-needed` or `not-run`. If the probe is `failed` after that retry and the CLI's own log still shows
    -350000, LabVIEW needed still longer: start LabVIEW 2026 Q3 64-bit by hand, wait for its start window, run the kit again
-   (warm; `labviewWasRunning` is then true and `labviewClose` is `not-started-by-probe`) and record both runs in
-   svelderrainruiz/ecosystem-ops#106, the coordination issue.
+   (warm; `labviewWasRunning` is then true and `labviewClose` is `not-started-by-probe`) and record both runs where the
+   run is reported: in the issue of this repository's form for a partner, in the coordination issue for the maintainer.
 3. **FK-2.3** Check:
    - `vipm.state` is `pro`;
    - `labview.present` is true with `version` 26.3.x;
