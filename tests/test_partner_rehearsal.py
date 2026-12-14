@@ -684,6 +684,7 @@ class GuestJob(FormRoot):
             for word in ("set-executionpolicy", "stop-process", "taskkill", "invoke-expression", "scriptblock", "remove-item"):
                 self.assertNotIn(word, lower)
         self.assertIn('-File "%~dp0guest.ps1"', cmd)
+        self.assertIn("Get-Process -Name 'LabVIEW', 'vipm', 'ecosystem-filing-setup'", script)
         starts = [line for line in script.split("\n") if "Start-Process" in line]
         self.assertEqual(len(starts), 2)
         self.assertTrue(all(line.count("-FilePath $kit ") == 1 and " -ArgumentList '/S' " in line for line in starts))

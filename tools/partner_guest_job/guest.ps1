@@ -53,12 +53,13 @@ try {
     $expected = if ($exp) { [string]$exp.kitSha256 } else { 'no expected.json' }
     $lineHash = if ($line -match '^([0-9a-f]{64})\s') { $Matches[1] } else { 'no SHA-256 line' }
     $theKit = ($hash -eq $expected) -and ($lineHash -eq $expected)
-    $running = @(Get-Process -Name 'LabVIEW', 'vipm' -ErrorAction SilentlyContinue)
+    # A kit, LabVIEW or VIPM that is already running: a second installer would collide with it, and the job ends no process.
+    $running = @(Get-Process -Name 'LabVIEW', 'vipm', 'ecosystem-filing-setup' -ErrorAction SilentlyContinue)
     if (-not $theKit) {
         $reason = 'the kit in the guest is not the one the host job built (its file, its SHA256SUMS line or expected.json differs); nothing ran'
         NotRun 'FK-2.2' $reason; NotRun 'FK-2.3' $reason; NotRun 'FK-2.4' $reason
     } elseif ($running.Count -gt 0) {
-        $reason = 'LabVIEW or VIPM is running: the job ends no process and waits for no one; nothing ran'
+        $reason = 'the kit, LabVIEW or VIPM is already running in the guest: the job ends no process and waits for no one; nothing ran'
         NotRun 'FK-2.2' $reason; NotRun 'FK-2.3' $reason; NotRun 'FK-2.4' $reason
     } else {
         # FK-2.2: the cold run. No LabVIEW was running, so the kit's probe starts it and must close it again.
