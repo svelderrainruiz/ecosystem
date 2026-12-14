@@ -350,19 +350,39 @@ def _finite(v):
 MAX_TIME_LIMIT = 86400
 TIME_LIMIT = f"a positive number of seconds up to {MAX_TIME_LIMIT}"
 _KINDS = {
-    "a string": lambda v: isinstance(v, str),
+    "a string": lambda v: isinstance(v, str) and "\x00" not in v,
     "a number": _finite,
     TIME_LIMIT: lambda v: _finite(v) and 0 < v <= MAX_TIME_LIMIT,
     "a positive integer": lambda v: type(v) is int and v > 0,
     "a port number": lambda v: type(v) is int and 0 < v < 65536,
+    # Each kind below stops a value that "a string" lets through and that a reader then takes as something it is not:
+    # a version prefix stops the empty prefix, which matches every LabVIEW version, and one holding a character no version has;
+    # LabVIEW versions are numbers (`26.3`), so a letter or a space in a prefix is a typo, never a version, and a prefix
+    # of dots only matches no version at all, so at least one digit is required;
+    # a commit hash stops a branch name and a short or upper-case hash, which git would resolve to a moving or ambiguous commit;
+    # a pin names one fixed commit, so a short hash, which git resolves when it runs, is refused;
+    # an https URL stops a plain-http URL, one that holds whitespace or U+0000, and https:// followed by nothing but slashes;
+    # a URL that ends in a slash passes: only `https://` followed by nothing but slashes is refused;
+    # a folder name stops a path, a drive or stream colon, the names . and .., and a character Windows refuses in a folder name;
+    # a non-empty list stops a probe with no input, which would run the VI with no argument.
+    "a version prefix": lambda v: (isinstance(v, str) and v and all(c in "0123456789." for c in v)
+                                   and any(c in "0123456789" for c in v)),
+    "a commit hash": lambda v: isinstance(v, str) and len(v) == 40 and all(c in "0123456789abcdef" for c in v),
+    "an https URL": lambda v: (isinstance(v, str) and v.startswith("https://") and not any(c.isspace() or c == "\x00" for c in v)
+                               and any(c != "/" for c in v[8:])),
+    "a folder name": lambda v: (isinstance(v, str) and v and v not in (".", "..")
+                               and not any(c in '/\\<>"|?*:' or ord(c) < 32 for c in v)),
+    "a non-empty list": lambda v: isinstance(v, list) and len(v) > 0,
 }
 _DOWNLOAD = {"url": "a string", "size": "a positive integer", "sha256": "a string"}
 
 # Every value the commands read, and nothing else: a dict is a JSON object with at least these keys, a one-item list is a list whose
-# every item matches that item, and a tuple lists the allowed strings.
+# every item matches that item, a tuple lists the allowed strings, and ("a non-empty list", item) is a non-empty list whose every item
+# matches item. python.url, python.size and python.sha256 are read only by the script filing/nsis/bootstrap-python.ps1, which the pins
+# therefore check as well.
 PINS_SCHEMA = {
-    "labview": {"label": "a string", "registryKey": "a string", "versionPrefix": "a string",
-                "probe": {"inputs": ["a number"], "expected": "a number", "timeoutSeconds": TIME_LIMIT,
+    "labview": {"label": "a string", "registryKey": "a string", "versionPrefix": "a version prefix",
+                "probe": {"inputs": ("a non-empty list", "a number"), "expected": "a number", "timeoutSeconds": TIME_LIMIT,
                           "closeTimeoutSeconds": TIME_LIMIT, "portNumber": "a port number",
                           "vi": {"path": "a string", "size": "a positive integer", "sha256": "a string"}}},
     "vipm": {"timeoutSeconds": TIME_LIMIT},
@@ -371,7 +391,7 @@ PINS_SCHEMA = {
     "vscode": _DOWNLOAD,
     "git": {"version": "a string", **_DOWNLOAD},
     "extension": {"id": "a string", "source": "a string"},
-    "pluginsCopies": [{"name": "a string", "url": "a string", "commit": "a string"}],
+    "pluginsCopies": [{"name": "a folder name", "url": "an https URL", "commit": "a commit hash"}],
 }
 
 
@@ -390,6 +410,10 @@ def _pins_fault(value, spec, where):
         if not isinstance(value, list):
             return f"{where} is not a list"
         return next(filter(None, (_pins_fault(v, spec[0], f"{where}[{i}]") for i, v in enumerate(value))), None)
+    if isinstance(spec, tuple) and spec[0] == "a non-empty list":
+        if not _KINDS[spec[0]](value):
+            return f"{where} is not {spec[0]}"
+        return next(filter(None, (_pins_fault(v, spec[1], f"{where}[{i}]") for i, v in enumerate(value))), None)
     if isinstance(spec, tuple):
         return None if isinstance(value, str) and value in spec else f"{where} is not one of {', '.join(spec)}"
     return None if _KINDS[spec](value) else f"{where} is not {spec}"

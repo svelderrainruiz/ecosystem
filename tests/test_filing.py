@@ -2952,6 +2952,22 @@ class Cli(unittest.TestCase):
             ("python.registryTag", gone), ("python.registryTag", 3.14),
             ("python.version", gone), ("node.minimumMajor", gone), ("node.minimumMajor", "24"), ("node.size", 0),
             ("extension", {}), ("extension.source", ["marketplace"]),
+            # Each row below kills a mutant of the check that would otherwise let the value through; the comment names the mutant.
+            ("labview.registryKey", "a\x00b"),  # "a string" back to isinstance(v, str): U+0000 passes a kind that does not refuse it
+            ("node.size", True),  # "a positive integer" as isinstance(v, int) and v > 0: True is not an integer
+            ("labview.probe.portNumber", 65536),  # "a port number" as v <= 65536: the upper bound of a port
+            ("python.sha256", gone),  # sha256 dropped from _DOWNLOAD: a download without sha256
+            ("vscode", gone),  # vscode dropped from PINS_SCHEMA: the whole vscode section removed
+            ("schema", "x"),  # the schema check removed from load_pins: the wrong schema tag (named is the tag, not a key)
+            ("pluginsCopies.0.name", ".."),  # "a folder name" as "a string": . on its own
+            ("pluginsCopies.0.name", "a\\b"),  # "a folder name" as "a string": a path separator
+            ("pluginsCopies.0.url", "http://example.invalid/a.git"),  # "an https URL" as "a string": plain http
+            ("pluginsCopies.0.commit", "main"),  # "a commit hash" as "a string": a branch name
+            ("pluginsCopies.0.commit", "-" * 40),  # "a commit hash" as "a string": 40 characters that are not hexadecimal
+            ("labview.versionPrefix", ""),  # "a version prefix" as "a string": the empty prefix matches every version
+            ("labview.versionPrefix", "26 "),  # "a version prefix" as "a string": a character no version has
+            ("labview.versionPrefix", "..."),  # "a version prefix" without the digit clause: dots only match no version
+            ("labview.probe.inputs", []),  # ("a non-empty list", "a number") back to ["a number"]: a probe with no input
         ]
         for key, value in cases:
             doc = json.loads(good)
