@@ -156,12 +156,15 @@ class Run(unittest.TestCase):
         unknown = self.old[-1][:-1] + ("0" if self.old[-1][-1] != "0" else "1")
         state = self.plan(self.issue(self.old).replace(self.old[-1], unknown))
         self.assertEqual((state.state, state.reason), ("skip", "the stamp line of the issue is not in the history of the form"))
+        self.assertIsNone(state.body)
 
     def test_an_issue_without_one_stamp_and_a_heading_is_left_alone(self):
-        self.assertEqual(self.plan("### Something else\n\nNo procedure here.\n").reason, "the body has 0 stamp lines, not one")
-        self.assertEqual(self.plan(self.issue(self.old) + self.old[-1] + "\n").reason, "the body has 2 stamp lines, not one")
-        moved = self.issue(self.old).replace(self.heading, "### Somewhere else")
-        self.assertEqual(self.plan(moved).reason, "the body has no heading of the procedure field above its stamp line")
+        for body, reason in (("### Something else\n\nNo procedure here.\n", "the body has 0 stamp lines, not one"),
+                            (self.issue(self.old) + self.old[-1] + "\n", "the body has 2 stamp lines, not one"),
+                            (self.issue(self.old).replace(self.heading, "### Somewhere else"),
+                             "the body has no heading of the procedure field above its stamp line")):
+            state = self.plan(body)
+            self.assertEqual((state.state, state.body, state.reason), ("skip", None, reason))
 
     def test_apply_rewrites_only_what_is_not_current(self):
         class Client:
@@ -180,8 +183,62 @@ class Run(unittest.TestCase):
         client = Client([{"number": 3, "body": self.issue(self.new)}, {"number": 1, "body": self.issue(self.old)},
                         {"number": 2, "body": "no stamp line"}, {"number": 4, "body": None}])
         self.assertEqual(sync.apply(client, self.new, self.heading, self.history, self.commit_id, out=lambda *_: None),
-                         (1, 2, 1))
+                         (1, 2, 1, []))
         self.assertEqual(client.calls, [("body", 1), ("comment", 1)])
+
+    def test_an_issue_is_rewritten_whole_or_not_at_all(self):
+        old, log = self.issue(self.old), []
+
+        class Client:
+            def __init__(self, comment_fails, body_fails):
+                self.calls, self.comment_fails, self.body_fails = [], comment_fails, body_fails
+
+            def open_runs(self):
+                return [{"number": 3, "body": old}, {"number": 1, "body": old}, {"number": 2, "body": old}]
+
+            def set_body(self, number, body):
+                self.calls.append(("body", number, body))
+                if number in self.body_fails:
+                    raise sync.Error("HTTP 502")
+
+            def add_comment(self, number, body):
+                self.calls.append(("comment", number, body))
+                if number in self.comment_fails:
+                    raise sync.Error("HTTP 502")
+
+        client = Client(comment_fails=(1,), body_fails=(3,))
+        self.assertEqual(sync.apply(client, self.new, self.heading, self.history, self.commit_id, out=log.append),
+                         (1, 0, 0, [1, 3]))
+        self.assertEqual([(kind, number) for kind, number, _ in client.calls],
+                         [("body", 1), ("comment", 1), ("body", 1), ("body", 2), ("comment", 2), ("body", 3)])
+        self.assertEqual(client.calls[2][2], old)
+        self.assertEqual(client.calls[0][2], client.calls[3][2])
+        self.assertNotEqual(client.calls[0][2], old)
+        self.assertEqual(log[0], f"{sync.PREFIX}#1 is not rewritten: its comment could not be posted (HTTP 502); its body is "
+                                 f"written back as it was, and a later run rewrites it")
+        self.assertEqual(log[-1], f"{sync.PREFIX}1 rewritten, 0 left alone, 0 current; not rewritten after an API error: 1, 3")
+
+    def test_when_the_body_cannot_be_written_back_the_log_carries_the_comment(self):
+        old, log = self.issue(self.old), []
+
+        class Client:
+            bodies = 0
+
+            def open_runs(self):
+                return [{"number": 1, "body": old}]
+
+            def set_body(self, number, body):
+                self.bodies += 1
+                if self.bodies > 1:
+                    raise sync.Error("HTTP 502")
+
+            def add_comment(self, number, body):
+                raise sync.Error("HTTP 502")
+
+        self.assertEqual(sync.apply(Client(), self.new, self.heading, self.history, self.commit_id, out=log.append)[-1], [1])
+        self.assertEqual(len(log), 2)
+        self.assertIn("has the current steps and no comment (the comment could not be posted: HTTP 502; its body could not "
+                      "be written back: HTTP 502). The comment, to post by hand:\nThe test `", log[0])
 
     def test_the_stamp_of_the_committed_form_is_in_its_history(self):
         new, _, _ = sync.committed()

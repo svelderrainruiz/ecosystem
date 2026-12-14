@@ -18,7 +18,9 @@ the changed, the added and the retired step IDs.
     python3 tools/partner_run_sync.py --apply      rewrites the open run issues of GITHUB_REPOSITORY (the token is GH_TOKEN)
     python3 tools/partner_run_sync.py --show FILE  prints how the issue body in FILE is rewritten, or why it is left alone
 
-Standard library only. A run writes nothing but the body of a rewritten issue and one comment on it.
+Standard library only. A run writes nothing but the body of a rewritten issue and one comment on it. An issue is
+rewritten whole or not at all, and an API error on one issue does not stop the others: the run ends with exit
+code 2 and names the issues a later run has to rewrite.
 """
 import argparse
 import difflib
@@ -310,10 +312,17 @@ class GitHub:
 
 
 def apply(client, new, heading_line, old_block_of, commit, out=print):
-    """Rewrites the open run issues that are not current. Returns (rewritten, skipped, current)."""
+    """Rewrites the open run issues that are not current. Returns (rewritten, left alone, current, failed).
+
+    An issue is rewritten whole or not at all: when its comment cannot be posted, its body is written back as it
+    was. An API error on one issue does not stop the others. The numbers of the issues not rewritten are in the
+    last line of the log, and a later run rewrites them.
+    """
     counts = [0, 0, 0]
+    failed = []
     for issue in sorted(client.open_runs(), key=lambda issue: issue["number"]):
-        state = plan(issue.get("body") or "", new, heading_line, old_block_of, commit)
+        body = issue.get("body") or ""
+        state = plan(body, new, heading_line, old_block_of, commit)
         number = issue["number"]
         if state.state == "current":
             counts[2] += 1
@@ -321,14 +330,33 @@ def apply(client, new, heading_line, old_block_of, commit, out=print):
         elif state.state == "skip":
             counts[1] += 1
             out(f"{PREFIX}#{number} is left alone: {state.reason}")
+            continue
         else:
+            try:
+                client.set_body(number, state.body)
+            except Error as e:
+                failed.append(number)
+                out(f"{PREFIX}#{number} is not rewritten: {e}; a later run rewrites it")
+                continue
+            try:
+                client.add_comment(number, state.comment)
+            except Error as e:
+                failed.append(number)
+                try:
+                    client.set_body(number, body)
+                except Error as e2:
+                    out(f"{PREFIX}#{number} has the current steps and no comment (the comment could not be posted: {e}; "
+                        f"its body could not be written back: {e2}). The comment, to post by hand:\n{state.comment}")
+                    continue
+                out(f"{PREFIX}#{number} is not rewritten: its comment could not be posted ({e}); its body is written back "
+                    f"as it was, and a later run rewrites it")
+                continue
             counts[0] += 1
-            client.set_body(number, state.body)
-            client.add_comment(number, state.comment)
             out(f"{PREFIX}#{number} rewritten: changed {', '.join(state.changed) or 'none'}; "
                 f"added {', '.join(state.added) or 'none'}; retired {', '.join(state.retired) or 'none'}")
-    out(f"{PREFIX}{counts[0]} rewritten, {counts[1]} left alone, {counts[2]} current")
-    return tuple(counts)
+    out(f"{PREFIX}{counts[0]} rewritten, {counts[1]} left alone, {counts[2]} current"
+        + (f"; not rewritten after an API error: {', '.join(str(n) for n in failed)}" if failed else ""))
+    return (*counts, failed)
 
 
 def main(argv=None, root=ROOT):
@@ -361,7 +389,9 @@ def main(argv=None, root=ROOT):
         repo = os.environ.get("GITHUB_REPOSITORY")
         if not token or not repo:
             raise Error("--apply needs GH_TOKEN and GITHUB_REPOSITORY in the environment")
-        apply(GitHub(repo, token), new, heading_line, lambda stamp: historical_block(stamp, root), commit)
+        failed = apply(GitHub(repo, token), new, heading_line, lambda stamp: historical_block(stamp, root), commit)[-1]
+        if failed:
+            raise Error(f"{len(failed)} issue{'s' if len(failed) != 1 else ''} not rewritten (the lines above say which)")
         return 0
     except (Error, forms.FormError, OSError, UnicodeDecodeError, subprocess.CalledProcessError) as e:
         print(f"{PREFIX}error: {e}", file=sys.stderr)
