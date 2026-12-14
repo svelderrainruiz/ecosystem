@@ -4,9 +4,10 @@ Builds the installer test kit on this Windows PC (installer/BUILD-WINDOWS.md, #2
 It builds from this public repository's own tree, so a released copy builds for anyone (SYS-REQ-013, ecosystem#36). It uses a
 separate clean clone, <Work>\src, made anonymously with Git's credential helpers disabled, so it needs no GitHub sign-in and edits
 in the folder you have open in VS Code never block the build. It checks out -Ref (a branch, a tag such as v0.1.0, or a 40-digit
-commit), writes the stand-in payload, then runs installer.build check, vmkit build and vmkit verify. If the kit for that commit
-already exists and is not empty, it verifies that kit again instead of rebuilding it. It installs nothing and never starts
-installer.exe. It lives outside installer/ because everything under installer/ is installer source (build file list, footprint scan).
+commit), then runs installer.build check, vmkit build and vmkit verify. The kit embeds the stand-in runner payload committed as
+installer/guest/stand-in-payload.txt (ecosystem#56). If the kit for that commit already exists and is not empty, it verifies
+that kit again instead of rebuilding it. It installs nothing and never starts installer.exe. It lives outside installer/
+because everything under installer/ is installer source (build file list, footprint scan).
 
 It stops at the first failing step and exits with that step's exit code. A refusal of its own is one line and exit code 2.
 #>
@@ -22,7 +23,6 @@ Set-StrictMode -Version Latest
 
 $Url = 'https://github.com/svelderrainruiz/ecosystem.git'
 $ReportRepo = 'svelderrainruiz/ecosystem'
-$PayloadText = 'Stand-in runner payload for a UI test build.'
 
 function Stop-Build([string]$Line, [int]$Code) {
     Write-Host $Line
@@ -44,7 +44,6 @@ if (-not $Work) {
     $Work = Join-Path $env:USERPROFILE 'installer-test'
 }
 $src = Join-Path $Work 'src'
-$payload = Join-Path $Work 'stand-in-payload.txt'
 foreach ($tool in @('git', 'python')) {
     if (-not (Get-Command $tool -CommandType Application -ErrorAction SilentlyContinue)) { Stop-Build "Refused: $tool is not on PATH." 2 }
 }
@@ -90,7 +89,6 @@ if ($LASTEXITCODE -ne 0 -or "$head" -notmatch '^[0-9a-f]{40}$') { Stop-Build 'Re
 $c = "$head".Substring(0, 12)
 $kit = Join-Path (Join-Path $Work 'kit') $c
 
-Set-Content -LiteralPath $payload -Value $PayloadText -Encoding ascii -ErrorAction Stop
 $env:PYTHONDONTWRITEBYTECODE = '1'
 Push-Location -LiteralPath $src -ErrorAction Stop
 try {
@@ -101,7 +99,7 @@ try {
         Invoke-Step 'vmkit verify' { python -m installer.guest.vmkit verify $kit } "The kit folder is left from an earlier run that did not finish: delete $kit and run the task again."
     }
     else {
-        Invoke-Step 'vmkit build' { python -m installer.guest.vmkit build --out $kit --payload $payload }
+        Invoke-Step 'vmkit build' { python -m installer.guest.vmkit build --out $kit }
         Invoke-Step 'vmkit verify' { python -m installer.guest.vmkit verify $kit }
     }
 }
