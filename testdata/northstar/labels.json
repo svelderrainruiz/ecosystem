@@ -1,0 +1,26 @@
+{
+  "schema": "ecosystem/northstar-labels@1",
+  "set": "northstar",
+  "notice": "Declared meaning, not sight. The four frames are 5x3 pixels made by a formula; nothing in them can be read. The labels state what the metric channels of northstar.tdms say at the indexed times, so a reader scores on this set by opening the files, resampling the channels and finding the frames by their recorded offsets and hashes.",
+  "frames": [
+    {"Order": 1, "CaptureMs": 1700000000017, "PngPath": "input/frame-00001.png", "Width": 5, "Height": 3, "PixelSha256Hex": "C353945CBB797EA630D7338761E66C89EDCC9AD28B0BD5C895DC9D57843B1256"},
+    {"Order": 2, "CaptureMs": 1700000001017, "PngPath": "input/frame-00003.png", "Width": 5, "Height": 3, "PixelSha256Hex": "B8CD5BD7C99179B5ECF49A3E6B8F07B62A0C7F8F9B0BECC5E4BA7838B84948AC"},
+    {"Order": 3, "CaptureMs": 1700000002999, "PngPath": "input/frame-00004.png", "Width": 5, "Height": 3, "PixelSha256Hex": "8FFB31D9D50A092D4C727A11A6873CCA7737C0811B72CFAC7B32AC17B0495F76"}
+  ],
+  "framePairs": [
+    {"Before": 1700000000017, "After": 1700000001017, "Meaning": "The CPU was at 12 percent at the first frame and at 20 percent at the second, both below the 90 percent line."},
+    {"Before": 1700000001017, "After": 1700000002999, "Meaning": "The CPU rose above 90 percent between the second and the third frame and was back at 22 percent at the third; the memory stayed above 8192 MB for part of the same time."}
+  ],
+  "chartPoints": [
+    {"Channel": "CpuPct", "Ms": 1700000001400, "Value": 88.8, "Threshold": 90, "Side": "below"},
+    {"Channel": "CpuPct", "Ms": 1700000001500, "Value": 96.0, "Threshold": 90, "Side": "above"},
+    {"Channel": "RamMb", "Ms": 1700000001200, "Value": 8120.0, "Threshold": 8192, "Side": "below"},
+    {"Channel": "RamMb", "Ms": 1700000001300, "Value": 8440.0, "Threshold": 8192, "Side": "above"},
+    {"Channel": "DiskPct", "Ms": 1700000001800, "Value": 44.0, "Threshold": 80, "Side": "below"}
+  ],
+  "expectedHits": [
+    {"Channel": "CpuPct", "Threshold": 90, "FirstAboveMs": 1700000001500},
+    {"Channel": "RamMb", "Threshold": 8192, "FirstAboveMs": 1700000001300},
+    {"Channel": "DiskPct", "Threshold": 80, "FirstAboveMs": null}
+  ]
+}
