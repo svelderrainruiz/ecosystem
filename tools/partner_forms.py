@@ -4,6 +4,7 @@ This script writes one GitHub issue form for each partner procedure from its tes
 
     filing    filing/VM-TEST.md       .github/ISSUE_TEMPLATE/partner-filing.yml
     runner    installer/VM-TEST.md    .github/ISSUE_TEMPLATE/partner-runner.yml
+    choice    concentrator/PARTNER-TEST.md   .github/ISSUE_TEMPLATE/partner-choice.yml
 
 Every step of a test becomes one task-list item of its form's procedure field, under its step ID, so that a person and an
 agent that follow the same steps tick the same IDs in one issue. When the Spanish sibling of a test exists, each item also
@@ -15,7 +16,7 @@ The forms are generated. Never edit them by hand: change a test file, or this sc
     python3 tools/partner_forms.py --check                  exit status 1 when a committed form differs from the generated one
     python3 tools/partner_forms.py --ids                    prints the step IDs of every test file, one per line
     python3 tools/partner_forms.py --stamps                 prints each step ID with the SHA-256 of its English text, for the Spanish files
-    python3 tools/partner_forms.py --procedure <name> ...   the same for one procedure (filing or runner)
+    python3 tools/partner_forms.py --procedure <name> ...   the same for one procedure (filing, runner or choice)
 
 A file that does not have the expected shape gives a message that names the file and the line or the step ID; nothing is
 written and the exit status is 2. Standard library only, no network access, and the same files give the same bytes.
@@ -62,14 +63,15 @@ class Procedure:
     """One procedure: its test file, its Spanish sibling, its form, and the shape of its steps and its sections.
 
     ``number`` says how a step line names its step: "item" in the filing kit (a numbered item of a numbered section, with the
-    section and the item in its ID); "kit" in the Runner installer (one bullet line per step, with the number of the step in
+    section and the item in its ID); "kit" in the Runner installer and in the test of the concentrator's partner choice (one bullet
+    line per step, with the number of the step in
     the kit in its ID). A part heading opens a part of the kit's procedure, in English (``Part A: ...``) or in
     Spanish (``Parte A: ...``). ``intros`` says that a section may hold text of its own before its first step, which the
-    form shows.
+    form shows. ``privacy`` is the checkboxes block that ends the form (``PRIVACY`` by default).
     """
 
     def __init__(self, key, test, spanish, form, step, bold_id, number, intros, name, title, label, description, intro,
-                 inputs, procedure_label, procedure_description):
+                 inputs, procedure_label, procedure_description, privacy=PRIVACY):
         self.key, self.test, self.spanish, self.form = key, test, spanish, form
         self.step = re.compile(step)
         self.bold_id = re.compile(bold_id)
@@ -78,6 +80,7 @@ class Procedure:
         self.name, self.title, self.label = name, title, label
         self.description, self.intro, self.inputs = description, intro, inputs
         self.procedure_label, self.procedure_description = procedure_label, procedure_description
+        self.privacy = privacy
 
     def section(self, title):
         """(key, True) for a heading that opens a section of the procedure, (None, False) for one that ends it."""
@@ -145,7 +148,56 @@ RUNNER = Procedure(
     "The steps of `installer/VM-TEST.md`, each with its step ID. Tick a step when it is done; write what you saw, if anything, "
     "under its line. Part C has no step ID: write what its block printed under its heading.",
 )
-PROCEDURES = {"filing": FILING, "runner": RUNNER}
+# The privacy block of the partner choice form. Only its first option differs from PRIVACY: a partner runs the partner choice on
+# the PC where they use VS Code (PARTNERS.md, "How a partner joins" and "The operator's own run"), so this form cannot ask
+# for a run in Windows Sandbox or in a VM only. The other two options are PRIVACY's.
+CHOICE_PRIVACY = [
+    "  - type: checkboxes",
+    "    id: privacy",
+    "    attributes:",
+    "      label: Before you submit",
+    "      options:",
+    "        - label: I ran the installer on the PC where I use VS Code, or in Windows Sandbox or in a VM I can throw away. "
+    "I know that the partner choice downloads the pinned LabVIEW Benchmark Actor from GitHub and installs it into VS Code for my user.",
+    "          required: true",
+    "        - label: This report has no customer data, and no user names, host names or paths from my real PC.",
+    "          required: true",
+    "        - label: I typed only made-up values (like `dummy token`), never a real secret.",
+    "          required: true",
+]
+CHOICE = Procedure(
+    "choice", "concentrator/PARTNER-TEST.md", "concentrator/PARTNER-TEST.es.md", ".github/ISSUE_TEMPLATE/partner-choice.yml",
+    r"^- \*\*(LC-T(\d+))\*\* (.+)$", r"\*\*(LC-T\d+)\*\*", "kit", True,
+    "Partner choice run", "Partner choice run: ", "procedure:choice",
+    "One run of the concentrator installer's partner choice (concentrator/PARTNER-TEST.md). The steps of the test are ticked in "
+    "the issue.",
+    ["One issue per run. A partner runs the partner choice on the PC where they use VS Code (PARTNERS.md); the repository's own "
+     "test runs are made in Windows Sandbox or in a VM that is thrown away afterwards. Use the installer of the release that your "
+     "kickoff issue names, or the one PARTNERS.md names under \"Before the first partner\".",
+     "Tick each step as you do it. The steps are the test `concentrator/PARTNER-TEST.md`, and they are the same for a person and "
+     "for an agent."] + NEVER,
+    [
+        ("input", "release", "Release", "The release whose installer you ran, from its tag (step LC-T4).", "concentrator-v0.2.0"),
+        ("input", "installer-sha256", "concentrator-installer.exe sha256",
+         "The concentrator-installer.exe line of the release's SHA256SUMS (step LC-T4).", None),
+        ("input", "kickoff", "Kickoff issue",
+         "Your kickoff issue (PARTNERS.md, \"How a partner joins\", step 1): owner/repo#N, or \"none\".", "owner/repo#N or none"),
+        ("dropdown", "where", "Where it ran", ["The PC where I use VS Code", "Windows Sandbox", "Windows VM", "Other"], None),
+        ("input", "windows", "Windows edition and build", "From `winver` on the PC where you ran the installer (step LC-T2).",
+         "Windows 11 Pro 26100"),
+        ("input", "vscode", "VS Code version", "The first line that `code.cmd --version` prints (step LC-T3).", "1.102.0"),
+        ("dropdown", "result", "Result", ["Every step I ran matched PARTNER-TEST.md",
+                                         "Some steps differ (write what you saw under each of them)",
+                                         "The installer stopped with an exit code (write it and its last line under LC-T13)",
+                                         "I stopped before the end"], None),
+        ("input", "minutes", "Minutes spent", "From LC-T1 to your last step. It tells us what a run costs.", "20"),
+    ],
+    "Procedure: tick each step when it is done",
+    "The steps of `concentrator/PARTNER-TEST.md`, each with its step ID. Tick a step when it is done; write what you saw, if "
+    "anything, under its line. Never paste the line of step LC-T7: it shows a path of your PC.",
+    privacy=CHOICE_PRIVACY,
+)
+PROCEDURES = {"filing": FILING, "runner": RUNNER, "choice": CHOICE}
 
 # Kept names of the filing procedure, used by other tools and tests.
 TEST, SPANISH, FORM = FILING.test, FILING.spanish, FILING.form
@@ -375,7 +427,7 @@ def render(sections, spanish, hashes, proc):
                  f"requirements snapshot sha256 {hashes['published'] or 'none'} · generator sha256 {hashes['generator']}")
     block(lines)
     out += ["    validations:", "      required: true"]
-    out += PRIVACY
+    out += proc.privacy
     return "\n".join(out) + "\n"
 
 
