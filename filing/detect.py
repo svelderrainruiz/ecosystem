@@ -414,8 +414,9 @@ def probe_labview(run, env, exe, cli, probe, kit, exists, verify, read_head, pro
     Server TCP/IP on the probe's port (vi_server_problem); otherwise the probe is not run either, with the reason
     vi-server-tcp-off, vi-server-port-mismatch or labview-ini-unreadable. Just before the call the kit reads the process list
     (processes, running_images) and records whether the target LabVIEW.exe, matched by its full path, is running (labviewWasRunning,
-    None without the list); after the call, whatever its outcome, close_started_labview closes it only when the call started it
-    (labviewClose, not-run when the CLI was not called). The close changes neither the state nor the reason.
+    None without the list); after the call, whatever its outcome and also when a call raised the helper's own error (the close then
+    runs from a finally, exactly once), close_started_labview closes it only when the call started it (ecosystem#207) (labviewClose,
+    not-run when the probe did not reach its call). The close changes neither the state nor the reason.
 
     A call that fails with -350000 in its output (cli_not_connected) is made exactly once more, with what is left of
     timeoutSeconds, which bounds both calls together (clock is time.monotonic): retry records retried, no-time-left when nothing is
@@ -442,31 +443,34 @@ def probe_labview(run, env, exe, cli, probe, kit, exists, verify, read_head, pro
             *(str(i) for i in probe["inputs"])]
     before = processes()
     out["labviewWasRunning"] = None if before is None else image_key(exe) in {image_key(i) for i in before}
-    budget, start = probe["timeoutSeconds"], clock()
-    r = run(argv, budget, env=env)
-    if r.missing:
-        out["reason"] = "labviewcli-missing"
-        return out
-    out["retry"] = "not-needed"
-    if cli_not_connected(r):
-        left = budget - (clock() - start)
-        if left > 0:
-            out["retry"] = "retried"
-            again = run(argv, left, env=env)
-            r = r if again.missing else again
+    # ecosystem#207: the close runs from the finally exactly once, also when a call raised the helper's own error.
+    try:
+        budget, start = probe["timeoutSeconds"], clock()
+        r = run(argv, budget, env=env)
+        if r.missing:
+            out["reason"] = "labviewcli-missing"
+            return out
+        out["retry"] = "not-needed"
+        if cli_not_connected(r):
+            left = budget - (clock() - start)
+            if left > 0:
+                out["retry"] = "retried"
+                again = run(argv, left, env=env)
+                r = r if again.missing else again
+            else:
+                out["retry"] = "no-time-left"
+        out["exitCode"] = r.exit_code
+        if r.timed_out:
+            out.update(state="failed", reason="timeout")
+        elif r.exit_code != 0:
+            out.update(state="failed", reason="exit-code")
+        elif probe_answer(r.stdout) != probe["expected"]:
+            out.update(state="failed", reason="wrong-answer")
         else:
-            out["retry"] = "no-time-left"
-    out["exitCode"] = r.exit_code
-    if r.timed_out:
-        out.update(state="failed", reason="timeout")
-    elif r.exit_code != 0:
-        out.update(state="failed", reason="exit-code")
-    elif probe_answer(r.stdout) != probe["expected"]:
-        out.update(state="failed", reason="wrong-answer")
-    else:
-        out["state"] = "passed"
-    out["labviewClose"] = close_started_labview(run, env, exe, cli, probe, out["labviewWasRunning"], processes, sleep)
-    return out
+            out["state"] = "passed"
+        return out
+    finally:
+        out["labviewClose"] = close_started_labview(run, env, exe, cli, probe, out["labviewWasRunning"], processes, sleep)
 
 
 # --- Node, Python, Git, VS Code -------------------------------------------------------------------------------------------------------

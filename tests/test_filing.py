@@ -811,6 +811,48 @@ class LabviewDetection(unittest.TestCase):
         p, run = self.probe(ok("42"), images=([], [LV_EXE], [LV_EXE], [LV_EXE], []))
         self.assertEqual((p["labviewClose"], self.slept, len(self.lists)), ("closed", [1, 1], 5))
 
+    def test_a_call_that_raises_after_labview_started_still_closes_it_once_and_the_error_reaches_the_caller(self):
+        # ecosystem#207: the first call started LabVIEW and the retry raises the helper's own OSError (a full disk). The close runs
+        # from the finally, exactly once, and the error still reaches the caller.
+        calls, lists, answers = [], iter(([], [LV_EXE], [])), [NOT_CONNECTED, OSError("disk full")]
+
+        def run(argv, timeout, env=None, cwd=None):
+            calls.append((list(argv), timeout, env))
+            if "CloseLabVIEW" in argv:
+                return ok()
+            answer = answers.pop(0)
+            if isinstance(answer, OSError):
+                raise answer
+            return answer
+
+        def processes():
+            return set(next(lists, []))
+        with self.assertRaises(OSError) as raised:
+            detect.probe_labview(run, {}, LV_EXE, CLI, PINS["labview"]["probe"], KIT, {VI}.__contains__,
+                                 lambda path, pin: None, lambda path, size: LV_INI[:size], processes, lambda s: None, lambda: 0)
+        self.assertEqual(str(raised.exception), "disk full")
+        # RunVI, its retry, then CloseLabVIEW once: the lists show LabVIEW not running before the call and running after it.
+        self.assertEqual([argv[argv.index("-OperationName") + 1] for argv, _, _ in calls], ["RunVI", "RunVI", "CloseLabVIEW"])
+
+    def test_a_call_that_raises_before_labview_was_listed_still_runs_the_close_and_the_error_reaches_the_caller(self):
+        # ecosystem#207: the first call raises before anything of it is known, so LabVIEW may have been started: the close runs
+        # from the finally, exactly once, and the error still reaches the caller.
+        calls, lists = [], iter(([], [LV_EXE], []))
+
+        def run(argv, timeout, env=None, cwd=None):
+            calls.append((list(argv), timeout, env))
+            if "CloseLabVIEW" in argv:
+                return ok()
+            raise OSError("disk full")
+
+        def processes():
+            return set(next(lists, []))
+        with self.assertRaises(OSError) as raised:
+            detect.probe_labview(run, {}, LV_EXE, CLI, PINS["labview"]["probe"], KIT, {VI}.__contains__,
+                                 lambda path, pin: None, lambda path, size: LV_INI[:size], processes, lambda s: None, lambda: 0)
+        self.assertEqual(str(raised.exception), "disk full")
+        self.assertEqual([argv[argv.index("-OperationName") + 1] for argv, _, _ in calls], ["RunVI", "CloseLabVIEW"])
+
     def test_a_labview_that_was_running_before_the_call_is_never_closed(self):
         for image in (LV_EXE, LV_EXE.lower()):
             p, run = self.probe(ok("42"), images=([LV_2025, image],))
@@ -866,10 +908,12 @@ class LabviewDetection(unittest.TestCase):
             p, run = self.probe(ok("42"), images=([], [LV_EXE]), **kw)
             self.assertEqual((p["reason"], p["labviewWasRunning"], p["labviewClose"], run.calls, self.lists),
                              (reason, None, "not-run", [], []), kw)
-        # A CLI that could not be started started no LabVIEW either.
-        p, run = self.probe(Result(missing=True), images=([], [LV_EXE]))
-        self.assertEqual((p["state"], p["reason"], p["labviewWasRunning"], p["labviewClose"], len(run.calls), len(self.lists)),
-                         ("not-run", "labviewcli-missing", False, "not-run", 1, 1))
+        # A CLI that could not be started started no LabVIEW either; the close still runs once (ecosystem#207): it reads the
+        # list once more and closes nothing unless LabVIEW is running now.
+        for after, closed, calls in (([LV_2025], "not-running", 1), ([LV_EXE], "closed", 2)):
+            p, run = self.probe(Result(missing=True), images=([], after, []))
+            self.assertEqual((p["state"], p["reason"], p["labviewWasRunning"], p["labviewClose"], len(run.calls)),
+                             ("not-run", "labviewcli-missing", False, closed, calls), after)
 
     def test_a_call_that_fails_with_minus_350000_is_made_once_more_with_the_time_left(self):
         # ecosystem#183: on a cold start the CLI gives up after about 60 s while LabVIEW keeps starting, so a second call finds it.
