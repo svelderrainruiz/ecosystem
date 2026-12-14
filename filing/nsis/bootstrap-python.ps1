@@ -3,7 +3,9 @@
 # checked again just before it runs, and run silently without touching PATH (ops#78: no global PATH rewrite); the folder is deleted
 # afterwards. Every step is bounded: all download attempts together get -DownloadTimeoutSeconds (each wait for the headers or for one
 # read gets only the time that is left, so a server that sends a byte now and then cannot hold the kit), and the installer gets
-# -TimeoutSeconds, then taskkill 30 s to end its tree and the installer 30 s more to exit. Exit codes: 0 installed, 40 bad pins, 41
+# -TimeoutSeconds inside a Windows Job object, whose every process is ended at the time-out, then 30 s to confirm that the installer
+# and every process it started have exited (without a job: taskkill 30 s to end its tree and the installer 30 s more to exit).
+# Exit codes: 0 installed, 40 bad pins, 41
 # download failed or not done within -DownloadTimeoutSeconds, 42 size or sha256 mismatch, 43 the installer could not be checked or
 # started, or failed, 44 the installer did not finish within -TimeoutSeconds and was ended, 45 no admin-only download folder could be
 # made, 46 the installer did not finish within -TimeoutSeconds and could not be ended for certain (taskkill did not succeed, or the
@@ -17,6 +19,155 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Add-Type -AssemblyName System.Net.Http
+# The installer runs inside a Windows Job object (ecosystem#159): a process started suspended is in the job before it runs its first
+# instruction, so every process it starts is a member too, and ending the job ends them all, those started after the time-out included.
+# Windows PowerShell 5.1 has no cmdlet for one, so the helper is compiled here; when it cannot be, the installer runs as before.
+try {
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+namespace Filing {
+    public static class KitJob {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct STARTUPINFO {
+            public int cb;
+            public string lpReserved;
+            public string lpDesktop;
+            public string lpTitle;
+            public int dwX;
+            public int dwY;
+            public int dwXSize;
+            public int dwYSize;
+            public int dwXCountChars;
+            public int dwYCountChars;
+            public int dwFillAttribute;
+            public int dwFlags;
+            public short wShowWindow;
+            public short cbReserved2;
+            public IntPtr lpReserved2;
+            public IntPtr hStdInput;
+            public IntPtr hStdOutput;
+            public IntPtr hStdError;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PROCESS_INFORMATION {
+            public IntPtr hProcess;
+            public IntPtr hThread;
+            public int dwProcessId;
+            public int dwThreadId;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JOBOBJECT_BASIC_ACCOUNTING_INFORMATION {
+            public long TotalUserTime;
+            public long TotalKernelTime;
+            public long ThisPeriodTotalUserTime;
+            public long ThisPeriodTotalKernelTime;
+            public int TotalPageFaultCount;
+            public int TotalProcesses;
+            public int ActiveProcesses;
+            public int TotalTerminatedProcesses;
+        }
+
+        private const uint CREATE_SUSPENDED = 0x00000004;
+        private const int JobObjectBasicAccountingInformation = 1;
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr CreateJobObjectW(IntPtr lpJobAttributes, string lpName);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool CreateProcessW(string lpApplicationName, string lpCommandLine, IntPtr lpProcessAttributes,
+            IntPtr lpThreadAttributes, bool bInheritHandles, uint dwCreationFlags, IntPtr lpEnvironment, string lpCurrentDirectory,
+            ref STARTUPINFO lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint ResumeThread(IntPtr hThread);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool TerminateJobObject(IntPtr hJob, uint uExitCode);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool QueryInformationJobObject(IntPtr hJob, int infoClass,
+            ref JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info, int length, IntPtr returnLength);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr handle);
+
+        // The process handle of every process Start started, by pid, open until Close: a Process object found by its pid cannot give the
+        // exit code of a process it did not start (.NET Framework: "Process was not started by this object"), and a process that has
+        // exited takes its exit code with it once no handle is open on it.
+        private static Dictionary<int, IntPtr> processes = new Dictionary<int, IntPtr>();
+
+        private static Win32Exception Refused(string call) {
+            int code = Marshal.GetLastWin32Error();
+            return new Win32Exception(code, call + " refused: " + new Win32Exception(code).Message);
+        }
+
+        public static IntPtr Create() {
+            IntPtr job = CreateJobObjectW(IntPtr.Zero, null);
+            if (job == IntPtr.Zero) throw Refused("CreateJobObjectW");
+            return job;
+        }
+
+        public static int Start(IntPtr job, string exe, string arguments) {
+            if (job == IntPtr.Zero) throw new ArgumentException("no job", "job");
+            STARTUPINFO startup = new STARTUPINFO();
+            startup.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+            PROCESS_INFORMATION process;
+            string commandLine = arguments.Length == 0 ? "\"" + exe + "\"" : "\"" + exe + "\" " + arguments;
+            if (!CreateProcessW(exe, commandLine, IntPtr.Zero, IntPtr.Zero, false, CREATE_SUSPENDED, IntPtr.Zero,
+                                System.IO.Path.GetDirectoryName(exe), ref startup, out process)) throw Refused("CreateProcessW");
+            try {
+                if (!AssignProcessToJobObject(job, process.hProcess)) throw Refused("AssignProcessToJobObject");
+                if (ResumeThread(process.hThread) == 0xFFFFFFFF) throw Refused("ResumeThread");
+            } catch {
+                // Started suspended, it has not run: end it, so that nothing of it stays.
+                TerminateProcess(process.hProcess, 1);
+                CloseHandle(process.hProcess);
+                throw;
+            } finally {
+                CloseHandle(process.hThread);
+            }
+            processes.Add(process.dwProcessId, process.hProcess);
+            return process.dwProcessId;
+        }
+
+        public static int ExitCode(int pid) {
+            IntPtr process;
+            if (!processes.TryGetValue(pid, out process)) throw new ArgumentException("no process " + pid, "pid");
+            uint code;
+            if (!GetExitCodeProcess(process, out code)) throw Refused("GetExitCodeProcess");
+            return (int)code;
+        }
+
+        public static void Terminate(IntPtr job) {
+            if (!TerminateJobObject(job, 1)) throw Refused("TerminateJobObject");
+        }
+
+        public static int Count(IntPtr job) {
+            if (job == IntPtr.Zero) throw new ArgumentException("no job", "job");
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info = new JOBOBJECT_BASIC_ACCOUNTING_INFORMATION();
+            if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, ref info, Marshal.SizeOf(info), IntPtr.Zero))
+                throw Refused("QueryInformationJobObject");
+            return info.ActiveProcesses;
+        }
+
+        public static void Close(IntPtr job) {
+            CloseHandle(job);
+            foreach (IntPtr process in processes.Values) CloseHandle(process);
+            processes.Clear();
+        }
+    }
+}
+"@
+} catch {
+    Write-Output "A job object could not be made: $($_.Exception.GetBaseException().Message -replace '[\r\n]+', ' '); a stalled installer is ended with taskkill instead."
+}
 
 try {
     $pin = (Get-Content -LiteralPath $Pins -Raw -Encoding UTF8 | ConvertFrom-Json).python
@@ -73,6 +224,7 @@ function New-DownloadFolder {
 }
 
 function Exit-Bootstrap([int]$code) {
+    if ($script:job) { try { [Filing.KitJob]::Close($script:job) } catch { } }
     if ($script:folder) {
         try { [IO.Directory]::Delete($script:folder, $true) } catch { Write-Output "Could not delete $($script:folder)." }
     }
@@ -144,32 +296,55 @@ try {
     }
 
     Write-Output "Installing Python $($pin.version) for all users"
-    $p = Start-Process -FilePath $exe -ArgumentList @('/quiet', 'InstallAllUsers=1', 'PrependPath=0', 'Include_test=0', 'Include_launcher=1', 'Shortcuts=0') -PassThru
-    # Bounded like every other external call of the kit (INST-REQ-109): a stalled installer is ended with its whole process tree.
+    # A Job object holds the installer and every process it starts (ecosystem#159); when Windows gives none, the installer runs as before.
+    $job = $null
+    try { $job = [Filing.KitJob]::Create() } catch {
+        Write-Output "A job object could not be made: $($_.Exception.GetBaseException().Message -replace '[\r\n]+', ' '); a stalled installer is ended with taskkill instead."
+    }
+    $installerArguments = '/quiet InstallAllUsers=1 PrependPath=0 Include_test=0 Include_launcher=1 Shortcuts=0'
+    if ($job) { $p = [Diagnostics.Process]::GetProcessById([Filing.KitJob]::Start($job, $exe, $installerArguments)) }
+    else { $p = Start-Process -FilePath $exe -ArgumentList @('/quiet', 'InstallAllUsers=1', 'PrependPath=0', 'Include_test=0', 'Include_launcher=1', 'Shortcuts=0') -PassThru }
+    # Bounded like every other external call of the kit (INST-REQ-109): a stalled installer is ended with its whole process tree. The
+    # installer runs inside the Job object, and at the time-out the job is ended, which ends the installer and every process it started,
+    # those that started after the time-out included (ecosystem#159); without a job, the taskkill path runs.
     if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {
-        # The System folder from Windows itself, not the SystemRoot variable, which the user who starts the elevated kit can set.
-        # taskkill has a limit too (ecosystem#145) and is started as a process, not with &: under 'Stop', a line it writes to stderr
-        # (a process of the tree that ended first) would end in the catch below with exit 43, not 44.
-        $psi = New-Object Diagnostics.ProcessStartInfo (Join-Path ([Environment]::SystemDirectory) 'taskkill.exe'), "/PID $($p.Id) /T /F"
-        $psi.UseShellExecute = $false
-        $psi.CreateNoWindow = $true
         $tree = $false
-        try {
-            $kill = [Diagnostics.Process]::Start($psi)
-            if ($kill.WaitForExit(30000)) {
-                $tree = $kill.ExitCode -eq 0
-                if (-not $tree) { Write-Output "taskkill ended with $($kill.ExitCode)." }
-            } else {
-                Write-Output 'taskkill did not finish within 30 s.'
-                try { $kill.Kill() } catch { }
+        if ($job) {
+            # TerminateJobObject ends every member of the job. The job gets 30 s to be empty, polled every 100 ms (a process leaves its job
+            # when it exits), and the installer 30 s more, below, as the taskkill and the installer do without a job.
+            try {
+                [Filing.KitJob]::Terminate($job)
+                $wait = [Diagnostics.Stopwatch]::StartNew()
+                while ($wait.ElapsedMilliseconds -lt 30000 -and [Filing.KitJob]::Count($job) -gt 0) { Start-Sleep -Milliseconds 100 }
+                $tree = [Filing.KitJob]::Count($job) -eq 0
+            } catch { Write-Output "The job of the Python installer could not be ended: $($_.Exception.GetBaseException().Message)" }
+        } else {
+            # The System folder from Windows itself, not the SystemRoot variable, which the user who starts the elevated kit can set.
+            # taskkill has a limit too (ecosystem#145) and is started as a process, not with &: under 'Stop', a line it writes to stderr
+            # (a process of the tree that ended first) would end in the catch below with exit 43, not 44.
+            $psi = New-Object Diagnostics.ProcessStartInfo (Join-Path ([Environment]::SystemDirectory) 'taskkill.exe'), "/PID $($p.Id) /T /F"
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            try {
+                $kill = [Diagnostics.Process]::Start($psi)
+                if ($kill.WaitForExit(30000)) {
+                    $tree = $kill.ExitCode -eq 0
+                    if (-not $tree) { Write-Output "taskkill ended with $($kill.ExitCode)." }
+                } else {
+                    Write-Output 'taskkill did not finish within 30 s.'
+                    try { $kill.Kill() } catch { }
+                }
+            } catch { Write-Output "taskkill could not be run: $($_.Exception.GetBaseException().Message)" }
+            # Ending taskkill does not end the installer. So unless taskkill ended the whole tree, the installer itself is ended, as in
+            # run.py's _kill_tree, and either way it is waited for, with a limit. It counts as ended only after a taskkill of its whole tree
+            # that succeeded; otherwise it, or a process it started, may still be running, and the kit says so (exit 46).
+            if (-not $tree) {
+                try { if (-not $p.HasExited) { $p.Kill() } } catch { Write-Output "The Python installer could not be ended: $($_.Exception.GetBaseException().Message)" }
             }
-        } catch { Write-Output "taskkill could not be run: $($_.Exception.GetBaseException().Message)" }
-        # Ending taskkill does not end the installer. So unless taskkill ended the whole tree, the installer itself is ended, as in
-        # run.py's _kill_tree, and either way it is waited for, with a limit. It counts as ended only after a taskkill of its whole tree
-        # that succeeded; otherwise it, or a process it started, may still be running, and the kit says so (exit 46).
-        if (-not $tree) {
-            try { if (-not $p.HasExited) { $p.Kill() } } catch { Write-Output "The Python installer could not be ended: $($_.Exception.GetBaseException().Message)" }
         }
+        # Either way the installer is waited for, with a limit. It counts as ended only when its whole tree was ended: by the job, which
+        # then has no process left, or by a taskkill that succeeded; otherwise it, or a process it started, may still be running, and the
+        # kit says so (exit 46).
         $ended = $false
         try { $ended = $p.WaitForExit(30000) } catch { }
         if (-not ($tree -and $ended)) {
@@ -179,8 +354,11 @@ try {
         Write-Output "The Python installer did not finish within $TimeoutSeconds s and was ended."
         Exit-Bootstrap 44
     }
-    if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) {
-        Write-Output "The Python installer ended with $($p.ExitCode)."
+    # A Process found by its pid cannot give the exit code of a process it did not start itself (measured in Windows PowerShell 5.1: it
+    # gives nothing), so inside the job the helper reads it from the handle it keeps of the installer.
+    $exitCode = if ($job) { [Filing.KitJob]::ExitCode($p.Id) } else { $p.ExitCode }
+    if ($exitCode -ne 0 -and $exitCode -ne 3010) {
+        Write-Output "The Python installer ended with $exitCode."
         Exit-Bootstrap 43
     }
     Exit-Bootstrap 0
