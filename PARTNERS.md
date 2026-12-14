@@ -104,3 +104,4 @@ files, server status file and running server are unchanged.
 | Login | Kickoff issue | Folder | Status |
 |---|---|---|---|
 | `suresh06-lv` | [VITechnologies/projectbuddy#428](https://github.com/VITechnologies/projectbuddy/issues/428) | `partners/suresh06-lv/` | kickoff assigned on 2026-12-04; his results are carried from #428 ([#27](https://github.com/svelderrainruiz/ecosystem/issues/27)) |
+| `anacazu` | [#218](https://github.com/svelderrainruiz/ecosystem/issues/218) | `partners/anacazu/` | kickoff assigned on 2026-12-14; she waits for the filing kit's procedure form (ecosystem#216), and the operator runs the same forms in parallel |
