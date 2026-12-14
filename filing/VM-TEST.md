@@ -61,11 +61,32 @@ and Node installs and the clones.
 
 ## 2. A machine with VIPM Pro and LabVIEW 2026 Q3 64-bit
 
+**Before you start in this section.** Each of the three is a missing prerequisite, never a LabVIEW activation failure:
+
+- **VI Server TCP/IP** is on, as in step 1. Without it every LabVIEW CLI call fails with error -350000.
+- **Git for Windows.** The kit installs the pinned Git for Windows for all users when it finds no Git in Program Files
+  (ecosystem#108). A kit built before that change does not install Git: on a fresh VM without Git, such a kit ends with exit
+  code 3 and `pluginsCopies` failed with `git-missing`. Install the Git for Windows 64-bit setup by hand, or build the kit from
+  a commit that has ecosystem#108, then run the kit again.
+- **One LabVIEW 2026 Q3 64-bit answers on port 3363, the one `LabVIEW.exe` that the call names with `-LabVIEWPath`.** The
+  CLI's error `-350003` is not `-350000`: it means the instance answering on port 3363 is not the instance the call asked
+  for, because another LabVIEW version or a second copy started by hand owns the port. That is a target mismatch, which a
+  longer connection timeout or another retry cannot correct. Check which `LabVIEW.exe` owns the port (Task Manager's Details
+  tab), quit it, then run the kit again.
+
 1. In LabVIEW 2026 Q3, enable TCP/IP in Tools » Options » VI Server with port 3363, click OK and quit LabVIEW. The probe needs
    VI Server TCP/IP on that port, and the kit only reads `LabVIEW.ini`: it never turns the setting on itself (ecosystem#187;
    without it every LabVIEW CLI call fails with error -350000, which is not the slow start of ecosystem#183). Close VIPM too,
    then run the kit elevated.
-2. Check:
+2. Run the kit cold first: no LabVIEW is running, so `labview.probe.labviewWasRunning` is false. On a cold start the
+   LabVIEW CLI waits for LabVIEW for 60 seconds (`AfterLaunchOpenAppReferenceTimeoutInSecond`, the default in
+   `LabVIEWCLI.ini`) and can then fail with -350000 while LabVIEW is still starting. The kit makes the same call once more
+   within the probe's timeout (ecosystem#183, closed by #191) and records it in `labview.probe.retry`: `retried`,
+   `no-time-left`, `not-needed` or `not-run`. If the probe is `failed` after that retry and the CLI's own log still shows
+   -350000, LabVIEW needed still longer: start LabVIEW 2026 Q3 64-bit by hand, wait for its start window, run the kit again
+   (warm; `labviewWasRunning` is then true and `labviewClose` is `not-started-by-probe`) and record both runs in
+   svelderrainruiz/ecosystem-ops#106, the coordination issue.
+3. Check:
    - `vipm.state` is `pro`;
    - `labview.present` is true with `version` 26.3.x;
    - `labview.probe.state` is `passed` and `prerequisitesMet` is true. `not-run` with `vi-server-tcp-off`,
@@ -73,18 +94,19 @@ and Node installs and the clones.
      `LabVIEW.exe`, and the kit did not call the LabVIEW CLI. `not-run` with `probe-vi-size-mismatch` or
      `probe-vi-sha256-mismatch` means the installed `filing\probe\activation-probe.vi` is not the one the kit was built with;
      `failed` with `exit-code` or `timeout` means the LabVIEW CLI could not run it, and the CLI's own log names why (LabVIEW
-     error 1031 means the VI's connector pane is not the one RunVI opens it with);
+     error 1031 means the VI's connector pane is not the one RunVI opens it with; -350000 there is the slow start of step 2;
+     -350003 is the target mismatch named under Before you start);
    - `labview.probe.labviewWasRunning` is false and `labview.probe.labviewClose` is `closed`, and after setup no LabVIEW
      process remains that was not running before (Task Manager's Details tab lists no `LabVIEW.exe`): the probe closes the
      LabVIEW its call started (ecosystem#183). `close-failed` or `still-running` means the LabVIEW CLI could not close it; the
      kit never ends a process itself, so quit that LabVIEW by hand;
    - the inventory lists the two copies (subject 2), the machine's programs (subject 3) and the kit (subject 4). Its kit hash equals
      the kit's SHA256SUMS line.
-3. Run the kit again: the three files are unchanged.
-4. As the machine's user (not elevated), install LBA in VS Code if it is not there yet: `code --install-extension
+4. Run the kit again: the three files are unchanged.
+5. As the machine's user (not elevated), install LBA in VS Code if it is not there yet: `code --install-extension
    svelderrainruiz.labview-benchmark-actor`. The kit never installs it.
-5. Start a capture in LBA and check that LBA merges the inventory into its own `machine.cdx.json` (labview-benchmark-actor#247).
+6. Start a capture in LBA and check that LBA merges the inventory into its own `machine.cdx.json` (labview-benchmark-actor#247).
    That check belongs to LBA: the kit does not write that file.
-6. Report in ecosystem#106: the kit's SHA256SUMS line, the exit codes of both runs, `capabilities`, the probe's state, reason,
+7. Report in ecosystem#106: the kit's SHA256SUMS line, the exit codes of both runs, `capabilities`, the probe's state, reason,
    `labviewWasRunning`, `labviewClose` and `retry`, and the number of components per subject. Do not report the paths, the user name or
    the program list.
