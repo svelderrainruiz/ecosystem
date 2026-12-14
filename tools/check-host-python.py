@@ -24,7 +24,10 @@ It prints one line per interpreter found, with its version, then `RESULT: PASS` 
 home folder start with `~`, and the user name and host name are never printed. On Windows a path is expanded to its long
 form first, and the home folder's 8.3 short form (`C:\\Users\\ALICE~1`) is shortened to `~` too. Exit 0 on PASS, 1 on FAIL.
 
-Everything the check reads from the host goes through a Probe, so tests feed it recorded outputs instead.
+Everything the check reads from the host goes through a Probe, so tests feed it recorded outputs instead. On Windows the
+bytes `where.exe` and `py` print are decoded in the code page they write in (the console output code page, or the ANSI
+one without a console, for `where.exe`; UTF-8, otherwise the ANSI code page, for `py`), so that a non-ASCII path is read
+correctly on a host whose console code page is not 65001.
 """
 import ntpath
 import os
@@ -72,13 +75,17 @@ class Probe:
         return done.returncode, (done.stdout or "") + (done.stderr or "")
 
     def run_stdout(self, argv):
-        """Like run, but stdout only, for tools whose stderr is a note (`where.exe`, `which`)."""
+        """Like run, but stdout only, for tools whose stderr is a note (`where.exe`, `which`); the bytes of `where.exe`
+        and `py` are decoded in the code page they write in (decode_native)."""
         try:
-            done = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                  timeout=TIMEOUT, stdin=subprocess.DEVNULL)
+            done = subprocess.run(argv, capture_output=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError) as exc:
             return None, type(exc).__name__
-        return done.returncode, done.stdout or ""
+        return done.returncode, decode_native(argv[0], done.stdout or b"", self.code_pages())
+
+    def code_pages(self):
+        """(console output code page, ANSI code page), which decode_native decodes `where.exe` and `py` in."""
+        return windows_code_pages()
 
     def registrations(self):
         import winreg
@@ -143,6 +150,39 @@ def _win_path(function, path):
     except (OSError, AttributeError, ValueError):
         return path
     return buf.value if 0 < got < size and buf.value else path
+
+
+def windows_code_pages():
+    """(console output code page, ANSI code page), the code pages `where.exe` and `py` write in; (0, 0) off Windows,
+    where there is none to read."""
+    if sys.platform != "win32":
+        return 0, 0
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetConsoleOutputCP.restype = ctypes.c_uint
+    kernel32.GetACP.restype = ctypes.c_uint
+    return kernel32.GetConsoleOutputCP() or 0, kernel32.GetACP()
+
+
+def decode_native(program, data, pages):
+    """The text of the bytes `program` printed, which a Windows tool writes in a code page rather than UTF-8:
+    `where.exe` in the console output code page, or the ANSI one when the process has no console (pages[0] is then 0),
+    and `py` in the ANSI code page unless its bytes are valid UTF-8. pages is what windows_code_pages() returns. Any
+    other program, and everything off Windows, is UTF-8. Bytes a code page cannot decode become U+FFFD."""
+    name = ntpath.basename(program).lower() if os.name == "nt" else ""
+    codec = "utf-8"
+    if name == "where.exe":
+        codec = f"cp{pages[0] or pages[1]}"
+    elif name == "py":
+        try:
+            return data.decode("utf-8")
+        except UnicodeDecodeError:
+            codec = f"cp{pages[1]}"
+    try:
+        return data.decode(codec, errors="replace")
+    except LookupError:
+        return data.decode("mbcs", errors="replace")
 
 
 class UnexpectedValueType(OSError):
