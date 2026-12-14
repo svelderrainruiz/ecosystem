@@ -39,7 +39,9 @@ and CVE-2026-42171); an older or unreadable version is refused with `OutdatedToo
 skips that check.
 The build runs every tool it starts, makensis included, without `NSISDIR` and
 `NSISCONFDIR`, whatever their case (ecosystem#163): either would give makensis
-another NSIS's stubs, plugins or `nsisconf.nsh`. A host makensis that finds its
+another NSIS's stubs, plugins or `nsisconf.nsh`. `-NOCONFIG` is one of the
+pinned compile flags (`installer/pins.json`, ecosystem#166), so no
+`nsisconf.nsh` outside the checkout is read. A host makensis that finds its
 data only through `NSISDIR` therefore fails: `installer.exe` and the filing kit
 refuse it at the version read, because without its data it cannot report a
 version, and the concentrator kit, which reads no version, fails to compile

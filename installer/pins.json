@@ -15,7 +15,7 @@
       "SetCompressor /SOLID lzma",
       "SetCompressorDictSize 8"
     ],
-    "flags": ["-V2", "-INPUTCHARSET", "UTF8"]
+    "flags": ["-V2", "-NOCONFIG", "-INPUTCHARSET", "UTF8"]
   },
   "runner_payload": {
     "sha256": null

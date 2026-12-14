@@ -2829,7 +2829,7 @@ class Cli(unittest.TestCase):
                     mock.patch.object(kit.build, "download_dir", lambda: d), \
                     mock.patch.object(kit, "checked_run", lambda argv, cwd: calls.append((argv, cwd))):
                 kit.build_installer(own, Path(d) / kit.EXE)
-            self.assertEqual(calls[0][0][:2], ["makensis", "-NOCONFIG"], "no nsisconf.nsh from outside the checkout")
+            self.assertIn("-NOCONFIG", calls[0][0], "no nsisconf.nsh from outside the checkout")
             self.assertEqual(Path(calls[0][1]), own / "filing" / "nsis")
 
     def test_the_kit_refuses_each_build_module_from_elsewhere_and_files_the_clean_check_skips(self):

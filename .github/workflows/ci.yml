@@ -74,19 +74,19 @@ jobs:
       - name: makensis -WX main.nsi
         working-directory: installer/nsis
         shell: pwsh
-        run: '& $env:MAKENSIS -WX main.nsi'
+        run: '& $env:MAKENSIS -WX -NOCONFIG main.nsi'
       - name: makensis -WX main.nsi with the test-only engine override
         working-directory: installer/nsis
         shell: pwsh
-        run: '& $env:MAKENSIS -WX ''-DENGINE_EXE=C:\fake\docker.exe'' -DRUNNER_TEST_BUILD=1 main.nsi'
+        run: '& $env:MAKENSIS -WX -NOCONFIG ''-DENGINE_EXE=C:\fake\docker.exe'' -DRUNNER_TEST_BUILD=1 main.nsi'
       - name: makensis -WX concentrator.nsi (the concentrator's per-user installer)
         working-directory: concentrator/nsis
         shell: pwsh
-        run: '& $env:MAKENSIS -WX concentrator.nsi'
+        run: '& $env:MAKENSIS -WX -NOCONFIG concentrator.nsi'
       - name: makensis -WX filing.nsi (the filing kit's per-machine installer, ecosystem#106)
         working-directory: filing/nsis
         shell: pwsh
-        run: '& $env:MAKENSIS -WX filing.nsi'
+        run: '& $env:MAKENSIS -WX -NOCONFIG filing.nsi'
 
   partner-files:
     name: partner files
