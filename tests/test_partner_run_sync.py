@@ -64,7 +64,7 @@ class Run(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name) / "repo"
-        for name in ("tools/partner_forms.py", "tools/partner_run_sync.py", ".github/ISSUE_TEMPLATE/installer-test-run.yml"):
+        for name in ("tools/partner_forms.py", "tools/partner_run_sync.py"):
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, target)
@@ -84,6 +84,7 @@ class Run(unittest.TestCase):
         (self.root / "filing").mkdir(exist_ok=True)
         for name, text in ((forms.TEST, test), (forms.SPANISH, spanish_text)):
             (self.root / name).write_text(text, encoding="utf-8", newline="\n")
+        (self.root / forms.FORM).parent.mkdir(parents=True, exist_ok=True)
         (self.root / forms.FORM).write_text(forms.build(self.root), encoding="utf-8", newline="\n")
 
     def commit(self, message):

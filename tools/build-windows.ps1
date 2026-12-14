@@ -117,7 +117,7 @@ if ($line.Count -eq 1) {
     if ($mentions.Count -eq 1 -and $line[0] -cmatch '^([0-9a-f]{64})  installer\.exe$') {
         $hash = $Matches[1]
         $repoPath = ($ReportRepo.Split('/') | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
-        $url = "https://github.com/$repoPath/issues/new?template=$([uri]::EscapeDataString('installer-test-run.yml'))"
+        $url = "https://github.com/$repoPath/issues/new?template=$([uri]::EscapeDataString('partner-runner.yml'))"
         $url += "&built-from=$([uri]::EscapeDataString($c))&installer-sha256=$([uri]::EscapeDataString($hash))"
         if ($Request -gt 0) { $url += "&request=$([uri]::EscapeDataString("#$Request"))" }
         Write-Host "Report your run: $url"

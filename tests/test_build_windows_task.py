@@ -24,7 +24,7 @@ OTHER = "fedcba9876543210fedcba9876543210fedcba98"
 URL = "https://github.com/svelderrainruiz/ecosystem.git"
 SUMS_LINE = "abcd0123" * 8 + "  installer.exe"
 REPORT_LINE = ("Report your run: https://github.com/svelderrainruiz/ecosystem/issues/new"
-               f"?template=installer-test-run.yml&built-from={HEAD[:12]}&installer-sha256=" + "abcd0123" * 8)
+               f"?template=partner-runner.yml&built-from={HEAD[:12]}&installer-sha256=" + "abcd0123" * 8)
 
 STUB_HEAD = "#!/bin/sh\nPATH=/usr/bin:/bin; export PATH\nprintf '%s|%s|%s\\n' \"$(basename \"$0\")\" \"$PWD\" \"$*\" >> \"$STUB_LOG\"\n"
 STUBS = {
@@ -317,8 +317,8 @@ class TaskAndGuideTests(unittest.TestCase):
     def test_report_links_open_the_forms_of_this_repository(self):
         """ecosystem#95: every report link of the script and the guides opens an issue form of this public repository."""
         self.assertIn("$ReportRepo = 'svelderrainruiz/ecosystem'\n", SCRIPT.read_text(encoding="ascii").replace("\r\n", "\n"))
-        self.assertIn("'installer-test-run.yml'", SCRIPT.read_text(encoding="ascii"))
-        self.assertTrue((FORMS / "installer-test-run.yml").is_file())
+        self.assertIn("'partner-runner.yml'", SCRIPT.read_text(encoding="ascii"))
+        self.assertTrue((FORMS / "partner-runner.yml").is_file())
         links = []
         for doc in (GUIDE, ROOT / "installer" / "VM-TEST.md", FORMS / "config.yml"):
             links += re.findall(r"https://github\.com/svelderrainruiz/[^\s>)'\"`]+", doc.read_text(encoding="utf-8"))

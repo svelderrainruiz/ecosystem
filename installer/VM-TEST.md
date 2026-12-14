@@ -1,6 +1,6 @@
 # Windows VM test kit for the interactive installer
 
-Test in a Windows VM you can throw away. The VM needs no internet. From your host, file an **Installer test run** issue using the build task's `Report your run:` link or **Issues > New issue > Installer test run**. See [How to report](#how-to-report) for the step lines.
+Test in a Windows VM you can throw away. The VM needs no internet. From your host, file a **Runner installer run** issue using the build task's `Report your run:` link or **Issues > New issue > Runner installer run**. See [How to report](#how-to-report) for the step lines.
 
 A step ends with a tag: READ (expected from the code, never seen on Windows yet) or MEASURED (a guest run already showed it; the guest case is named). NOT KNOWN means nobody can say yet: report what you see. The code sets no heading on its pages, so each page is named by its first field. Every page except the NI docker image page also shows a help text above its first field (issue 329); the step quotes it. Quoted texts are copied from the installer; `(src: <file> <name>)` says which file, and which function or key in it, to read them from.
 
@@ -105,7 +105,7 @@ READ for rows 1 to 8; C8d is the direct start that REPORT L3 measured with the i
 
 ## How to report
 
-In the **Installer test run** issue form, put one line per step in **Step lines**: `T4 ok`, or `T7 saw: <up to 80 characters>`; for part C the block prints the line. A step with several parts: report the first part that differs. Screenshots stay in the VM. Type only obviously fake values (`dummy-token`), never a real secret, and never paste a path that holds a user name. Metadata only: no file contents, no host or user names.
+In the **Runner installer run** issue form, tick each step (`RI-T<number>`) when it is done, and write what you saw under its line (`RI-T7 saw: <up to 80 characters>`); for part C, write the lines its block printed under the part's heading. A step with several parts: report the first part that differs. Screenshots stay in the VM. Type only obviously fake values (`dummy-token`), never a real secret, and never paste a path that holds a user name. Metadata only: no file contents, no host or user names.
 
 The report script ends with a status: 0 when every read worked, 1 when a read failed (an error, or the access list of the folder could not be read). `$LASTEXITCODE` shows it after the run line, and the last line says the same: `end of report: every read worked, status 0` or `end of report: a read failed, status 1`. A WARNING line (not elevated) does not change the status; the line for a failed read names only the kind of error, never its text.
 

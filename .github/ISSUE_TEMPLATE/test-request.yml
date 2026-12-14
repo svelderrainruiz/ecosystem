@@ -1,11 +1,11 @@
 name: Installer test request
-description: "For maintainers: post a build that needs testers. To report a run, use the Installer test run form."
+description: "For maintainers: post a build that needs testers. To report a run, use the Runner installer run form."
 title: "Test request: "
 labels: ["test-request"]
 body:
   - type: markdown
     attributes:
-      value: Testers answer with the **Installer test run** form, one issue per run, and name this issue in it.
+      value: Testers answer with the **Runner installer run** form, one issue per run, and name this issue in it.
   - type: input
     id: ref
     attributes:
