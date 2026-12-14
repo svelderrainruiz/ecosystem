@@ -43,7 +43,7 @@ HOST_NSIS_FLOOR = max(fixed for fixed, _ in HOST_NSIS_CVES)
 # superscript or circled digit there does not (ecosystem#162, #170).
 NSIS_VERSION = re.compile(r"v([0-9]{1,9})\.([0-9]{1,9})(?!\d)")
 # makensis takes its data folder (Stubs, Plugins, Include) from NSISDIR and the folder of its nsisconf.nsh from NSISCONFDIR
-# (upstream Source/build.cpp:410, Source/makenssi.cpp:576); neither may replace the pinned files (ecosystem#163).
+# (upstream NSIS 3.13: Source/build.cpp:409-411, Source/makenssi.cpp:576); neither may replace the pinned files (ecosystem#163).
 NSIS_ENV_OVERRIDES = ("NSISDIR", "NSISCONFDIR")
 PINNED_MAKENSIS = "makensis from the pinned zip"  # fetch prints it before the path; CI takes the path after it
 

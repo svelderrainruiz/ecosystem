@@ -11,7 +11,7 @@ from pathlib import Path
 
 NSIS = Path(__file__).resolve().parent / "nsis"
 DOC_COMMIT = "62da8911c4e488bb5df8bebb475f3930aca13ecd"
-SOURCE_TAG = "v310"
+SOURCE_TAG = "v313"
 DOC_REPO = "github.com/nsis-dev/Documentation"
 SOURCE_REPO = "github.com/nsis-dev/nsis"
 MANIFEST = "reference-pins.txt"
@@ -41,58 +41,58 @@ def catalogue():
                   Unicode Var WriteRegStr WriteUninstaller""".split():
         pages[cmd] = Page(f"docs/Commands/{cmd}.md")
 
-    # The line is the dispatch case at v310, not a line in the current upstream tree.
+    # The line is the dispatch case at v313, not a line in the current upstream tree.
     runtime = {
         "Abort": (288, "Stops the current operation; in a page callback, prevents page progression."),
         "Call": (298, ""), "ClearErrors": (321, "Clear a stale flag immediately before a checked operation."),
-        "CopyFiles": (1149, "A failed copy sets the flag; do not treat it as a completed backup or restore."),
+        "CopyFiles": (1152, "A failed copy sets the flag; do not treat it as a completed backup or restore."),
         "CreateDirectory": (368, "Failure to create the directory sets the flag."),
-        "Delete": (608, "Deletion failure can set the flag; the cleanup path also checks what remains."),
-        "DeleteRegKey": (1237, "A failed registry deletion sets the flag."),
-        "DetailPrint": (304, ""), "EnableWindow": (889, ""), "Exch": (771, "Exchange an argument or result with the stack."),
-        "ExecShell": (903, "Launch failure sets the flag; a successful launch does not clear an old error."),
-        "File": (510, "Extraction uses SetOverwrite; a fatal extraction error can abort, not just set the flag."),
-        "FileClose": (1378, "Closing the handle does not clear an earlier open or write error."),
-        "FileOpen": (1384, "Returns a handle, or an empty string and the error flag on failure."),
-        "FileRead": (1440, "Returns the line; EOF with no characters or a failed read sets the flag."),
-        "FileSeek": (1507, "Moves the step-log handle to the end; no position result is requested."),
-        "FileWrite": (1401, "Write failure sets the flag. The step-log writes are best effort."),
-        "FindClose": (1524, "Releases the search handle without consuming the error flag."),
-        "FindFirst": (1547, "Returns a handle and name; on failure both are empty and the flag is set."),
-        "FindNext": (1530, "Returns the next name, or an empty name and the flag at end or on error."),
-        "GetDlgItem": (845, "Returns the HWND used to enable or disable a dialog button."),
+        "Delete": (611, "Deletion failure can set the flag; the cleanup path also checks what remains."),
+        "DeleteRegKey": (1240, "A failed registry deletion sets the flag."),
+        "DetailPrint": (304, ""), "EnableWindow": (892, ""), "Exch": (774, "Exchange an argument or result with the stack."),
+        "ExecShell": (906, "Launch failure sets the flag; a successful launch does not clear an old error."),
+        "File": (513, "Extraction uses SetOverwrite; a fatal extraction error can abort, not just set the flag."),
+        "FileClose": (1381, "Closing the handle does not clear an earlier open or write error."),
+        "FileOpen": (1387, "Returns a handle, or an empty string and the error flag on failure."),
+        "FileRead": (1443, "Returns the line; EOF with no characters or a failed read sets the flag."),
+        "FileSeek": (1510, "Moves the step-log handle to the end; no position result is requested."),
+        "FileWrite": (1404, "Write failure sets the flag. The step-log writes are best effort."),
+        "FindClose": (1527, "Releases the search handle without consuming the error flag."),
+        "FindFirst": (1550, "Returns a handle and name; on failure both are empty and the flag is set."),
+        "FindNext": (1533, "Returns the next name, or an empty name and the flag at end or on error."),
+        "GetDlgItem": (848, "Returns the HWND used to enable or disable a dialog button."),
         "Goto": (285, ""), "IfErrors": (342, "Branches on the old error flag and clears it on either path."),
-        "IfFileExists": (418, ""), "IfSilent": (342, ""), "IntCmp": (711, ""),
-        "IntFmt": (763, "Formats a number into the destination string."),
-        "IntOp": (737, "Returns the arithmetic result; divide or remainder by zero sets the error flag."),
-        "MessageBox": (617, "Uses the chosen or silent-default button ID for control flow."),
-        "Pop": (771, "Consumes the top result string; popping an empty stack sets the flag."),
-        "Push": (771, "Pass a string argument or result on the stack."), "Quit": (294, ""),
-        "ReadRegDWORD": (1320, "Read the bias as a decimal string; missing or wrong type sets the flag."),
-        "ReadRegStr": (1320, "Read the zone name; a missing value or type mismatch sets the flag."),
-        "RMDir": (639, "Removal may set the flag; cleanup must not recurse through a reparse point."),
-        "SendMessage": (812, "Set control limits; a timed send can set the flag on timeout."),
+        "IfFileExists": (421, ""), "IfSilent": (342, ""), "IntCmp": (714, ""),
+        "IntFmt": (766, "Formats a number into the destination string."),
+        "IntOp": (740, "Returns the arithmetic result; divide or remainder by zero sets the error flag."),
+        "MessageBox": (620, "Uses the chosen or silent-default button ID for control flow."),
+        "Pop": (774, "Consumes the top result string; popping an empty stack sets the flag."),
+        "Push": (774, "Pass a string argument or result on the stack."), "Quit": (294, ""),
+        "ReadRegDWORD": (1323, "Read the bias as a decimal string; missing or wrong type sets the flag."),
+        "ReadRegStr": (1323, "Read the zone name; a missing value or type mismatch sets the flag."),
+        "RMDir": (642, "Removal may set the flag; cleanup must not recurse through a reparse point."),
+        "SendMessage": (815, "Set control limits; a timed send can set the flag on timeout."),
         "SetErrors": (321, "Set the flag so the caller can distinguish a miss from an empty value."),
         "SetErrorLevel": (321, "Sets the process exit code, not the error flag."),
         "SetRegView": (321, "Selects the registry view for subsequent accesses, independently of shell context."),
         "SetShellVarContext": (321, "Selects current-user or all-users shell folders for subsequent expansions."),
-        "Sleep": (308, ""), "StrCmp": (680, ""), "StrCmpS": (680, ""),
-        "StrCpy": (655, "Copies a string or substring into the destination variable."),
-        "StrLen": (649, "Stores the string length in the destination variable."),
-        "WriteRegStr": (1262, "Publishes an uninstall value in the selected view; failure sets the flag."),
-        "WriteUninstaller": (1570, "Failure sets the flag; success does not clear a stale flag before IfErrors."),
+        "Sleep": (308, ""), "StrCmp": (683, ""), "StrCmpS": (683, ""),
+        "StrCpy": (658, "Copies a string or substring into the destination variable."),
+        "StrLen": (652, "Stores the string length in the destination variable."),
+        "WriteRegStr": (1265, "Publishes an uninstall value in the selected view; failure sets the flag."),
+        "WriteUninstaller": (1573, "Failure sets the flag; success does not clear a stale flag before IfErrors."),
     }
     for cmd, (line, note) in runtime.items():
         pages[cmd] = Page(pages[cmd].doc, f"Source/exehead/exec.c#L{line}", note)
-    pages["SetOverwrite"] = Page(pages["SetOverwrite"].doc, "Source/exehead/exec.c#L510",
+    pages["SetOverwrite"] = Page(pages["SetOverwrite"].doc, "Source/exehead/exec.c#L513",
                                  "Selects extraction policy; a fatal File error need not return to IfErrors.")
 
-    for name, line in (("AndIf", 459), ("Do", 643), ("Else", 512), ("ElseIf", 529), ("EndIf", 551),
-                       ("ExitDo", 656), ("If", 437), ("IfNot", 439), ("Loop", 689), ("OrIf", 490)):
+    for name, line in (("AndIf", 514), ("Do", 698), ("Else", 567), ("ElseIf", 584), ("EndIf", 606),
+                       ("ExitDo", 711), ("If", 492), ("IfNot", 494), ("Loop", 744), ("OrIf", 545)):
         pages["${" + name + "}"] = Page(f"docs/Includes/LogicLib/{name}.md", f"Include/LogicLib.nsh#L{line}")
     for name, cmd, line, note in (
-        ("Errors", "IfErrors", 331, "LogicLib tests and consumes the flag via IfErrors."),
-        ("Silent", "IfSilent", 346, "Test whether there is an interactive operator.")):
+        ("Errors", "IfErrors", 333, "LogicLib tests and consumes the flag via IfErrors."),
+        ("Silent", "IfSilent", 348, "Test whether there is an interactive operator.")):
         pages["${" + name + "}"] = Page(pages[cmd].doc, f"Include/LogicLib.nsh#L{line}", note)
     for name, header, line, note in (
         ("GetTime", "FileFunc", 1082, "Returns separate date and time fields for the step log."),
@@ -106,7 +106,7 @@ def catalogue():
     for item, doc, anchor, note in (
         ("nsExec::Exec", "docs/Plugins/nsExec.md", "Contrib/nsExec/nsexec.c#L49",
          "Pop one status string: decimal exit code, error, or timeout."),
-        ("nsExec::ExecToStack", "docs/Plugins/nsExec.md", "Contrib/nsExec/nsexec.c#L489",
+        ("nsExec::ExecToStack", "docs/Plugins/nsExec.md", "Contrib/nsExec/nsexec.c#L493",
          "Pop status first, then captured output; error and timeout are strings, not exit codes."),
         ("nsDialogs::Create", "Contrib/nsDialogs/Readme.html", "Contrib/nsDialogs/nsDialogs.c#L265",
          "Pop the HWND or error; abort on error before creating controls."),
@@ -206,7 +206,7 @@ def code_lines(text):
                 if char == quote:
                     quote = ""
                     token_start = True
-                # v310 Source/lineparse.cpp:344-350 tests for quotes before scanning a token.
+                # v313 Source/lineparse.cpp:365-371 tests for quotes before scanning a token.
                 elif token_start and not quote and char in "'\"`":
                     quote = char
                     token_start = False
@@ -278,7 +278,7 @@ def render(root):
         f"Documentation: `nsis-dev/Documentation@{DOC_COMMIT}`. Source: `nsis-dev/nsis@{SOURCE_TAG}`.",
         "When the docs omit an item, the page links to the upstream source manual, example or header instead.",
         "The source wins on behavior. Sites include declarations and both sides of compile-time conditionals.", "",
-        "| Item | Doc page | v3.10 source | Our files and lines | What we rely on |",
+        "| Item | Doc page | v3.13 source | Our files and lines | What we rely on |",
         "| --- | --- | --- | --- | --- |",
     ]
     for name in sorted(table, key=str.casefold):
@@ -307,7 +307,7 @@ def verify_paths(paths):
             raise ReferenceError(f"{name}: missing pinned {entry}")
 
 
-# v310 Include/LogicLib.nsh:328-331 (_Errors runs IfErrors), 343-346 (_Silent runs IfSilent).
+# v313 Include/LogicLib.nsh:330-333 (_Errors runs IfErrors), 345-348 (_Silent runs IfSilent).
 LOGICLIB_COMMAND_STEMS = {"${Errors}": "IfErrors", "${Silent}": "IfSilent"}
 
 

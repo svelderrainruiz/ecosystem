@@ -12,15 +12,15 @@
 ; never entered. A directory link is removed with the Win32 call RemoveDirectoryW (System plugin), given the path WITHOUT a trailing backslash. READ in
 ; the Microsoft documentation: it removes the junction or the directory symbolic link itself, not its target. MEASURED (GUEST7A, and the real uninstaller
 ; in GUEST7B): it removes a directory link whose target is full, empty or gone, and the target stays.
-; The plain NSIS RMDir is not used on a link. READ in the NSIS source (v3.10, util.c line 282): it appends a backslash to the path before it calls
+; The plain NSIS RMDir is not used on a link. READ in the NSIS source (v3.13, util.c line 282): it appends a backslash to the path before it calls
 ; RemoveDirectory; that is true and proves nothing about links. MEASURED (GUEST7A): the plain RMDir also removes only a directory link, never its target,
 ; but that is not documented and was seen on one Windows build, so RemoveDirectoryW stays (a decision) and the plain RMDir is a possible fallback only.
 ; A file link is removed with Delete (MEASURED, GUEST7A: it removes a file symbolic link, the target stays, and it does nothing to a directory link).
 ; A real folder is walked and then removed with RMDir (never the recursive switch) once it is empty; a file is deleted. A removal that fails leaves
 ; the entry there: the answer is 1 and the walk never goes into it. A System call pushes one value, the result or the word error: READ in the System
-; plugin source (System.c lines 403 to 437), not observed on its own; a failed junction removal in GUEST7B (case U8) left the later siblings deleted.
+; plugin source (System.c lines 403 to 437, v3.13), not observed on its own; a failed junction removal in GUEST7B (case U8) left the later siblings deleted.
 ; A path that is not there is gone, nothing is deleted: GetFileAttributes sets the error flag for it, so a failed FIRST flag read is
-; checked with IfFileExists (READ in FileFunc.nsh, NSIS 3.10, lines 1231 to 1232 and 1318 to 1320; not measured on Windows). Any other failure is a leftover: an error or empty answer of the flag on an entry that exists, a folder that cannot be listed (a readable folder always lists "." first), a
+; checked with IfFileExists (READ in FileFunc.nsh, NSIS 3.13, lines 1231 to 1232 and 1318 to 1320; not measured on Windows). Any other failure is a leftover: an error or empty answer of the flag on an entry that exists, a folder that cannot be listed (a readable folder always lists "." first), a
 ; folder below level 24 (the path passed in is level 1; it is not entered).
 ; One source for both sides: the macro defines Tree_Remove and Tree_Walk under the prefix it is given ("un." for the uninstaller).
 !ifndef TREE_NSH

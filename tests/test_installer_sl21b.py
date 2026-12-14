@@ -4,7 +4,7 @@ Now Elevate_Raise builds ONE parameter string (/NCRC and /SIGNER= when the first
 Carry_Answers in the generated screens.nsh) and the elevated copy reads it like a silent run (Carried_Detect, then ParseSilentKeys), skips every page those answers are for and
 shows only the secrets page (secrets never cross; they are SL-17a, #105).
 No Windows, no network: the NSIS functions run in the small interpreter (tests/nsis_interp.py) over the real script text. The one NSIS routine the string meets before any script
-runs, the scan of the command line in the installer stub (Source/exehead/Main.c, NSIS 3.10), is ported here (stub_scan) and checked against what is handed over.
+runs, the scan of the command line in the installer stub (Source/exehead/Main.c, NSIS 3.13), is ported here (stub_scan) and checked against what is handed over.
 Every check_* takes an optional program, so the mutants at the end of the file run the same check over a changed script text."""
 import re
 import unittest
@@ -49,7 +49,7 @@ EXPERIMENTAL_BOX = ("MB_OK|MB_ICONEXCLAMATION This is an EXPERIMENTAL installer 
 
 
 def stub_scan(line):
-    """What the NSIS stub does with the command line before any script runs (Source/exehead/Main.c of NSIS 3.10, the loop over `cmdline`):
+    """What the NSIS stub does with the command line before any script runs (Source/exehead/Main.c of NSIS 3.13, the loop over `cmdline`):
     (silent, no CRC check, line cut at /D=). Blank-separated words; a word that starts with a quote runs to the next quote."""
     i, seek = (1, '"') if line[:1] == '"' else (0, " ")
     j = line.find(seek, i)

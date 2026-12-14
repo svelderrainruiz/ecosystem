@@ -373,7 +373,7 @@ class Nsis:
         return int(a) < int(b) if op == "<" else int(a) > int(b)
 
     def system(self, spec):
-        """System::Call (NSIS 3.10 Contrib/System, x86-unicode: an i, p or w field is 4 bytes) for the calls uninstall.nsh makes; another
+        """System::Call (NSIS 3.13 Contrib/System, x86-unicode: an i, p or w field is 4 bytes) for the calls uninstall.nsh makes; another
         call raises. rN is register $N; a struct lives in `mem` from "*(...) p .rN" to System::Free."""
         m = re.fullmatch(r'kernel32::RemoveDirectoryW\(w "(.*)"\) i \.s', spec)
         if m:
@@ -1054,7 +1054,7 @@ RAISE_PARAMETERS = "/ELEVATED _?=" + FOLDER
 
 def elevated_copy(text=UNINSTALL, admin=True):
     """`elevated` for World: the copy an accepted prompt starts, on the same machine (a shallow copy of the World: same files, service,
-    relaunch record). Windows starts `file` with the command line "file" and the parameters. The stub (NSIS 3.10 Source/exehead/Main.c) runs
+    relaunch record). Windows starts `file` with the command line "file" and the parameters. The stub (NSIS 3.13 Source/exehead/Main.c) runs
     in place only when that line holds " _?=": $CMDLINE is cut before the last one, $INSTDIR is the rest. Without it the stub's first stage
     copies the file to %TEMP%, starts that copy with _?= and returns 0 at once, the copy running on unwatched. The copy runs un.onInit and,
     unless that quit, the uninstall section; its exit code. `admin`: whether Windows really gave it administrator rights."""
