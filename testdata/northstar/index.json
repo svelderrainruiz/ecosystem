@@ -1,0 +1,83 @@
+{
+  "schema": "ecosystem/northstar-index@1",
+  "northstar": "northstar.tdms",
+  "machine": "Laptop",
+  "metricGrid": {
+    "StartMs": 1700000000000,
+    "StepMs": 100,
+    "Count": 36
+  },
+  "Frames": [
+    {
+      "CaptureMs": 1700000000017,
+      "SplitPath": "wei05-series/images-00001.tdms",
+      "AbsoluteByteOffset": 170,
+      "ByteLength": 60,
+      "TdmsValueOffset": 0,
+      "Width": 5,
+      "Height": 3,
+      "PngPath": "input/frame-00001.png",
+      "PngSha256Hex": "584F97979CF043383C181C613347342E974E53F253AA11A625158767B1602646",
+      "PixelSha256Hex": "C353945CBB797EA630D7338761E66C89EDCC9AD28B0BD5C895DC9D57843B1256"
+    },
+    {
+      "CaptureMs": 1700000001017,
+      "SplitPath": "wei05-series/images-00001.tdms",
+      "AbsoluteByteOffset": 400,
+      "ByteLength": 60,
+      "TdmsValueOffset": 0,
+      "Width": 5,
+      "Height": 3,
+      "PngPath": "input/frame-00002.png",
+      "PngSha256Hex": "D70AE31EEA8B34B2CBD5953BC8BAB006E337574B69341D64DC9704CD07D9CD0A",
+      "PixelSha256Hex": "B8CD5BD7C99179B5ECF49A3E6B8F07B62A0C7F8F9B0BECC5E4BA7838B84948AC"
+    },
+    {
+      "CaptureMs": 1700000002999,
+      "SplitPath": "wei05-series/images-00001.tdms",
+      "AbsoluteByteOffset": 630,
+      "ByteLength": 60,
+      "TdmsValueOffset": 0,
+      "Width": 5,
+      "Height": 3,
+      "PngPath": "input/frame-00003.png",
+      "PngSha256Hex": "6D089174832B5336493CF0165A348B0FE72DEE9FFBFE4C820FBA32D285F22A1C",
+      "PixelSha256Hex": "8FFB31D9D50A092D4C727A11A6873CCA7737C0811B72CFAC7B32AC17B0495F76"
+    }
+  ],
+  "Splits": [
+    {
+      "FileName": "images-00001.tdms",
+      "StartMs": 1700000000017,
+      "EndMs": 1700000002999,
+      "ByteSize": 690,
+      "Sha256": "EB79D94580EFF092149DF2418DDD7BF94E6BEED1A9F12FCE74B678314256C1F2"
+    }
+  ],
+  "Hits": [
+    {
+      "StartMs": 1700000001500,
+      "EndMs": 1700000002300,
+      "Channel": "CpuPct",
+      "Value": 98.6,
+      "Analysis": "threshold-crossing",
+      "RepresentativeFrames": [
+        1700000000017,
+        1700000001017,
+        1700000002999
+      ]
+    },
+    {
+      "StartMs": 1700000001300,
+      "EndMs": 1700000001900,
+      "Channel": "RamMb",
+      "Value": 8600.0,
+      "Analysis": "threshold-crossing",
+      "RepresentativeFrames": [
+        1700000000017,
+        1700000001017,
+        1700000002999
+      ]
+    }
+  ]
+}
