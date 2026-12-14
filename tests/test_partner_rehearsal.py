@@ -776,6 +776,11 @@ class GuestJob(FormRoot):
             "crlf, only the header, without a line ending": (b"[LabVIEWCLI]\r\n", b"[LabVIEWCLI]\r\n" + key + b"=2\r\n", 1),
             "mixed endings: the new line takes the ending of the line behind it": (
                 b"[LabVIEWCLI]\r\nLast=1\n[Other]\r\n", b"[LabVIEWCLI]\r\nLast=1\n" + key + b"=2\n[Other]\r\n", 1),
+            "mixed endings, the last line has no line ending and the line above it ends with LF": (
+                b"[LabVIEWCLI]\r\nA=1\nLast=1", b"[LabVIEWCLI]\r\nA=1\nLast=1\n" + key + b"=2", 1),
+            "mixed endings, the last line has no line ending and the line above it ends with CRLF": (
+                b"[LabVIEWCLI]\nA=1\r\nLast=1", b"[LabVIEWCLI]\nA=1\r\nLast=1\r\n" + key + b"=2", 1),
+            "the only line of the file is the header, without a line ending": (b"[LabVIEWCLI]", b"[LabVIEWCLI]\n" + key + b"=2", 1),
             "utf-8 without a byte order mark, a non-ascii byte kept and the key inserted": (
                 b"[LabVIEWCLI]\nName=\xc3\xa9\n", b"[LabVIEWCLI]\nName=\xc3\xa9\n" + key + b"=2\n", 1),
             "utf-8 without a byte order mark, a non-ascii byte kept and the key replaced": (

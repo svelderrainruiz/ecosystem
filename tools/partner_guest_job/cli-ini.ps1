@@ -21,8 +21,8 @@ function Set-CliWait($bytes, $value) {
     # The bytes of an INI file with AfterLaunchOpenAppReferenceTimeoutInSecond set to value in every [LabVIEWCLI] section:
     # a section that has the key gets it replaced, one without it gets it after its last line, and every other byte stays as
     # it is (line endings and bytes outside those values included; behind a last line that has no line ending, the file gets
-    # the one line ending the new line needs). $null when the file is not text this can read, or when it has no [LabVIEWCLI]
-    # section.
+    # the one line ending the new line needs, the ending of the line above it). $null when the file is not text this can read, or
+    # when it has no [LabVIEWCLI] section.
     $encoding = [Text.Encoding]::GetEncoding(28591)
     $start = 0
     if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
@@ -76,11 +76,12 @@ function Set-CliWait($bytes, $value) {
 }
 function InsertLine($out, $behindAt, $value, $last) {
     # The key line to add after the line at behindAt. It takes the ending of the line behind it. Behind the last line of the
-    # file, which has no line ending ($last), the new line has none either, and the line behind gets the CRLF of the file
-    # when the file has one: the insertion needs a line ending there.
+    # file, which has no line ending ($last), the new line has none either, as that last line had none; the one line ending
+    # the insertion needs is the ending of the line above, when there is one and it ends with CR.
     $behind = $out[$behindAt]
     if ($last) {
-        if (-not $behind.EndsWith("`r") -and @($out | Where-Object { $_.EndsWith("`r") }).Count -gt 0) { $out[$behindAt] = $behind + "`r" }
+        $above = if ($behindAt -gt 0) { $out[$behindAt - 1] } else { '' }
+        if ($above.EndsWith("`r") -and -not $behind.EndsWith("`r")) { $out[$behindAt] = $behind + "`r" }
         return 'AfterLaunchOpenAppReferenceTimeoutInSecond=' + [string]$value
     }
     return 'AfterLaunchOpenAppReferenceTimeoutInSecond=' + [string]$value + $(if ($behind.EndsWith("`r")) { "`r" } else { '' })
