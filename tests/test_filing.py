@@ -2765,9 +2765,10 @@ class NsisScript(unittest.TestCase):
                 with self.subTest(taskkill=name):
                     script = Path(tmp) / "block.ps1"
                     # Exit-Bootstrap reports, then ends whatever the block left running; so does the finally, on any other way out. The catch is
-                    # the bootstrap's own: an error that leaves the block exits 43.
+                    # the bootstrap's own: an error that leaves the block exits 43. No job: this is the taskkill path of a bootstrap that
+                    # could not make a Job object (ecosystem#159); the job path is the next test's.
                     script.write_text(
-                        "$ErrorActionPreference = 'Stop'\n$TimeoutSeconds = 0\n"
+                        "$ErrorActionPreference = 'Stop'\n$TimeoutSeconds = 0\n$job = $null\n"
                         f"$TaskKill = '{exe}'\n$KillArgs = '{args}'\n"
                         "function Stop-Left {\n"
                         "    if ($kill -and -not $kill.WaitForExit(5000)) { $kill.Kill(); Write-Output 'TASKKILL LEFT RUNNING' }\n"
@@ -2786,6 +2787,107 @@ class NsisScript(unittest.TestCase):
                     self.assertNotIn("TASKKILL LEFT RUNNING", r.stdout)
                     if code == 46:
                         self.assertIn("could not be ended for certain", r.stdout)
+
+    @unittest.skipUnless(os.name == "nt", "runs Windows PowerShell")
+    def test_a_grandchild_of_a_stalled_installer_has_exited_when_the_block_exits_44(self):
+        # ecosystem#159: the installer runs inside a Job object, started suspended and assigned to the job before its first instruction, so
+        # every process it starts is a member too and ending the job ends it. The "installer" is this Python: it starts a grandchild,
+        # writes its pid to a file and sleeps 120 s. The bootstrap's helper, its job creation and its time-out block run here in Windows
+        # PowerShell 5.1 with a 0-second limit and 2-second waits; the grandchild runs when the time-out fires. The same harness runs once
+        # more without a job, with the taskkill of the System folder: measured, it ends the grandchild too here, because its parent still
+        # ran when taskkill walked the tree; that state is recorded, not asserted.
+        ps1 = (PKG / "nsis" / "bootstrap-python.ps1").read_text(encoding="utf-8")
+        at = ps1.index("Add-Type -TypeDefinition @\"")
+        helper = ps1[at:ps1.index("\"@\n", at) + 3]
+        at = ps1.index("try { $job = [Filing.KitJob]::Create() } catch {")
+        make_job = ps1[at:ps1.index("\n    }\n", at) + len("\n    }\n")]
+        start = ps1.index("    if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {")
+        block = ps1[start:ps1.index("Exit-Bootstrap 44", start)] + "Exit-Bootstrap 44\n    }\n"
+        self.assertEqual(block.count("WaitForExit(30000)"), 2)
+        self.assertEqual(block.count("ElapsedMilliseconds -lt 30000"), 1)
+        block = block.replace("WaitForExit(30000)", "WaitForExit(2000)").replace("ElapsedMilliseconds -lt 30000", "ElapsedMilliseconds -lt 2000")
+        # The installer: the grandchild, its pid in the file the environment names, then 120 s of sleep.
+        code = ("import os, subprocess, sys, time; child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)']); "
+                "f = open(os.environ['FILING_GRANDCHILD_PID'], 'w'); f.write(str(child.pid)); f.close(); time.sleep(120)")
+        arguments = "'" + ('-c "' + code + '"').replace("'", "''") + "'"
+        powershell = os.path.join(detect.known_folders()["System"], "WindowsPowerShell", "v1.0", "powershell.exe")
+        taskkill = os.path.join(detect.known_folders()["System"], "taskkill.exe")
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+
+        def exited(pid):
+            # SYNCHRONIZE; a process that cannot be opened any more has exited.
+            handle = kernel32.OpenProcess(0x00100000, False, pid)
+            if not handle:
+                return True
+            try:
+                return kernel32.WaitForSingleObject(ctypes.c_void_p(handle), 5000) == 0
+            finally:
+                kernel32.CloseHandle(ctypes.c_void_p(handle))
+
+        pids = {}
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                pid_file = Path(tmp) / "grandchild.pid"
+                for with_job in (True, False):
+                    with self.subTest(job="a Job object" if with_job else "no job, taskkill"):
+                        pids.clear()
+                        pid_file.unlink(missing_ok=True)
+                        script = Path(tmp) / "job.ps1"
+                        # Exit-Bootstrap reports, then ends whatever the block left running, as does the finally. The catch is the
+                        # bootstrap's own: an error that leaves the block exits 43.
+                        script.write_text(
+                            "$ErrorActionPreference = 'Stop'\n" + helper + make_job +
+                            f"$env:FILING_GRANDCHILD_PID = '{pid_file}'\n$TimeoutSeconds = 0\n$p = $null\n"
+                            "function Stop-Left { if ($p -and -not $p.HasExited) { $p.Kill() } }\n"
+                            "function Exit-Bootstrap([int]$code) {\n"
+                            "    if ($job) { Write-Output \"processes left in the job: $([Filing.KitJob]::Count($job))\" }\n"
+                            "    Write-Output \"installer ended: $($p.HasExited)\"\n    Stop-Left\n    exit $code\n}\n"
+                            "try {\n"
+                            f"    if ($job) {{ $id = [Filing.KitJob]::Start($job, '{sys.executable}', {arguments}) }}\n"
+                            f"    else {{ $id = (Start-Process -FilePath '{sys.executable}' -ArgumentList {arguments} -PassThru -WindowStyle Hidden).Id }}\n"
+                            "    $p = [Diagnostics.Process]::GetProcessById($id)\n"
+                            "    Write-Output \"installer pid: $id\"\n"
+                            "    $wait = [Diagnostics.Stopwatch]::StartNew()\n"
+                            f"    while (-not (Test-Path -LiteralPath '{pid_file}') -and $wait.ElapsedMilliseconds -lt 10000) {{ Start-Sleep -Milliseconds 100 }}\n"
+                            f"    if (-not (Test-Path -LiteralPath '{pid_file}')) {{ throw 'the grandchild did not start within 10 s' }}\n"
+                            "    if ($job) { Write-Output \"processes in the job before the block: $([Filing.KitJob]::Count($job))\" }\n"
+                            + block + "} catch {\n"
+                            "    Write-Output \"could not be checked or started: $($_.Exception.GetBaseException().Message)\"\n    Exit-Bootstrap 43\n"
+                            "} finally { Stop-Left }\n", encoding="utf-8-sig")
+                        r = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                                           capture_output=True, text=True, timeout=60)
+                        found = re.search(r"(?m)^installer pid: (\d+)$", r.stdout)
+                        pids["installer"] = int(found.group(1)) if found else None
+                        pids["grandchild"] = int(pid_file.read_text()) if pid_file.exists() and pid_file.read_text().strip() else None
+                        self.assertEqual(r.returncode, 44, r.stdout + r.stderr)
+                        self.assertIn("and was ended.", r.stdout)
+                        self.assertIn("installer ended: True", r.stdout)
+                        if with_job:
+                            self.assertIn("processes in the job before the block: 2", r.stdout)
+                            self.assertIn("processes left in the job: 0", r.stdout)
+                            self.assertTrue(pids["grandchild"] and exited(pids["grandchild"]), f"the grandchild {pids['grandchild']} still runs")
+                        else:
+                            self.subTest(grandchild_exited=exited(pids["grandchild"]) if pids["grandchild"] else None)
+        finally:
+            # Whatever went wrong, no sleeping Python stays behind.
+            for name, flags in (("grandchild", ["/F"]), ("installer", ["/T", "/F"])):
+                if pids.get(name):
+                    subprocess.run([taskkill, "/PID", str(pids[name])] + flags, capture_output=True)
+
+    def test_the_bootstrap_runs_the_installer_inside_a_job_object_and_ends_the_job_at_the_time_out(self):
+        # ecosystem#159: the helper that talks to the Job object, the installer started inside it and the job ended at the time-out,
+        # with the taskkill of the System folder for a bootstrap that could not make a job.
+        ps1 = (PKG / "nsis" / "bootstrap-python.ps1").read_text(encoding="utf-8")
+        for needle in ("CreateJobObjectW", "AssignProcessToJobObject", "TerminateJobObject", "QueryInformationJobObject", "CREATE_SUSPENDED",
+                       "ResumeThread", "Add-Type -TypeDefinition @\"\n", "\n\"@\n", "try { $job = [Filing.KitJob]::Create() } catch {",
+                       "A job object could not be made: ", "$p = [Diagnostics.Process]::GetProcessById([Filing.KitJob]::Start($job, $exe, $installerArguments))",
+                       "[Filing.KitJob]::Terminate($job)", "[Filing.KitJob]::Count($job)", "[Filing.KitJob]::Close($script:job)",
+                       "[Filing.KitJob]::ExitCode($p.Id)"):
+            self.assertIn(needle, ps1)
+        self.assertEqual(ps1.count("Start-Process -FilePath $exe"), 1)
+        self.assertEqual(ps1.count("(Join-Path ([Environment]::SystemDirectory) 'taskkill.exe'), \"/PID $($p.Id) /T /F\""), 1)
 
     @unittest.skipUnless(os.name == "nt" and not _elevated(), "a standard user's run of the bootstrap")
     def test_the_bootstrap_downloads_nothing_when_it_cannot_make_its_admin_only_folder(self):
