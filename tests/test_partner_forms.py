@@ -213,6 +213,13 @@ class Forms(unittest.TestCase):
         self.assertEqual((part_c["steps"], part_c["blocks"]), ([], 1))
         self.assertTrue(part_c["intro"] and part_c["intro"][0].startswith("These are the ten lines of the README table"))
 
+    def test_a_spanish_part_heading_opens_the_same_part(self):
+        text = forms.read(ROOT / forms.RUNNER.test)
+        spanish = text.replace("## Part A: install, local only", "## Parte A: instalar, solo local", 1)
+        self.assertNotEqual(spanish, text)
+        self.assertEqual([s["key"] for s in forms.parse(spanish, forms.RUNNER.test, proc=forms.RUNNER)],
+                         [s["key"] for s in forms.parse(text, forms.RUNNER.test, proc=forms.RUNNER)])
+
     def test_a_runner_step_out_of_order_a_loose_bullet_and_a_step_after_the_last_part_are_the_named_errors(self):
         text = forms.read(ROOT / forms.RUNNER.test)
         cases = {
@@ -281,6 +288,22 @@ class CommittedForm(unittest.TestCase):
                 self.assertEqual(lines[n + 1], "          " + texts[step_id], step_id)
         self.assertNotIn("spanish sha256 none ", self.form)
         self.assertIn(f"spanish sha256 {hashlib.sha256(spanish_file).hexdigest()} ·", self.form)
+
+    def test_the_committed_spanish_sibling_of_the_runner_test_gives_each_step_its_spanish_line_and_its_own_hash_in_the_stamp(self):
+        english_steps = forms.steps(forms.parse(forms.read(ROOT / forms.RUNNER.test), forms.RUNNER.test, proc=forms.RUNNER))
+        spanish_file = (ROOT / forms.RUNNER.spanish).read_bytes().replace(b"\r\n", b"\n")
+        texts = forms.pair(english_steps, forms.parse(spanish_file.decode("utf-8"), forms.RUNNER.spanish, spanish=True,
+                                                      proc=forms.RUNNER), forms.RUNNER.spanish)
+        form = (ROOT / forms.RUNNER.form).read_bytes().decode("utf-8").replace("\r\n", "\n")
+        lines = form.split("\n")
+        items = [n for n, line in enumerate(lines) if line.startswith("        - [ ] **")]
+        self.assertEqual(len(items), 24)
+        for n in items:
+            step_id = lines[n].split("**")[1].strip()
+            self.assertEqual(lines[n + 1], "          " + texts[step_id], step_id)
+            self.assertNotEqual(texts[step_id], next(st["text"] for st in english_steps if st["id"] == step_id), step_id)
+        self.assertNotIn("spanish sha256 none ", form)
+        self.assertIn(f"spanish sha256 {hashlib.sha256(spanish_file).hexdigest()} ·", form)
 
 
 if __name__ == "__main__":

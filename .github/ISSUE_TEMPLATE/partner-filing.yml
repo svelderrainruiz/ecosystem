@@ -118,7 +118,7 @@ body:
         - [ ] **FK-3.5** `Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\Lsa nodefaultadminowner 0 -Type DWord` (or remove the value when it was absent before step 2), restart the VM and remove the probe folders.
           `Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\Lsa nodefaultadminowner 0 -Type DWord` (o quita el valor si antes del paso 2 no existía), reinicia la máquina virtual y quita las carpetas de sondeo.
 
-        procedure filing/VM-TEST.md sha256 db313bcadf6f84c28a581a462f7349ab2cd520b1e8729e8d7b48397f75f19261 · spanish sha256 8f917ca44575aabe160ac7e38bbe958254bb84ddb956305181e33b329f06abdf · requirements snapshot sha256 none · generator sha256 ddcf9502dc2cc696e6b7f5bbb9cd26be03f5e839ceb80a59f359236ff363d83d
+        procedure filing/VM-TEST.md sha256 db313bcadf6f84c28a581a462f7349ab2cd520b1e8729e8d7b48397f75f19261 · spanish sha256 8f917ca44575aabe160ac7e38bbe958254bb84ddb956305181e33b329f06abdf · requirements snapshot sha256 none · generator sha256 21b72077c24ed3f6dfc68a77819cee5311cb068afbe9b90f1395666dd07befa4
     validations:
       required: true
   - type: checkboxes
