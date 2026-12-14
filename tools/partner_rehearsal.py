@@ -62,7 +62,7 @@ ITEM = re.compile(r"^- \[ \] \*\*(FK-\d+\.\d+)\*\* (.+)$")
 STEP_ID = re.compile(r"^FK-(\d+)\.(\d+)$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
-PERSONAL = re.compile(r"[A-Za-z]:\\Users\\(?!Public\\)|\\\\[A-Za-z0-9.-]+\\", re.IGNORECASE)
+PERSONAL = re.compile(r"[A-Za-z]:[\\/]Users[\\/](?!Public[\\/])|[\\/]{2}[A-Za-z0-9.-]+[\\/]", re.IGNORECASE)
 TEXT = re.compile(r"^[^\x00-\x1f]{1,240}$")
 STAMP = re.compile(r"^procedure filing/VM-TEST\.md sha256 ([0-9a-f]{64}) · spanish sha256 ([0-9a-f]{64}|none) · "
                    r"requirements snapshot sha256 ([0-9a-f]{64}|none) · generator sha256 ([0-9a-f]{64})$")
@@ -434,11 +434,9 @@ def main(argv=None, root=ROOT):
         else:
             sys.stdout.write(text)
         return 1 if failed else 0
-    except RehearsalError as e:
-        print(f"partner rehearsal: error: {e}", file=sys.stderr)
-        return 2
-    except OSError as e:
-        print(f"partner rehearsal: error: {getattr(e, 'filename', None) or 'a file'}: {e}", file=sys.stderr)
+    except (RehearsalError, OSError) as e:
+        where = f"{getattr(e, 'filename', None) or 'a file'}: " if isinstance(e, OSError) else ""
+        print(f"partner {'observed run' if args.observed else 'rehearsal'}: error: {where}{e}", file=sys.stderr)
         return 2
 
 
