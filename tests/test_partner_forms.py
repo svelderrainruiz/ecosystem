@@ -1,6 +1,6 @@
-"""The partner procedure form of the filing kit is generated from its test file (ecosystem#216): every step of
-filing/VM-TEST.md is one task-list item under its step ID, and a Spanish sibling is checked by its stamps. The tests work
-on copies in a temporary folder; the tests of the committed form travel with the form."""
+"""The partner procedure forms are generated from their test files (ecosystem#216): every step of filing/VM-TEST.md
+and of installer/VM-TEST.md is one task-list item of its form under its step ID, and a Spanish sibling is checked by its
+stamps. The tests work on copies in a temporary folder; the tests of the committed forms travel with the forms."""
 import contextlib
 import hashlib
 import importlib.util
@@ -68,7 +68,7 @@ class Forms(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        for rel in ("tools/partner_forms.py", ".github/ISSUE_TEMPLATE/installer-test-run.yml"):
+        for rel in ("tools/partner_forms.py",):
             (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / rel, self.root / rel)
 
@@ -81,6 +81,9 @@ class Forms(unittest.TestCase):
         return (self.root / forms.FORM).read_bytes().decode("utf-8")
 
     def run_forms(self, *args):
+        """Runs the script in the temporary folder, on the filing procedure unless the arguments name one."""
+        if "--procedure" not in args:
+            args = args + ("--procedure", "filing")
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = forms.main(list(args), self.root)
@@ -174,7 +177,7 @@ class Forms(unittest.TestCase):
     def test_check_fails_on_drift_and_a_run_rewrites_the_form(self):
         self.write(forms.TEST, TEST)
         rc, out, _ = self.run_forms("--check")
-        self.assertEqual((rc, out), (1, f"partner forms: {forms.FORM} is missing; run: python3 {forms.SELF}\n"))
+        self.assertEqual((rc, out), (1, f"partner forms: {forms.FORM} is missing; run: python3 {forms.SELF} --procedure filing\n"))
         rc, out, _ = self.run_forms()
         self.assertEqual(rc, 0)
         rc, out, _ = self.run_forms("--check")
@@ -182,7 +185,8 @@ class Forms(unittest.TestCase):
         self.write(forms.TEST, TEST.replace("cold first", "cold first."))
         rc, out, _ = self.run_forms("--check")
         self.assertEqual(rc, 1)
-        self.assertEqual(out, f"partner forms: {forms.FORM} differs from what this script generates; run: python3 {forms.SELF}\n")
+        self.assertEqual(out, f"partner forms: {forms.FORM} differs from what this script generates; run: python3 "
+                              f"{forms.SELF} --procedure filing\n")
         before = self.form()
         rc, out, _ = self.run_forms()
         self.assertEqual((rc, out), (0, f"partner forms: written {forms.FORM}\n"))
@@ -199,15 +203,34 @@ class Forms(unittest.TestCase):
         rc, out, _ = self.run_forms("--ids")
         self.assertEqual((rc, out.split()), (0, ["FK-0.1", "FK-0.2", "FK-1.1", "FK-1.2", "FK-2.1"]))
 
-    def test_a_privacy_option_without_its_required_line_at_the_end_of_the_block_is_the_named_error(self):
-        other = (ROOT / forms.OTHER_FORM).read_bytes().decode("utf-8").replace("\r\n", "\n")
-        cut = other.replace("never a real secret.\n          required: true\n", "never a real secret.\n")
-        self.assertNotEqual(cut, other)
-        self.write(forms.TEST, TEST)
-        self.write(forms.OTHER_FORM, cut)
-        rc, _, err = self.run_forms()
-        self.assertEqual(rc, 2)
-        self.assertIn(f"{forms.OTHER_FORM}: the privacy block has an option that is not required", err)
+    def test_the_runner_test_gives_its_24_steps_in_order_and_the_part_without_steps_its_own_text(self):
+        """The temporary folder holds only the filing files, so the Runner installer's test is parsed from the repository."""
+        sections = forms.parse(forms.read(ROOT / forms.RUNNER.test), forms.RUNNER.test, proc=forms.RUNNER)
+        self.assertEqual([st["id"] for st in forms.steps(sections)], [f"RI-T{n}" for n in range(1, 25)])
+        self.assertEqual([s["title"] for s in sections][:3], ["Part A: install, local only", "Part B: repair, Apps & Features, uninstall",
+                                                             "Part C: the ten command lines"])
+        part_c = sections[2]
+        self.assertEqual((part_c["steps"], part_c["blocks"]), ([], 1))
+        self.assertTrue(part_c["intro"] and part_c["intro"][0].startswith("These are the ten lines of the README table"))
+
+    def test_a_runner_step_out_of_order_a_loose_bullet_and_a_step_after_the_last_part_are_the_named_errors(self):
+        text = forms.read(ROOT / forms.RUNNER.test)
+        cases = {
+            "a step number that does not rise by one": (text.replace("- **RI-T5** ", "- **RI-T6** ", 1), "the step RI-T6 is not step 5 of the kit"),
+            "a bullet that is not a step line": (text.replace("## Part A: install, local only\n\n", "## Part A: install, local only\n\n- a loose bullet\n", 1),
+                                                 "a bullet that is not a step line"),
+            "a step after the last part": (text + "- **RI-T25** A late step.\n", "the step RI-T25 stands after the last section of the procedure"),
+        }
+        for name, (changed, expected) in cases.items():
+            with self.subTest(name):
+                self.assertNotEqual(changed, text)
+                self.write(forms.RUNNER.test, changed)
+                rc, out, err = self.run_forms("--procedure", "runner")
+                self.assertEqual(rc, 2)
+                self.assertTrue(err.startswith(f"partner forms: error: {forms.RUNNER.test}:"), err)
+                self.assertIn(expected, err)
+                self.assertEqual(out, "")
+                self.assertFalse((self.root / forms.RUNNER.form).exists())
 
 
 class CommittedForm(unittest.TestCase):
@@ -231,6 +254,21 @@ class CommittedForm(unittest.TestCase):
         test_sha = hashlib.sha256((ROOT / forms.TEST).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
         self.assertEqual(self.form.count(f"procedure {forms.TEST} sha256 "), 1)
         self.assertIn(f"procedure {forms.TEST} sha256 {test_sha} ·", self.form)
+
+    def test_the_committed_runner_form_is_what_the_script_writes_lists_the_24_steps_and_ends_with_the_privacy_block(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            rc = forms.main(["--check"], ROOT)
+        self.assertEqual((rc, out.getvalue()), (0, "partner forms: up to date\n"))
+        form = (ROOT / forms.RUNNER.form).read_bytes().decode("utf-8").replace("\r\n", "\n")
+        items = [line.strip() for line in form.split("\n") if line.startswith("        - [ ] **")]
+        self.assertEqual([item.split("**")[1] for item in items], [f"RI-T{n}" for n in range(1, 25)])
+        self.assertIn(f"procedure {forms.RUNNER.test} sha256 ", form)
+        self.assertIn('labels: ["partner-run", "procedure:runner"]', form)
+        self.assertEqual(form.split("\n")[-len(forms.PRIVACY) - 1:-1], forms.PRIVACY)
+        for n, line in enumerate(forms.PRIVACY):
+            if line.startswith("        - label:"):
+                self.assertEqual(forms.PRIVACY[n + 1], "          required: true")
 
     def test_the_committed_spanish_sibling_gives_each_step_its_spanish_line_and_its_own_hash_in_the_stamp(self):
         english_steps = forms.steps(forms.parse(forms.read(ROOT / forms.TEST), forms.TEST))
