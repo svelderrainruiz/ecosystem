@@ -41,6 +41,22 @@ function FileHashOr($relative) {
     if (Test-Path -LiteralPath $path -PathType Leaf) { return Hash $path }
     return 'no file'
 }
+function Run-Kit {
+    # The kit with the silent switch of its own installer (/S): the same work, no window to close by hand. Its exit code, or
+    # 'not run' when the kit did not start or did not end (the error's text is not copied: it could hold a path).
+    try { return (Start-Process -FilePath $kit -ArgumentList '/S' -PassThru -Wait).ExitCode } catch { return 'not run' }
+}
+function Write-Record {
+    $record = [ordered]@{
+        schema = 'ecosystem/partner-observed-guest@1'
+        sourceCommit = [string]$exp.sourceCommit
+        procedureSha256 = [string]$exp.procedureSha256
+        kitSha256 = [string]$exp.kitSha256
+        environment = $environment
+        steps = $steps
+    }
+    [IO.File]::WriteAllText($recordPath, ($record | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+}
 function Count($items, $subject) {
     return @($items | Where-Object { @($_.properties | Where-Object { $_.name -eq 'ecosystem:subject' -and $_.value -eq $subject }).Count -gt 0 }).Count
 }
@@ -75,6 +91,7 @@ try {
         # FK-2.8: the forced slow start of the LabVIEW CLI. With no LabVIEW running, the job sets the CLI's launch wait to 2
         # seconds in LabVIEWCLI.ini, runs the kit once (the probe must retry, then pass, and close the LabVIEW it started),
         # writes the kept bytes back and checks that the file is as it was; then one more run of the kit must need no retry.
+        # The kit was checked above (its file, its SHA-256 and its SHA256SUMS line): only here is a file of the guest changed.
         $cli = Find-Cli
         $ini = if ($cli) { Join-Path (Split-Path -Parent $cli) 'LabVIEWCLI.ini' } else { $null }
         if (-not $ini -or -not (Test-Path -LiteralPath $ini -PathType Leaf)) {
@@ -97,8 +114,7 @@ try {
                     [IO.File]::WriteAllBytes($ini, $patch.Bytes)
                     $changed = (Hash $ini) -ne $kept
                     $seen += Check 'LabVIEWCLI.ini before the forced run (the job set the launch wait to 2 in every [LabVIEWCLI] section)' 'changed' $(if ($changed) { 'changed' } else { 'unchanged' }) $changed
-                    # The kit runs with the silent switch of its own installer (/S): the same work, no window to close by hand.
-                    $forced = (Start-Process -FilePath $kit -ArgumentList '/S' -PassThru -Wait).ExitCode
+                    $forced = Run-Kit
                     $until = Get-Date
                     $receipt = ReadJson (InData 'receipts\detection.json')
                     $logs = Count-CliErrors $since $until
@@ -126,7 +142,7 @@ try {
                 $seen += Check 'LabVIEWCLI.ini after the forced run: back from the kept bytes (its SHA-256 is the one kept)' 'back' $(if ($back) { 'back' } else { 'differs' }) $back
                 if ($back -and $receipt) {
                     # The control run: with the file as it was, the probe needs no retry.
-                    $control = (Start-Process -FilePath $kit -ArgumentList '/S' -PassThru -Wait).ExitCode
+                    $control = Run-Kit
                     $after = ReadJson (InData 'receipts\detection.json')
                     $retry = State $after.labview.probe.retry
                     $state = State $after.labview.probe.state
@@ -146,7 +162,7 @@ try {
         # FK-2.2: the cold run. No LabVIEW was running, so the kit's probe starts it and must close it again.
         # The kit runs with the silent switch of its own installer (/S): the same work, no window to close by hand.
         $watch = [Diagnostics.Stopwatch]::StartNew()
-        $first = (Start-Process -FilePath $kit -ArgumentList '/S' -PassThru -Wait).ExitCode
+        $first = Run-Kit
         $receipt = ReadJson (InData 'receipts\detection.json')
         $wasRunning = State $receipt.labview.probe.labviewWasRunning
         $seen = @(
@@ -185,7 +201,7 @@ try {
             $watch.Restart()
             $before = @{}
             foreach ($relative in $files) { $before[$relative] = FileHashOr $relative }
-            $second = (Start-Process -FilePath $kit -ArgumentList '/S' -PassThru -Wait).ExitCode
+            $second = Run-Kit
             $seen = @(Check 'the exit code of the second run of the kit' '0' $second ($second -eq 0))
             foreach ($relative in $files) {
                 $now = FileHashOr $relative
@@ -199,17 +215,18 @@ try {
         }
         NotRun 'FK-2.8' 'not in this job: the forced slow start of the LabVIEW CLI is the second guest job (slow-start), which changes LabVIEWCLI.ini and puts it back'
     }
-    $record = [ordered]@{
-        schema = 'ecosystem/partner-observed-guest@1'
-        sourceCommit = [string]$exp.sourceCommit
-        procedureSha256 = [string]$exp.procedureSha256
-        kitSha256 = [string]$exp.kitSha256
-        environment = $environment
-        steps = $steps
-    }
-    [IO.File]::WriteAllText($recordPath, ($record | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+    Write-Record
     exit 0
 } catch {
-    Write-Output ('the guest job wrote no record: ' + $_.Exception.Message)
+    # The job ends before it wrote its record: each step it did not record is not observed, whatever ran before it ended
+    # (the slow-start job has written the kept bytes back before it got here). The error's text is not copied: it could hold a path.
+    $reason = 'the guest job ended before it wrote its record (an error whose text is not copied); the step is not observed'
+    foreach ($id in $covered) { if (-not $steps.Contains($id)) { NotRun $id $reason } }
+    try {
+        Write-Record
+        Write-Output 'the guest job ended before it finished: its record marks the steps it did not observe'
+    } catch {
+        Write-Output ('the guest job wrote no record: ' + $_.Exception.Message)
+    }
     exit 2
 }
