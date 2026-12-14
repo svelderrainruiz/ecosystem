@@ -117,15 +117,14 @@ Only one sandbox can run at a time.
 
 ## Report a test run
 
-When you finish a run, open a new issue with the **Installer test run** form (<https://github.com/svelderrainruiz/ecosystem/issues/new?template=installer-test-run.yml>), whether every step passed or not. Use one issue per run.
+When you finish a run, open a new issue with the **Runner installer run** form (<https://github.com/svelderrainruiz/ecosystem/issues/new?template=partner-runner.yml>), whether every step passed or not. Use one issue per run.
 
 The form asks for:
 
 - the kit folder name and the `installer.exe` SHA-256. After `KIT OK`, the build task prints a `Report your run:` link. Open it to see both fields already filled in, then fill in the rest;
 - the test request you ran, if any;
 - where it ran, and the Windows edition and build;
-- the parts of VM-TEST you ran;
-- one line per step, as in VM-TEST "How to report": `T4 ok`, or `T7 saw: <up to 80 characters>`;
+- each step of VM-TEST, ticked in the issue when it is done, under its step ID `RI-T<number>`; write what you saw under the step's line, as VM-TEST "How to report" says;
 - the number of frames you marked, if you recorded the run with the Frame Correlator;
 - the result, your bug issues, and the minutes you spent.
 
