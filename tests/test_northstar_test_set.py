@@ -77,6 +77,12 @@ class Committed(unittest.TestCase):
         changed["chartPoints"][1]["Value"] = 89.0
         self.assertEqual(len(ns.check_labels(changed, index, resampled)), 1)
         changed = labels()
+        changed["chartPoints"][2]["Value"] = 8120.0000000001  # rounding only
+        self.assertEqual(ns.check_labels(changed, index, resampled), [])
+        changed = labels()
+        changed["chartPoints"][0]["Value"] -= 0.01  # a last digit that differs is not rounding
+        self.assertEqual(len(ns.check_labels(changed, index, resampled)), 1)
+        changed = labels()
         changed["expectedHits"][2]["FirstAboveMs"] = 1700000001800
         self.assertEqual(len(ns.check_labels(changed, index, resampled)), 1)
 

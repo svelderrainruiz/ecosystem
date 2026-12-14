@@ -26,6 +26,7 @@ memory and compares them with the committed ones.
 import argparse
 import hashlib
 import json
+import math
 import struct
 import sys
 from pathlib import Path
@@ -264,7 +265,8 @@ def check_labels(labels, index, resampled):
         value = None
         if point["Channel"] in resampled and (point["Ms"] - grid["StartMs"]) % grid["StepMs"] == 0 and grid["StartMs"] <= point["Ms"] < grid["StartMs"] + grid["StepMs"] * grid["Count"]:
             value = resampled[point["Channel"]][(point["Ms"] - grid["StartMs"]) // grid["StepMs"]]
-        if value != point["Value"] or (value > point["Threshold"]) != (point["Side"] == "above"):
+        # A label is typed by hand, so it may differ from the built value by float rounding only (an absolute 1e-9); a digit that differs is reported.
+        if value is None or not math.isclose(value, point["Value"], rel_tol=0.0, abs_tol=1e-9) or (value > point["Threshold"]) != (point["Side"] == "above"):
             problems.append(f"a chart point is not a value of its channel on the grid, on the stated side of its threshold: {point}")
     times = [grid["StartMs"] + grid["StepMs"] * k for k in range(grid["Count"])]
     for hit in labels["expectedHits"]:
