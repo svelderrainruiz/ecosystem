@@ -272,7 +272,7 @@ def detect_vipm(run, env, folders, exists, timeout):
 def detect_labview(reg, pin, exists):
     """LabVIEW installs from the registry (both views), and whether the target (2026 Q3, 64-bit) is present. Only Version and
     VersionString are copied; SerialNo, RegisteredOwner and RegisteredOrganization are never read into the result. `Type` (Pro or
-    Eval) is undocumented and kept as advisory only. Returns (result, the target's LabVIEW.exe or None, its folder or None)."""
+    Eval) is undocumented and kept as advisory only. Returns (result, the target's LabVIEW.exe or None)."""
     installed = []
     for view, bitness in ((64, "64-bit"), (32, "32-bit")):
         for key in sorted(reg.subkeys(LABVIEW_ROOT, view)):
@@ -285,18 +285,18 @@ def detect_labview(reg, pin, exists):
            "reason": "not-installed", "installed": installed}
     v = reg.values(f"{LABVIEW_ROOT}\\{pin['registryKey']}", 64)
     if v is None:
-        return out, None, None
+        return out, None
     version, folder = _str(v.get("Version")), _str(v.get("Path"))
     out.update(version=version, versionString=_str(v.get("VersionString")), typeAdvisory=_str(v.get("Type")))
     if not version or not version.startswith(pin["versionPrefix"]):
         out["reason"] = "other-release"
-        return out, None, None
+        return out, None
     exe = ntpath.join(folder, "LabVIEW.exe") if folder else None
     if not exe or not exists(exe):
         out["reason"] = "labview-exe-missing"
-        return out, None, None
+        return out, None
     out.update(present=True, reason=None)
-    return out, exe, folder
+    return out, exe
 
 
 def _str(value):
