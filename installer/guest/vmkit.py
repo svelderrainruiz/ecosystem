@@ -38,7 +38,9 @@ def checksums(kit):
 
 
 def make_kit(out, payload, repo=Path("."), builder=build_installer):
-    repo, out, payload = Path(repo).resolve(), Path(out).absolute(), Path(payload).resolve()
+    repo, out = Path(repo).resolve(), Path(out).absolute()
+    # No payload given: the stand-in committed in the checkout that holds the kit's code (ecosystem#56), as every other input is.
+    payload = repo / "installer" / "guest" / "stand-in-payload.txt" if payload is None else Path(payload).resolve()
     if checked_run(["git", "status", "--porcelain", "--untracked-files=all"], repo):
         raise KitError("checkout is dirty")
     head = checked_run(["git", "rev-parse", "HEAD"], repo).strip()
@@ -85,7 +87,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     build = sub.add_parser("build")
     build.add_argument("--out", required=True, type=Path)
-    build.add_argument("--payload", required=True, type=Path)
+    build.add_argument("--payload", type=Path, help="the runner payload to embed; default: the committed stand-in installer/guest/stand-in-payload.txt")
     build.add_argument("--repo", default=Path("."), type=Path)
     check = sub.add_parser("verify")
     check.add_argument("dir", type=Path)

@@ -377,13 +377,11 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual(commands[0].count("\n"), 1)
         command = commands[0].strip()
         self.assertEqual(command, 'python3 -m installer.guest.vmkit build --out '
-                         '~/work/vm-kit/$(git rev-parse HEAD | cut -c1-12) '
-                         '--payload ~/work/vm-kit/stand-in-payload.txt')
+                         '~/work/vm-kit/$(git rev-parse HEAD | cut -c1-12)')
         argv = shlex.split(command.replace("$(git rev-parse HEAD | cut -c1-12)", "0123456789ab"))
         with patch.object(vmkit, "make_kit") as make_kit, patch("builtins.print"):
             self.assertEqual(vmkit.main(argv[3:]), 0)
-        self.assertEqual(make_kit.call_args.args, (Path("~/work/vm-kit/0123456789ab"),
-                         Path("~/work/vm-kit/stand-in-payload.txt"), Path(".")))
+        self.assertEqual(make_kit.call_args.args, (Path("~/work/vm-kit/0123456789ab"), None, Path(".")))
         self.assertEqual(vmkit.KIT_FILES, ("installer.exe", "VM-TEST.md", "vm-state.ps1"))
         for name in (*vmkit.KIT_FILES, "SHA256SUMS"):
             self.assertIn(name, section)
@@ -892,7 +890,7 @@ class RebuildTests(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertEqual(lines[0].split()[:4], ["python3", "-m", "installer.guest.vmkit", "build"])
         self.assertIn("--out ~/work/vm-kit/$(git rev-parse HEAD | cut -c1-12)", lines[0])
-        self.assertIn("--payload ~/work/vm-kit/stand-in-payload.txt", lines[0])
+        self.assertEqual(lines[0], "python3 -m installer.guest.vmkit build --out ~/work/vm-kit/$(git rev-parse HEAD | cut -c1-12)")
         for rel in ("installer/VM-TEST.md", "installer/guest/vm-state.ps1", "installer/guest/vmkit.py"):
             self.assertTrue((ROOT / rel).is_file(), rel)
         self.assertIn("built from: <the 40 hex digits>", DOC)
@@ -902,12 +900,12 @@ class RebuildTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             repo, home = tmp / "repo", tmp / "home"
-            for rel in ("installer/VM-TEST.md", "installer/guest/vm-state.ps1", "installer/guest/vmkit.py"):
+            for rel in ("installer/VM-TEST.md", "installer/guest/vm-state.ps1", "installer/guest/vmkit.py",
+                        "installer/guest/stand-in-payload.txt"):
                 (repo / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(ROOT / rel, repo / rel)
             (home / "work" / "vm-kit").mkdir(parents=True)
-            (home / "work" / "vm-kit" / "stand-in-payload.txt").write_bytes(b"stand-in\n")
-            # Only the compiler is fake: execute the documented command and real generator.
+            # Only the compiler is fake: execute the documented command and real generator, which embeds the committed stand-in.
             (repo / "installer" / "build.py").write_text(
                 "import sys\nfrom pathlib import Path\n"
                 "assert sys.argv[1:3] == ['build', '.']\n"
@@ -925,7 +923,7 @@ class RebuildTests(unittest.TestCase):
             kit = home / "work" / "vm-kit" / head[:12]
             self.assertEqual(sorted(p.name for p in kit.iterdir()), ["SHA256SUMS", "VM-TEST.md", "installer.exe", "vm-state.ps1"])
             self.assertEqual((kit / "VM-TEST.md").read_text(encoding="utf-8"), DOC + "built from: %s\n" % head)
-            self.assertEqual((kit / "installer.exe").read_bytes(), b"stand-in\n")
+            self.assertEqual((kit / "installer.exe").read_bytes(), b"Stand-in runner payload for a UI test build.\n")
             self.assertEqual((kit / "vm-state.ps1").read_bytes(), (ROOT / "installer/guest/vm-state.ps1").read_bytes())
             check = subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=kit, capture_output=True, text=True)
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)

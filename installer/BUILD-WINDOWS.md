@@ -52,10 +52,9 @@ if (-not $t -or [IO.Path]::GetFullPath("$t") -ne [IO.Path]::GetFullPath("$w\src"
   git -C "$w\src" -c credential.helper= fetch --prune --prune-tags --tags origin
   git -C "$w\src" checkout --detach origin/main
   $c = (git -C "$w\src" rev-parse HEAD).Substring(0, 12)
-  Set-Content -Path "$w\stand-in-payload.txt" -Value 'Stand-in runner payload for a UI test build.' -Encoding ascii
   Set-Location "$w\src"; $env:PYTHONDONTWRITEBYTECODE = '1'
   python -m installer.build check
-  python -m installer.guest.vmkit build --out "$w\kit\$c" --payload "$w\stand-in-payload.txt"
+  python -m installer.guest.vmkit build --out "$w\kit\$c"
   python -m installer.guest.vmkit verify "$w\kit\$c"
 }
 ```

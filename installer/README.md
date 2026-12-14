@@ -12,10 +12,10 @@ Build script for the installer (ARCH-2). Standard library only.
 
 ### VM kit build inputs and cache (#209)
 
-From a clean checkout, with a stand-in payload outside Git:
+From a clean checkout (the runner payload of a test build is the committed stand-in `installer/guest/stand-in-payload.txt`, ecosystem#56):
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 python3 -m installer.guest.vmkit build --out ~/work/vm-kit/$(git rev-parse HEAD | cut -c1-12) --payload ~/work/vm-kit/stand-in-payload.txt
+PYTHONDONTWRITEBYTECODE=1 python3 -m installer.guest.vmkit build --out ~/work/vm-kit/$(git rev-parse HEAD | cut -c1-12)
 ```
 
 The kit uses the selected checkout, payload and pinned NSIS ZIP. The ordinary

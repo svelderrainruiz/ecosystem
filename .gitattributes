@@ -22,3 +22,6 @@ git-hooks/** text=auto eol=lf
 tools/systemd/** text eol=lf
 # The filing kit's probe VI is pinned by size and sha256 (filing/pins.json), so no line-ending conversion may touch it.
 filing/probe/*.vi binary
+# The installer embeds the committed stand-in runner payload by its bytes (ecosystem#56),
+# so it checks out with LF on every platform: what a test build embeds is the committed text.
+installer/guest/stand-in-payload.txt text eol=lf

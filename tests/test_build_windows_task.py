@@ -22,7 +22,6 @@ PWSH = shutil.which("pwsh")
 HEAD = "0123456789abcdef0123456789abcdef01234567"
 OTHER = "fedcba9876543210fedcba9876543210fedcba98"
 URL = "https://github.com/svelderrainruiz/ecosystem.git"
-PAYLOAD = "Stand-in runner payload for a UI test build."
 SUMS_LINE = "abcd0123" * 8 + "  installer.exe"
 REPORT_LINE = ("Report your run: https://github.com/svelderrainruiz/ecosystem/issues/new"
                f"?template=installer-test-run.yml&built-from={HEAD[:12]}&installer-sha256=" + "abcd0123" * 8)
@@ -55,7 +54,7 @@ exit 9
     "python": STUB_HEAD + """echo "PYTHONDONTWRITEBYTECODE=$PYTHONDONTWRITEBYTECODE" >> "$STUB_LOG"
 case "$2 $3" in
   "installer.build check") exit "${STUB_CHECK_RC:-0}" ;;
-  "installer.guest.vmkit build") mkdir -p "$5"; printf '%%s\\n' "%s" > "$5/SHA256SUMS"; cp "$7" "$STUB_LOG.payload"; echo OK
+  "installer.guest.vmkit build") mkdir -p "$5"; printf '%%s\\n' "%s" > "$5/SHA256SUMS"; echo OK
      exit "${STUB_BUILD_RC:-0}" ;;
   "installer.guest.vmkit verify") echo OK; exit "${STUB_VERIFY_RC:-0}" ;;
 esac
@@ -113,7 +112,7 @@ class BuildScriptTests(unittest.TestCase):
             f"git -C {self.src} checkout --quiet --detach {HEAD}",
             f"git -C {self.src} rev-parse HEAD",
             "python -m installer.build check",
-            f"python -m installer.guest.vmkit build --out {self.kit} --payload {self.work / 'stand-in-payload.txt'}",
+            f"python -m installer.guest.vmkit build --out {self.kit}",
             f"python -m installer.guest.vmkit verify {self.kit}",
         ])
         self.assertEqual({cwd for name, cwd, _ in self.calls() if name == "python"}, {str(self.src)})
@@ -121,7 +120,6 @@ class BuildScriptTests(unittest.TestCase):
         self.assertIn("PYTHONDONTWRITEBYTECODE=1", self.log.read_text())
         self.assertNotIn("GIT_TERMINAL_PROMPT=\n", self.log.read_text())
         self.assertIn("GIT_TERMINAL_PROMPT=0", self.log.read_text())
-        self.assertEqual(Path(str(self.log) + ".payload").read_text().strip(), PAYLOAD)
         self.assertIn(f"KIT OK {self.kit}", out)
         self.assertIn(f"Commit: {HEAD} (main)", out)
         lines = out.splitlines()
@@ -235,7 +233,7 @@ class BuildScriptTests(unittest.TestCase):
         self.kit.mkdir(parents=True)
         rc, out = self.run_script()
         self.assertEqual(rc, 0, out)
-        self.assertIn(f"python -m installer.guest.vmkit build --out {self.kit} --payload {self.work / 'stand-in-payload.txt'}", self.commands())
+        self.assertIn(f"python -m installer.guest.vmkit build --out {self.kit}", self.commands())
         self.assertNotIn("already exists", out)
         self.assertIn(f"KIT OK {self.kit}", out)
 
@@ -315,8 +313,6 @@ class TaskAndGuideTests(unittest.TestCase):
         self.assertIn("build-windows.ps1", guide)
         self.assertIn("No build task to run found", guide)
         self.assertIn("{ code -n $r } else", guide)
-        self.assertIn(f"-Value '{PAYLOAD}'", guide)
-        self.assertIn(f"$PayloadText = '{PAYLOAD}'", SCRIPT.read_text(encoding="ascii"))
 
     def test_report_links_open_the_forms_of_this_repository(self):
         """ecosystem#95: every report link of the script and the guides opens an issue form of this public repository."""

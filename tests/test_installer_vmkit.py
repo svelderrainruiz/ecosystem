@@ -1,5 +1,6 @@
 """KIT-1 (#197): byte-identical, generator-only VM kits."""
 import contextlib
+import functools
 import hashlib
 import io
 import json
@@ -194,6 +195,33 @@ class VmKitTests(unittest.TestCase):
         self.assertEqual(kwargs["cwd"], self.repo)
         self.assertEqual(kwargs["env"]["PYTHONDONTWRITEBYTECODE"], "1")
         self.assertFalse(Path(kwargs["env"]["XDG_CACHE_HOME"]).exists())
+
+    def test_the_default_payload_is_the_committed_stand_in_of_the_checkout(self):
+        stand_in = self.repo / "installer" / "guest" / "stand-in-payload.txt"
+        stand_in.write_bytes(b"committed stand-in\n")
+        self.git("add", ".")
+        self.git("-c", "user.name=Kit Test", "-c", "user.email=kit@example.invalid",
+                 "-c", "commit.gpgsign=false", "commit", "-qm", "stand-in fixture")
+        self.head = self.git("rev-parse", "HEAD").strip()
+        self.out = self.base / self.head[:12]
+        with patch.object(vmkit, "make_kit", functools.partial(vmkit.make_kit, builder=self.builder)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(vmkit.main(["build", "--out", str(self.out), "--repo", str(self.repo)]), 0)
+        self.builder.assert_called_once_with(self.repo.resolve(), self.out / "installer.exe",
+                                             self.repo.resolve() / "installer" / "guest" / "stand-in-payload.txt")
+        vmkit.verify(self.out)
+
+    def test_a_checkout_without_the_committed_stand_in_is_refused(self):
+        with contextlib.redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(vmkit.main(["build", "--out", str(self.out), "--repo", str(self.repo)]), 2)
+        self.assertEqual(error.getvalue(), "KitError: payload is not a file\n")
+        self.builder.assert_not_called()
+        self.assertFalse(self.out.exists())
+
+    def test_the_committed_stand_in_is_the_text_the_kits_embedded(self):
+        stand_in = Path(vmkit.__file__).with_name("stand-in-payload.txt")
+        self.assertTrue(stand_in.is_file())
+        self.assertEqual(stand_in.read_bytes(), b"Stand-in runner payload for a UI test build.\n")
 
     def prepare_cache_build(self):
         for source, target in (("build.py", "compiler.py"), ("trust.py", "trust.py"),

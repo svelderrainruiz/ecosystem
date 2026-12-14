@@ -232,10 +232,15 @@ class BuildPayload(BuildBase):
         self.assertIn("TEST BUILD: the runner payload is not pinned; this installer is not a release", out)
         self.assertEqual(out.count("TEST BUILD"), 1)
 
-    def test_a_test_build_without_a_payload_is_refused(self):
+    def test_a_test_build_without_a_payload_embeds_the_committed_stand_in(self):
         rc, out, err, run = self._main("--test-build")
-        self.assertEqual(rc, 2)
-        self.assertIn("PayloadError", err)
+        self.assertEqual(rc, 0, err)
+        cmd = [c for c in run.calls if any(a.startswith("-DOUTFILE=") for a in c)][0]
+        stand_in = Path(build.__file__).resolve().parent / "guest" / "stand-in-payload.txt"
+        self.assertIn(f"-DRUNNER_PAYLOAD={stand_in}", cmd)
+        self.assertIn("-DRUNNER_TEST_BUILD=1", cmd)
+        self.assertIn("runner payload: the committed stand-in installer/guest/stand-in-payload.txt (ecosystem#56)", out)
+        self.assertEqual(out.count("TEST BUILD"), 1)
 
     def test_a_test_build_skips_the_digest_check_and_says_so_007(self):
         rc, out, err, run = self._main("--runner-payload", str(payload_file(self.tmp, b"other")), "--test-build", pins=self._pinned())

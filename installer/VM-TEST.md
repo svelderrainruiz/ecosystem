@@ -116,9 +116,9 @@ The stand-in file is any small text file kept outside Git. It is not a runner, s
 Run this in a clean checkout of the commit to build, again after any change to the installer or to this kit. The kit folder is named by the first 12 hex digits of that commit, and its copy of this file ends with `built from: <the 40 hex digits>`:
 
 ```bash
-python3 -m installer.guest.vmkit build --out ~/work/vm-kit/$(git rev-parse HEAD | cut -c1-12) --payload ~/work/vm-kit/stand-in-payload.txt
+python3 -m installer.guest.vmkit build --out ~/work/vm-kit/$(git rev-parse HEAD | cut -c1-12)
 ```
 
-The generator uses `--test-build`, copies `VM-TEST.md` and `vm-state.ps1` unchanged except for the final commit line, and writes `SHA256SUMS` in the order `installer.exe`, `VM-TEST.md`, `vm-state.ps1`. It refuses a dirty checkout, a non-empty output folder or a folder name that does not match HEAD. Use `--repo <path>` to build a different clean checkout (default: `.`).
+The kit embeds the stand-in runner payload committed as `installer/guest/stand-in-payload.txt` (ecosystem#56): a test build's inputs are all in the checkout. The generator uses `--test-build`, copies `VM-TEST.md` and `vm-state.ps1` unchanged except for the final commit line, and writes `SHA256SUMS` in the order `installer.exe`, `VM-TEST.md`, `vm-state.ps1`. It refuses a dirty checkout, a non-empty output folder or a folder name that does not match HEAD. Use `--repo <path>` to build a different clean checkout (default: `.`).
 
 Run `python3 -m installer.guest.vmkit verify <dir>` before using or sending a kit. It checks every hash, the exact file set and the final commit line against the folder name. Never edit a generated kit; rebuild it.

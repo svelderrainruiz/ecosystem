@@ -3,14 +3,14 @@
 
   python3 -m installer.build check                          # Git and container engine present? versions only
   python3 -m installer.build fetch                          # download the pinned NSIS zip, verify sha256, unpack, name the makensis
-  python3 -m installer.build build SRC OUT --runner-payload FILE [--test-build] [--published HASHFILE]
+  python3 -m installer.build build SRC OUT [--runner-payload FILE] [--test-build] [--published HASHFILE]
   python3 -m installer.build verify OUT HASHFILE            # compare a built installer with the published fingerprint
 
 Every expected refusal is a BuildError subclass printed as one line (exit 2); nothing is ever installed (INST-REQ-071).
 The NSIS zip is downloaded per user into a cache folder of the user's home, never with elevation (INST-REQ-069).
 The only source of hashes is installer/pins.json (INST-REQ-007).
 The runner payload (SL-14) is a build input, never in Git (INST-REQ-005): a release build needs its sha256 to equal pins.json runner_payload.sha256;
---test-build embeds any payload (a stub) without that pin and says so, so a release gate can tell the two apart.
+--test-build embeds the given payload, or the committed stand-in installer/guest/stand-in-payload.txt when none is given (ecosystem#56), without that pin and says so, so a release gate can tell the two apart.
 """
 import argparse
 import hashlib
@@ -28,6 +28,10 @@ from installer import trust
 
 HERE = Path(__file__).resolve().parent
 PINS_PATH = HERE / "pins.json"
+# The stand-in that a test build embeds when no payload is given (ecosystem#56, option 1): a text file that stands in the runner's
+# place, committed beside the kit generator so that every input of a test kit is public (SYS-REQ-050). It is not the runner.
+STAND_IN = HERE / "guest" / "stand-in-payload.txt"
+STAND_IN_NAME = "installer/guest/stand-in-payload.txt"
 ENGINES = ("docker", "podman")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 DATE_MACROS = re.compile(r"__DATE__|__TIME__|__TIMESTAMP__", re.I)
@@ -113,9 +117,12 @@ def load_pins(path=PINS_PATH):
 
 
 def check_payload(pins, payload, test_build):
-    """Returns (payload path or None, digest or None). A release build needs the pinned digest; a test build needs only a file."""
+    """Returns (payload path, digest). A release build needs the pinned digest and a given payload; a test build needs only a file:
+    the given one, or the committed stand-in when none is given (ecosystem#56)."""
     if payload is None:
-        raise PayloadError("no runner payload: pass --runner-payload FILE (the installer embeds one file by digest; it is never in Git)")
+        if not test_build:
+            raise PayloadError("no runner payload: pass --runner-payload FILE (the installer embeds one file by digest; it is never in Git)")
+        payload = STAND_IN  # relative to this module, never to the working folder
     path = Path(payload)
     if not path.is_file():
         raise PayloadError(f"runner payload is not a file: {path}")
@@ -349,6 +356,8 @@ def main(argv=None, download=default_download, run=default_run, which=shutil.whi
             print(f"built {a.out} sha256 {digest}" + (" MATCH" if pub else ""))
             if a.test_build:
                 print("TEST BUILD: the runner payload is not pinned; this installer is not a release")
+                if a.runner_payload is None:
+                    print(f"runner payload: the committed stand-in {STAND_IN_NAME} (ecosystem#56)")
             else:
                 print(f"runner payload sha256 {payload_sha} (pinned)")
     except BuildError as e:
