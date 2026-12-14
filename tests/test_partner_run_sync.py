@@ -239,12 +239,16 @@ class Run(unittest.TestCase):
             def add_comment(self, number, body):
                 raise AssertionError("no comment is attempted")
 
+        answers = []
+
         def refused(request, timeout=None):
-            raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {}, None)
+            answers.append(urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {}, None))
+            raise answers[-1]
 
         with mock.patch.object(sync.urllib.request, "urlopen", refused):
             with self.assertRaisesRegex(sync.Refused, "^GET /x: HTTP 401 Unauthorized$"):
                 sync.GitHub("owner/repo", "token").call("GET", "/x")
+        self.assertTrue(answers[0].closed, "the refused answer is closed, so no later garbage collection reports it")
         client = Client()
         with self.assertRaisesRegex(sync.Refused, "nothing was written to issue #1$"):
             sync.apply(client, self.new, self.heading, self.history, self.commit_id, out=log.append)

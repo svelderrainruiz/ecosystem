@@ -298,6 +298,7 @@ class GitHub:
                 link = response.headers.get("Link") or ""
         except urllib.error.HTTPError as e:
             kind = Refused if e.code in (401, 403) else Error
+            e.close()  # the answer is not read: its connection ends here, not when the garbage collector finds it
             raise kind(f"{method} {path}: HTTP {e.code} {e.reason}") from None
         return data, next((m.group(1) for m in re.finditer(r"<([^>]+)>;\s*rel=\"next\"", link)), None)
 
