@@ -38,6 +38,10 @@ _PATH_TAIL = r"(?![^\\/\"\r\n;,|<>\s)])[^\"\r\n;,|<>]*"
 # LICENSE_KEY_ABCD1-EFGH2-IJKL3 or ABCD1-EFGH2-IJKL3_activation.lic is masked and the "_" and the text beyond it stay.
 _START, _END = r"(?<![^\W_])", r"(?![^\W_])"
 _LICENCE_SHAPE = re.compile(_START + r"[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}" + _END)
+# A well-formed GUID, 8-4-4-4-12 hex in any case, with or without braces, stays whole (ecosystem#172): Windows writes product codes and
+# registry identifiers so, and hex alone cannot hold a key with a letter beyond f. The braces are not word characters, so the same
+# start and end guards hold. The cost: a licence key whose groups all happen to be hex in this shape stays whole too.
+_GUID = re.compile(r"(?i)" + _START + r"\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?" + _END)
 _SERIAL_SHAPE = re.compile(_START + r"(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{10,}" + _END)
 _NI_SERIAL_SHAPE = re.compile(r"(?i)" + _START + r"[A-Z]\d{2}[A-Z]\d{5}" + _END)
 # The same two shapes in lower or mixed case. Such a token counts only with a digit and a letter beyond f, or (the licence shape) when it
@@ -57,11 +61,28 @@ def _licence_like(match):
     return REDACTED if _LICENCE_SHAPE.search(token) else _key_like(match)
 
 
+def _sub_outside_guids(pattern, replace, text):
+    """text with pattern's matches replaced as pattern.sub(replace, text) replaces them, except a match that lies inside a well-formed
+    GUID (_GUID): it is one of the GUID's groups, not a key or a serial, and stays as it is. Redactor replaces a recorded value inside
+    a GUID before either pass runs, so a GUID that holds a marker is no longer well-formed and gets no such leave."""
+    guid_spans = [(m.start(), m.end()) for m in _GUID.finditer(text)]
+    if not guid_spans:
+        return pattern.sub(replace, text)
+
+    def outside(match):
+        if any(start <= match.start() and match.end() <= end for start, end in guid_spans):
+            return match.group()
+        return replace(match) if callable(replace) else replace
+
+    return pattern.sub(outside, text)
+
+
 def mask_licence_keys(text):
     """text with every licence-key shape replaced by the marker: upper case always, lower or mixed case only with a digit and a letter
     beyond f (the rule of _ANY_CASE_SHAPES). One pass over the shape in any case masks a key whose groups differ in case whole
-    (abcg1-ABCD-EFGH-1234), never leaving the groups an upper-case pass would skip. installer/log.py masks its step log with this too."""
-    return _ANY_CASE_SHAPES[0].sub(_licence_like, text)
+    (abcg1-ABCD-EFGH-1234), never leaving the groups an upper-case pass would skip. A well-formed GUID is kept whole, unless a
+    recorded value sits inside it. installer/log.py masks its step log with this too."""
+    return _sub_outside_guids(_ANY_CASE_SHAPES[0], _licence_like, text)
 _SERIAL_VALUE_NAMES = {"serialno", "serialnumber", "serial", "productkey", "licensekey"}
 # ProfileList SIDs that are not people: LocalSystem, LocalService, NetworkService, and service, IIS app pool, virtual machine, window
 # manager and font driver accounts. Every other profile is a person's, whatever its folder is called (a relocated D:\Profiles\Public
@@ -261,8 +282,9 @@ class Redactor:
             starts, ends = sorted(starts), sorted(ends)
             text = _mask_spans(text, values + keys + _serial_spans(text, starts, ends))
         text = mask_licence_keys(text)
+        # A well-formed GUID's last group of 12 is in the serial shape's form, so the GUID stays whole here too (ecosystem#172).
         for shape in (_SERIAL_SHAPE, _NI_SERIAL_SHAPE):
-            text = shape.sub(REDACTED, text)
+            text = _sub_outside_guids(shape, REDACTED, text)
         text = _ANY_CASE_SHAPES[1].sub(_key_like, text)
         if names and self._names:
             # A marker is an edge, so taking one name off can end another name at it (accounts jdoe_ and admin: jdoe_jdoe_admin gives

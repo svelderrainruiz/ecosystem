@@ -1178,6 +1178,28 @@ class Inventory(unittest.TestCase):
         doc = sbom.build_inventory(PINS["pluginsCopies"], [("Tool", "1.0 abcd1-efgh2-ijkl3", "Acme")], "0.1.0", "ab" * 32)
         self.assertEqual(r.inventory_leaks(doc), ["1.0 abcd1-efgh2-ijkl3"])
 
+    def test_a_well_formed_guid_stays_whole_and_a_profile_path_takes_the_rest_of_its_line(self):
+        """#172: Windows writes product codes and registry identifiers as GUIDs in upper case, and the licence-key shape took their
+        groups of 4; a well-formed GUID (8-4-4-4-12 hex, any case, braced or not) stays whole, unless a recorded value sits inside it.
+        A key of the same groups as the GUID's, but not in its shape, is redacted as before, and a profile path runs to the end of
+        its line."""
+        r = sbom.Redactor()
+        for text in ("{9A1B2C3D-4E5F-6A7B-8C9D-0E1F2A3B4C5D}", "{90160000-008C-0000-0000-0000000FF1CE}",
+                     "{9a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d}", "9A1B2C3D-4E5F-6A7B-8C9D-0E1F2A3B4C5D",
+                     "product {90160000-008C-0000-0000-0000000FF1CE}, other {9A1B2C3D-4E5F-6A7B-8C9D-0E1F2A3B4C5D}"):
+            self.assertEqual(r(text), text, text)
+        for text, want in (("see C:\\Users\\Public\\Documents\\x.vi now", "see [redacted]"),
+                           ("log C:\\Users\\jdoe\\x.txt then D:\\data ok", "log [redacted]"),
+                           ("ABCD-EFGH-IJKL-MNOP", "[redacted]")):
+            self.assertEqual(r(text), want, text)
+        # A recorded value inside the GUID is taken off first, so the GUID no longer has its shape and does not stay whole.
+        out = sbom.Redactor(secrets=["4E5F"])("{9A1B2C3D-4E5F-6A7B-8C9D-0E1F2A3B4C5D}")
+        self.assertIn("[redacted]", out)
+        self.assertNotIn("4E5F", out)
+        # installer/log.py masks its step log with the same pass.
+        self.assertEqual(sbom.mask_licence_keys("{9A1B2C3D-4E5F-6A7B-8C9D-0E1F2A3B4C5D}"), "{9A1B2C3D-4E5F-6A7B-8C9D-0E1F2A3B4C5D}")
+        self.assertEqual(sbom.mask_licence_keys("ABCD-EFGH-IJKL-MNOP"), "[redacted]")
+
     def test_a_key_or_serial_joined_to_an_underscore_is_redacted_and_the_underscore_kept(self):
         """#130: "_" is a separator for every key and serial shape; a letter or digit, a non-ASCII one included, still joins."""
         r = sbom.Redactor()
