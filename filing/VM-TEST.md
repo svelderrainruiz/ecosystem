@@ -48,6 +48,7 @@ and Node installs and the clones.
      they ran), `icacls` shows it with the same entries as `ecosystem`, and as a standard user creating a file in it fails with
      access denied; `Get-ChildItem C:\Windows\Temp -Filter 'ecosystem-filing-*'` in the elevated PowerShell lists nothing (the
      Python bootstrap deleted its download folder) (ecosystem#112);
+   - `receipts`, `sbom` and `plugins` exist and `icacls` shows each with the same entries as `ecosystem`, `OWNER RIGHTS:(OI)(CI)(RX)` included, and each one's owner (`(Get-Item <folder>).GetAccessControl().Owner`) is Administrators and its `AreAccessRulesProtected` is `True` (ecosystem#120). A kit built before ecosystem#120 made these three without the allowlist (entries inherited): on a machine where such a kit ran, remove the three folders first, or expect the refusal `could not be made admin-only (inherited)`.
    - running `bootstrap-python.ps1` from `C:\Program Files\VITechnologies\ecosystem-filing` in a non-elevated PowerShell with
      `-Pins` set to `filing\pins.json` ends with exit code 45 and downloads nothing.
 5. As the Sandbox user, in a non-elevated VS Code, install LBA: `code --install-extension svelderrainruiz.labview-benchmark-actor`,
@@ -111,3 +112,13 @@ and Node installs and the clones.
 7. Report in ecosystem#106: the kit's SHA256SUMS line, the exit codes of both runs, `capabilities`, the probe's state, reason,
    `labviewWasRunning`, `labviewClose` and `retry`, and the number of components per subject. Do not report the paths, the user name or
    the program list.
+
+## 3. The "Object creator" owner policy (the VMware VM only, never the laptop)
+
+This policy makes an administrator's own account the default owner of what the administrator creates (ecosystem#120). The kit answers it by giving every folder it creates an explicit owner and the `OWNER RIGHTS` entry. Check it on the VM only: it sets a machine-wide setting.
+
+1. Take a snapshot of the VM. In an elevated PowerShell, `New-Item -ItemType Directory "$env:ProgramData\owner-probe-0" | Out-Null; (Get-Item "$env:ProgramData\owner-probe-0").GetAccessControl().Owner` prints `BUILTIN\Administrators` on the default policy.
+2. `Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\Lsa nodefaultadminowner 1 -Type DWord`, then restart the VM.
+3. Repeat step 1 with `owner-probe-1`. When it prints the administrator's own account, the policy is in effect; when it still prints `BUILTIN\Administrators`, Windows ignores it there: record which, then go on either way.
+4. Remove the two probe folders and run the kit built from a commit that has ecosystem#120, twice. Record: the exit code of each run and, when a run stops, its log line; the owner and `icacls` entries of `ecosystem`, `receipts`, `sbom`, `plugins` and `downloads` (the owner must be Administrators, the entries must include `OWNER RIGHTS:(OI)(CI)(RX)`, and `AreAccessRulesProtected` must be `True`); and whether the second run wrote the three files again (`Get-ChildItem` shows their last write times).
+5. `Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\Lsa nodefaultadminowner 0 -Type DWord` (or remove the value when it was absent before step 2), restart the VM and remove the probe folders.
