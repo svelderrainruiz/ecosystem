@@ -357,14 +357,16 @@ _KINDS = {
     "a port number": lambda v: type(v) is int and 0 < v < 65536,
     # Each kind below stops a value that "a string" lets through and that a reader then takes as something it is not:
     # a version prefix stops the empty prefix, which matches every LabVIEW version, and one holding a character no version has;
-    # LabVIEW versions are numbers (`26.3`), so a letter or a space in a prefix is a typo, never a version;
+    # LabVIEW versions are numbers (`26.3`), so a letter or a space in a prefix is a typo, never a version, and a prefix
+    # of dots only matches no version at all, so at least one digit is required;
     # a commit hash stops a branch name and a short or upper-case hash, which git would resolve to a moving or ambiguous commit;
     # a pin names one fixed commit, so a short hash, which git resolves when it runs, is refused;
     # an https URL stops a plain-http URL, one that holds whitespace or U+0000, and https:// followed by nothing but slashes;
     # a URL that ends in a slash passes: only `https://` followed by nothing but slashes is refused;
     # a folder name stops a path, a drive or stream colon, the names . and .., and a character Windows refuses in a folder name;
     # a non-empty list stops a probe with no input, which would run the VI with no argument.
-    "a version prefix": lambda v: isinstance(v, str) and v and all(c in "0123456789." for c in v),
+    "a version prefix": lambda v: (isinstance(v, str) and v and all(c in "0123456789." for c in v)
+                                   and any(c in "0123456789" for c in v)),
     "a commit hash": lambda v: isinstance(v, str) and len(v) == 40 and all(c in "0123456789abcdef" for c in v),
     "an https URL": lambda v: (isinstance(v, str) and v.startswith("https://") and not any(c.isspace() or c == "\x00" for c in v)
                                and any(c != "/" for c in v[8:])),

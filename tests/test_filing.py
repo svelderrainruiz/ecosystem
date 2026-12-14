@@ -2966,6 +2966,7 @@ class Cli(unittest.TestCase):
             ("pluginsCopies.0.commit", "-" * 40),  # "a commit hash" as "a string": 40 characters that are not hexadecimal
             ("labview.versionPrefix", ""),  # "a version prefix" as "a string": the empty prefix matches every version
             ("labview.versionPrefix", "26 "),  # "a version prefix" as "a string": a character no version has
+            ("labview.versionPrefix", "..."),  # "a version prefix" without the digit clause: dots only match no version
             ("labview.probe.inputs", []),  # ("a non-empty list", "a number") back to ["a number"]: a probe with no input
         ]
         for key, value in cases:
