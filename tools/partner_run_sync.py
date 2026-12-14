@@ -20,7 +20,8 @@ the changed, the added and the retired step IDs.
 
 Standard library only. A run writes nothing but the body of a rewritten issue and one comment on it. An issue is
 rewritten whole or not at all, and an API error on one issue does not stop the others: the run ends with exit
-code 2 and names the issues a later run has to rewrite.
+code 2 and names the issues a later run has to rewrite. An answer that refuses the token (401, 403) ends the run
+at once.
 """
 import argparse
 import difflib
@@ -57,6 +58,11 @@ class Skip(Exception):
 
 class Error(Exception):
     """A file, the git history or the API does not have what this script needs."""
+
+
+class Refused(Error):
+    """The API answered 401 or 403: the token is not accepted, or not allowed what it asked for. No later call of
+    the run is made."""
 
 
 class Plan:
@@ -291,7 +297,8 @@ class GitHub:
                 data = None if response.status == 204 else json.loads(response.read().decode("utf-8"))
                 link = response.headers.get("Link") or ""
         except urllib.error.HTTPError as e:
-            raise Error(f"{method} {path}: HTTP {e.code} {e.reason}") from None
+            kind = Refused if e.code in (401, 403) else Error
+            raise kind(f"{method} {path}: HTTP {e.code} {e.reason}") from None
         return data, next((m.group(1) for m in re.finditer(r"<([^>]+)>;\s*rel=\"next\"", link)), None)
 
     def open_runs(self):
@@ -311,49 +318,66 @@ class GitHub:
         self.call("POST", f"/repos/{self.repo}/issues/{number}/comments", {"body": body})
 
 
+def write(client, issue, state):
+    """Writes one issue: its body, then its comment on it.
+
+    Raises Refused when the API refuses the token: nothing more is written in that run. Raises Error when the issue
+    is not rewritten; the message says whether its body is as it was.
+    """
+    number, body = issue["number"], issue.get("body") or ""
+    later = "a later run rewrites it"
+    try:
+        client.set_body(number, state.body)
+    except Refused as e:
+        raise Refused(f"{e}; nothing was written to issue #{number}") from None
+    except Error as e:
+        raise Error(f"its body could not be written ({e}); {later}") from None
+    try:
+        client.add_comment(number, state.comment)
+    except Refused as e:
+        raise Refused(f"{e}; issue #{number} has the current steps and no comment, which a later run does not add. "
+                      f"The comment, to post by hand:\n{state.comment}") from None
+    except Error as e:
+        try:
+            client.set_body(number, body)
+        except Error as e2:
+            raise Error(f"its comment could not be posted ({e}) and its body could not be written back ({e2}); issue "
+                        f"#{number} has the current steps and no comment. The comment, to post by hand:\n{state.comment}") from None
+        raise Error(f"its comment could not be posted ({e}); its body is written back as it was; {later}") from None
+
+
 def apply(client, new, heading_line, old_block_of, commit, out=print):
     """Rewrites the open run issues that are not current. Returns (rewritten, left alone, current, failed).
 
     An issue is rewritten whole or not at all: when its comment cannot be posted, its body is written back as it
-    was. An API error on one issue does not stop the others. The numbers of the issues not rewritten are in the
-    last line of the log, and a later run rewrites them.
+    was. An API error on one issue does not stop the others: the numbers of the issues not rewritten are in the
+    last line of the log, and a later run rewrites them. An answer that refuses the token (401, 403) ends the run
+    at once, since no later call can succeed.
     """
     counts = [0, 0, 0]
     failed = []
     for issue in sorted(client.open_runs(), key=lambda issue: issue["number"]):
-        body = issue.get("body") or ""
-        state = plan(body, new, heading_line, old_block_of, commit)
+        state = plan(issue.get("body") or "", new, heading_line, old_block_of, commit)
         number = issue["number"]
         if state.state == "current":
             counts[2] += 1
             out(f"{PREFIX}#{number} is current")
-        elif state.state == "skip":
+            continue
+        if state.state == "skip":
             counts[1] += 1
             out(f"{PREFIX}#{number} is left alone: {state.reason}")
             continue
-        else:
-            try:
-                client.set_body(number, state.body)
-            except Error as e:
-                failed.append(number)
-                out(f"{PREFIX}#{number} is not rewritten: {e}; a later run rewrites it")
-                continue
-            try:
-                client.add_comment(number, state.comment)
-            except Error as e:
-                failed.append(number)
-                try:
-                    client.set_body(number, body)
-                except Error as e2:
-                    out(f"{PREFIX}#{number} has the current steps and no comment (the comment could not be posted: {e}; "
-                        f"its body could not be written back: {e2}). The comment, to post by hand:\n{state.comment}")
-                    continue
-                out(f"{PREFIX}#{number} is not rewritten: its comment could not be posted ({e}); its body is written back "
-                    f"as it was, and a later run rewrites it")
-                continue
-            counts[0] += 1
-            out(f"{PREFIX}#{number} rewritten: changed {', '.join(state.changed) or 'none'}; "
-                f"added {', '.join(state.added) or 'none'}; retired {', '.join(state.retired) or 'none'}")
+        try:
+            write(client, issue, state)
+        except Refused:
+            raise
+        except Error as e:
+            failed.append(number)
+            out(f"{PREFIX}#{number} is not rewritten: {e}")
+            continue
+        counts[0] += 1
+        out(f"{PREFIX}#{number} rewritten: changed {', '.join(state.changed) or 'none'}; "
+            f"added {', '.join(state.added) or 'none'}; retired {', '.join(state.retired) or 'none'}")
     out(f"{PREFIX}{counts[0]} rewritten, {counts[1]} left alone, {counts[2]} current"
         + (f"; not rewritten after an API error: {', '.join(str(n) for n in failed)}" if failed else ""))
     return (*counts, failed)

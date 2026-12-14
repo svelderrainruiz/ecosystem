@@ -7,7 +7,9 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 _SPEC = importlib.util.spec_from_file_location("partner_run_sync", ROOT / "tools" / "partner_run_sync.py")
@@ -215,8 +217,38 @@ class Run(unittest.TestCase):
         self.assertEqual(client.calls[0][2], client.calls[3][2])
         self.assertNotEqual(client.calls[0][2], old)
         self.assertEqual(log[0], f"{sync.PREFIX}#1 is not rewritten: its comment could not be posted (HTTP 502); its body is "
-                                 f"written back as it was, and a later run rewrites it")
+                                 f"written back as it was; a later run rewrites it")
+        self.assertEqual(log[2], f"{sync.PREFIX}#3 is not rewritten: its body could not be written (HTTP 502); a later run "
+                                 f"rewrites it")
         self.assertEqual(log[-1], f"{sync.PREFIX}1 rewritten, 0 left alone, 0 current; not rewritten after an API error: 1, 3")
+
+    def test_an_answer_that_refuses_the_token_ends_the_run_at_once(self):
+        log = []
+        old = self.issue(self.old)
+
+        class Client:
+            calls = 0
+
+            def open_runs(self):
+                return [{"number": 1, "body": old}, {"number": 2, "body": old}]
+
+            def set_body(self, number, body):
+                self.calls += 1
+                raise sync.Refused("PATCH /repos/o/r/issues/1: HTTP 403 Forbidden")
+
+            def add_comment(self, number, body):
+                raise AssertionError("no comment is attempted")
+
+        def refused(request, timeout=None):
+            raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {}, None)
+
+        with mock.patch.object(sync.urllib.request, "urlopen", refused):
+            with self.assertRaisesRegex(sync.Refused, "^GET /x: HTTP 401 Unauthorized$"):
+                sync.GitHub("owner/repo", "token").call("GET", "/x")
+        client = Client()
+        with self.assertRaisesRegex(sync.Refused, "nothing was written to issue #1$"):
+            sync.apply(client, self.new, self.heading, self.history, self.commit_id, out=log.append)
+        self.assertEqual(client.calls, 1)
 
     def test_when_the_body_cannot_be_written_back_the_log_carries_the_comment(self):
         old, log = self.issue(self.old), []
@@ -237,8 +269,9 @@ class Run(unittest.TestCase):
 
         self.assertEqual(sync.apply(Client(), self.new, self.heading, self.history, self.commit_id, out=log.append)[-1], [1])
         self.assertEqual(len(log), 2)
-        self.assertIn("has the current steps and no comment (the comment could not be posted: HTTP 502; its body could not "
-                      "be written back: HTTP 502). The comment, to post by hand:\nThe test `", log[0])
+        self.assertIn("issue #1 has the current steps and no comment. The comment, to post by hand:\nThe test `", log[0])
+        self.assertTrue(log[0].startswith(f"{sync.PREFIX}#1 is not rewritten: its comment could not be posted (HTTP 502) and its body "
+                                           "could not be written back (HTTP 502); "), log[0])
 
     def test_the_stamp_of_the_committed_form_is_in_its_history(self):
         new, _, _ = sync.committed()
