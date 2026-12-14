@@ -737,8 +737,10 @@ class GuestJob(FormRoot):
         script, library = scripts
         self.assertIn("Get-Process -Name 'LabVIEW', 'vipm', 'ecosystem-filing-setup'", script)
         starts = [line for line in script.split("\n") if "Start-Process" in line]
-        self.assertEqual(len(starts), 4)
-        self.assertTrue(all(line.count("-FilePath $kit ") == 1 and " -ArgumentList '/S' " in line for line in starts))
+        self.assertEqual(len(starts), 1)
+        self.assertIn("try { return (Start-Process -FilePath $kit -ArgumentList '/S' -PassThru -Wait).ExitCode } catch { return 'not run' }", starts[0])
+        self.assertEqual([line.strip() for line in script.split("\n") if line.strip().endswith("= Run-Kit")],
+                         ["$forced = Run-Kit", "$control = Run-Kit", "$first = Run-Kit", "$second = Run-Kit"])
         self.assertNotIn("start-process", library.lower())
         powershell = shutil.which("powershell.exe")
         if sys.platform == "win32" and powershell:
@@ -767,6 +769,17 @@ class GuestJob(FormRoot):
                 utf8, b"\xef\xbb\xbf[LabVIEWCLI]\n" + key + b"=2\n; only a comment\n", 1),
             "utf-16, the line ending kept": (utf16, ("[LabVIEWCLI]\r\n" + key.decode("ascii") + "=2\r\n").encode("utf-16"), 1),
             "no [LabVIEWCLI] section": (b"[LabVIEW]\r\n" + key + b"=60\r\n", None, 0),
+            "crlf, the last line of the file has no line ending": (
+                b"[LabVIEWCLI]\r\nLast=1", b"[LabVIEWCLI]\r\nLast=1\r\n" + key + b"=2", 1),
+            "lf, the last line of the file has no line ending": (
+                b"[LabVIEWCLI]\nLast=1", b"[LabVIEWCLI]\nLast=1\n" + key + b"=2", 1),
+            "crlf, only the header, without a line ending": (b"[LabVIEWCLI]\r\n", b"[LabVIEWCLI]\r\n" + key + b"=2\r\n", 1),
+            "mixed endings: the new line takes the ending of the line behind it": (
+                b"[LabVIEWCLI]\r\nLast=1\n[Other]\r\n", b"[LabVIEWCLI]\r\nLast=1\n" + key + b"=2\n[Other]\r\n", 1),
+            "utf-8 without a byte order mark, a non-ascii byte kept and the key inserted": (
+                b"[LabVIEWCLI]\nName=\xc3\xa9\n", b"[LabVIEWCLI]\nName=\xc3\xa9\n" + key + b"=2\n", 1),
+            "utf-8 without a byte order mark, a non-ascii byte kept and the key replaced": (
+                b"[LabVIEWCLI]\nName=\xc3\xa9\n" + key + b"=60\n", b"[LabVIEWCLI]\nName=\xc3\xa9\n" + key + b"=2\n", 1),
         }
         command = (". '{}'; $r = Set-CliWait ([IO.File]::ReadAllBytes('{}')) '2'; "
                    "if ($null -eq $r) { 'none' } else { [IO.File]::WriteAllBytes('{}', $r.Bytes); $r.Changed }")
@@ -786,6 +799,17 @@ class GuestJob(FormRoot):
     def test_the_slow_start_job_without_the_kit_runs_nothing_and_says_so(self):
         if sys.platform != "win32":
             self.skipTest("the job runs in Windows PowerShell 5.1 on Windows")
+        # With its kit verified but no LabVIEW CLI on the machine, the job changes nothing and says why. (On a machine that
+        # has the CLI the job would run the kit, so the case is not made there.)
+        cli = [os.path.join(root, "National Instruments", "Shared", "LabVIEW CLI", "LabVIEWCLI.exe")
+               for root in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")) if root]
+        if not any(os.path.isfile(path) for path in cli):
+            whole = self.tmp / "slow-whole"
+            self.assertEqual(self.run_main("build", "--host", str(self.host), "--kit", str(self.kit), "--out", str(whole), "--job", "slow-start")[0], 0)
+            proc = subprocess.run([os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", str(whole / "job.cmd")], capture_output=True, text=True, cwd=str(whole))
+            self.assertEqual(proc.returncode, 0, (proc.stdout + proc.stderr).strip()[:300])
+            record = json.loads((whole / guest.RECORD).read_text(encoding="utf-8"))
+            self.assertEqual(record["steps"], {"FK-2.8": {"executed": False, "reason": "the LabVIEW CLI the kit uses, or the LabVIEWCLI.ini beside it, was not found in the guest; nothing ran"}})
         out = self.tmp / "slow"
         self.assertEqual(self.run_main("build", "--host", str(self.host), "--kit", str(self.kit), "--out", str(out), "--job", "slow-start")[0], 0)
         (out / job.SUMS).unlink()

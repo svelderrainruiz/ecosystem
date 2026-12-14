@@ -20,8 +20,9 @@ function Find-Cli {
 function Set-CliWait($bytes, $value) {
     # The bytes of an INI file with AfterLaunchOpenAppReferenceTimeoutInSecond set to value in every [LabVIEWCLI] section:
     # a section that has the key gets it replaced, one without it gets it after its last line, and every other byte stays as
-    # it is (line endings and bytes outside those values included). $null when the file is not text this can read, or when
-    # it has no [LabVIEWCLI] section.
+    # it is (line endings and bytes outside those values included; behind a last line that has no line ending, the file gets
+    # the one line ending the new line needs). $null when the file is not text this can read, or when it has no [LabVIEWCLI]
+    # section.
     $encoding = [Text.Encoding]::GetEncoding(28591)
     $start = 0
     if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
@@ -43,7 +44,11 @@ function Set-CliWait($bytes, $value) {
     $lastKeyAt = -1
     foreach ($line in $text.Split([char]10)) {
         if ($line -match '^\s*\[([^\]]*)\]') {
-            if ($target -and $setHere -eq 0) { $changed++ ; $out.Insert($(if ($lastKeyAt -ge 0) { $lastKeyAt + 1 } else { $headerAt + 1 }), $(InsertLine $out $lastKeyAt $headerAt $value)) }
+            if ($target -and $setHere -eq 0) {
+                $changed++
+                $behindAt = if ($lastKeyAt -ge 0) { $lastKeyAt } else { $headerAt }
+                $out.Insert($behindAt + 1, (InsertLine $out $behindAt $value $false))
+            }
             $target = ($Matches[1].Trim() -eq 'LabVIEWCLI')
             $setHere = 0
             $lastKeyAt = -1
@@ -58,16 +63,26 @@ function Set-CliWait($bytes, $value) {
         }
         $out.Add($line)
     }
-    if ($target -and $setHere -eq 0) { $changed++ ; $out.Insert($(if ($lastKeyAt -ge 0) { $lastKeyAt + 1 } else { $headerAt + 1 }), $(InsertLine $out $lastKeyAt $headerAt $value)) }
+    if ($target -and $setHere -eq 0) {
+        $changed++
+        $behindAt = if ($lastKeyAt -ge 0) { $lastKeyAt } else { $headerAt }
+        $out.Insert($behindAt + 1, (InsertLine $out $behindAt $value ($behindAt -eq $out.Count - 1)))
+    }
     if ($changed -eq 0) { return $null }
     $head = @()
     if ($start -gt 0) { $head = @($bytes[0..($start - 1)]) }
     $body = $encoding.GetBytes([string]::Join("`n", $out.ToArray()))
     return [pscustomobject]@{ Changed = $changed; Bytes = [byte[]]($head + $body) }
 }
-function InsertLine($out, $lastKeyAt, $headerAt, $value) {
-    # The key line to add after the line the job inserts it behind, with that line's ending.
-    $behind = if ($lastKeyAt -ge 0) { $out[$lastKeyAt] } else { $out[$headerAt] }
+function InsertLine($out, $behindAt, $value, $last) {
+    # The key line to add after the line at behindAt. It takes the ending of the line behind it. Behind the last line of the
+    # file, which has no line ending ($last), the new line has none either, and the line behind gets the CRLF of the file
+    # when the file has one: the insertion needs a line ending there.
+    $behind = $out[$behindAt]
+    if ($last) {
+        if (-not $behind.EndsWith("`r") -and @($out | Where-Object { $_.EndsWith("`r") }).Count -gt 0) { $out[$behindAt] = $behind + "`r" }
+        return 'AfterLaunchOpenAppReferenceTimeoutInSecond=' + [string]$value
+    }
     return 'AfterLaunchOpenAppReferenceTimeoutInSecond=' + [string]$value + $(if ($behind.EndsWith("`r")) { "`r" } else { '' })
 }
 function Count-CliErrors($since, $until) {
