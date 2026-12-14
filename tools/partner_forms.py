@@ -208,7 +208,7 @@ def privacy_block(other_form):
             while block and not block[-1]:
                 block.pop()
             labels = [n for n, l in enumerate(block) if l.startswith("        - label:")]
-            if not labels or any(block[n + 1] != "          required: true" for n in labels):
+            if not labels or any(n + 1 == len(block) or block[n + 1] != "          required: true" for n in labels):
                 raise FormError(f"{OTHER_FORM}: the privacy block has an option that is not required")
             return block
     raise FormError(f"{OTHER_FORM}: it has no checkboxes block with id privacy")

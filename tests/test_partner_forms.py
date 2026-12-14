@@ -199,6 +199,16 @@ class Forms(unittest.TestCase):
         rc, out, _ = self.run_forms("--ids")
         self.assertEqual((rc, out.split()), (0, ["FK-0.1", "FK-0.2", "FK-1.1", "FK-1.2", "FK-2.1"]))
 
+    def test_a_privacy_option_without_its_required_line_at_the_end_of_the_block_is_the_named_error(self):
+        other = (ROOT / forms.OTHER_FORM).read_bytes().decode("utf-8").replace("\r\n", "\n")
+        cut = other.replace("never a real secret.\n          required: true\n", "never a real secret.\n")
+        self.assertNotEqual(cut, other)
+        self.write(forms.TEST, TEST)
+        self.write(forms.OTHER_FORM, cut)
+        rc, _, err = self.run_forms()
+        self.assertEqual(rc, 2)
+        self.assertIn(f"{forms.OTHER_FORM}: the privacy block has an option that is not required", err)
+
 
 if __name__ == "__main__":
     unittest.main()
