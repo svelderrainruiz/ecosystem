@@ -8,8 +8,10 @@ or hooks run commands, or plant a junction where the kit writes. So the kit:
   holds (checked before anything is created below it), or when a folder below it is not admin-only: another account that can write
   to an empty folder can make it a mount point at any moment, which no check by path rules out;
 - creates each missing folder with an allowlist in the same call (owner Administrators, inheritance off, Administrators and SYSTEM
-  full control, Users read and execute), so it is never writable by others, and uses an existing root only when it already has
-  inheritance off and is admin-only, inheritable entries included; nothing is ever re-permissioned;
+  full control, Users read and execute, and an OWNER RIGHTS entry, read and execute, that everything below inherits, so that
+  whoever owns a folder or file below cannot re-permission it: ecosystem#120), so it is never writable by others, and uses an
+  existing root only when it already has inheritance off and is admin-only, inheritable entries included; nothing is ever
+  re-permissioned;
 - trusts an existing folder below the root only when it passes the same owner, write-access and reparse-point checks.
 
 All of it is .NET called from Windows PowerShell, bounded like every other external call. Its one module cmdlet, New-Object, is loaded
@@ -89,7 +91,11 @@ try {
     $s = New-Object Security.AccessControl.DirectorySecurity
     $s.SetOwner((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
     $s.SetAccessRuleProtection($true, $false)
-    foreach ($rule in @(@('S-1-5-32-544', 'FullControl'), @('S-1-5-18', 'FullControl'), @('S-1-5-32-545', 'ReadAndExecute'))) {
+    # OWNER RIGHTS, read and execute: everything below inherits it, and it replaces the implicit rights of whoever owns an object
+    # there (READ_CONTROL and WRITE_DAC), so the owner of a file or folder below can neither re-permission it nor be given more
+    # than a reader gets (ecosystem#120). The entry grants no write right, so Get-Problem never reports it.
+    foreach ($rule in @(@('S-1-5-32-544', 'FullControl'), @('S-1-5-18', 'FullControl'), @('S-1-5-32-545', 'ReadAndExecute'),
+                       @('S-1-3-4', 'ReadAndExecute'))) {
         $sid = New-Object Security.Principal.SecurityIdentifier $rule[0]
         $s.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule $sid, $rule[1], $all, $none, 'Allow'))
     }

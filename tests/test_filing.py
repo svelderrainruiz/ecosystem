@@ -1604,7 +1604,7 @@ class Setup(unittest.TestCase):
         self.assertNotEqual(folders[0], folders[1])
         self.assertTrue(all(re.fullmatch(r"[0-9a-f]{16}", f.name) for f in folders), folders)
         # Each is made like the root, with the allowlist set as it is created, never with a plain mkdir (Copilot on 7dd21a2).
-        self.assertEqual([Path(p) for p in w.secured], [w.data, downloads, *folders])
+        self.assertEqual([Path(p) for p in w.secured], [w.data, w.data / "receipts", w.data / "sbom", w.data / "plugins", downloads, *folders])
         self.assertEqual(os.listdir(downloads), [])
         self.assertEqual(w.verified, w.fetched_to)
         steps = w.read("receipts/detection.json")["steps"]
@@ -1641,7 +1641,7 @@ class Setup(unittest.TestCase):
         self.assertEqual([Path(p).name for p in w.fetched_to], ["Git-2.56.1.2-64-bit.exe"])
         folder = Path(w.fetched_to[0]).parent
         self.assertEqual((folder.parent, os.listdir(downloads)), (downloads, []))
-        self.assertEqual([Path(p) for p in w.secured], [w.data, downloads, folder])
+        self.assertEqual([Path(p) for p in w.secured], [w.data, w.data / "receipts", w.data / "sbom", w.data / "plugins", downloads, folder])
         self.assertEqual(w.verified, w.fetched_to)
         installer = next(c[0] for c in w.run.calls if c[0][0].endswith("Git-2.56.1.2-64-bit.exe"))
         self.assertEqual(installer, [w.fetched_to[0], *provision.GIT_ARGS])
@@ -1852,7 +1852,7 @@ class Setup(unittest.TestCase):
     def test_the_programdata_folder_is_made_admin_only_and_an_untrusted_subfolder_stops_the_run(self):
         w = World(self)
         self.assertEqual(w.setup()[0], 0)
-        self.assertEqual([Path(p) for p in w.secured], [w.data, w.data / "downloads"])
+        self.assertEqual([Path(p) for p in w.secured], [w.data, w.data / "receipts", w.data / "sbom", w.data / "plugins", w.data / "downloads"])
         before = w.snapshot()
         w.untrusted["receipts"] = "writable"
         code, log = w.setup()
@@ -1863,6 +1863,42 @@ class Setup(unittest.TestCase):
         fresh.secure_ok = False
         self.assertEqual(fresh.setup()[0], provision.EXIT_STEP_FAILED)
         self.assertFalse(fresh.data.joinpath("filing.json").exists())
+
+    def test_receipts_sbom_and_plugins_are_made_with_the_allowlist_never_by_a_plain_makedirs(self):
+        w = World(self)
+        real_makedirs, real_secure = os.makedirs, w.m.secure
+
+        def secure(*args):
+            # The fake secure_dir (secure_by_mkdir) makes its folder with os.makedirs itself: that call stands for the PowerShell
+            # call and is not a plain call by the kit, so it is made with the real function and is not recorded.
+            with mock.patch.object(provision.os, "makedirs", real_makedirs):
+                return real_secure(*args)
+        w.m.secure = secure
+        with mock.patch.object(provision.os, "makedirs", wraps=real_makedirs) as spy:
+            code, log = w.setup()
+        self.assertEqual(code, 0, log)
+        made = [os.path.normcase(os.fspath(c.args[0])) for c in spy.call_args_list]
+        for folder in (w.data, w.data / "receipts", w.data / "sbom", w.data / "plugins"):
+            self.assertNotIn(os.path.normcase(os.fspath(folder)), made)
+
+    def test_a_kit_folder_that_cannot_be_made_admin_only_stops_the_run_before_anything_is_written(self):
+        for sub in ("receipts", "sbom", "plugins"):
+            with self.subTest(sub):
+                w = World(self)
+                w.unsecurable[sub] = "inherited"
+                code, log = w.setup()
+                self.assertEqual(code, provision.EXIT_STEP_FAILED, log)
+                self.assertIn(f"refusing to run: {sub} could not be made admin-only (inherited); nothing was written", log)
+                self.assertEqual((w.snapshot(), w.fetched), ({}, []))
+        for sub in ("receipts", "sbom", "plugins"):
+            with self.subTest(sub):
+                w = World(self)
+                (w.data / sub).mkdir(parents=True)
+                w.untrusted[sub] = "writable"
+                code, log = w.setup()
+                self.assertEqual(code, provision.EXIT_STEP_FAILED, log)
+                self.assertIn(f"{sub} is not admin-only (writable)", log)
+                self.assertNotIn(str(w.data / sub), w.secured)
 
     def test_a_downloads_folder_that_cannot_be_made_admin_only_stops_the_run_before_anything_is_downloaded(self):
         for case, problem in (("writable by others", "writable"), ("an existing folder with inherited entries", "inherited"),
@@ -1907,7 +1943,8 @@ class Setup(unittest.TestCase):
                 self.assertIn(f"refusing to run: downloads could not be made admin-only ({problem}); nothing was written", log)
                 self.assertEqual((looked, w.fetched), ([], []))
                 self.assertNotIn(str(downloads), [p for p, _ in getattr(w, "trust_checks", [])])
-                self.assertFalse((w.data / "receipts").exists())
+                # receipts, sbom and plugins were made with the allowlist before downloads was refused; nothing was written in them.
+                self.assertEqual(os.listdir(w.data / "receipts"), [])
                 if elsewhere.exists():
                     self.assertEqual(os.listdir(elsewhere), [])
 
@@ -1937,6 +1974,29 @@ class Setup(unittest.TestCase):
         self.assertEqual(code, 0, log)
         self.assertIn("wrote: filing.json", log)
         self.assertIn("unchanged: sbom\\inventory.cdx.json", log)
+
+    def test_an_output_whose_folder_is_missing_is_not_made_by_a_plain_makedirs(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(FileNotFoundError):
+                provision.write_if_changed(os.path.join(d, "missing", "x.json"), "{}\n")
+            self.assertFalse(os.path.exists(os.path.join(d, "missing")))
+
+    def test_a_kit_folder_missing_when_an_output_is_written_is_a_refusal_not_a_crash(self):
+        w = World(self)
+        real_secure = w.m.secure
+
+        def secure(*args):
+            # The folder was admin-only when it was checked and is gone when the output is written (an administrator removed it in
+            # between): the write refuses and the run ends with exit 3. The kit neither makes the folder again nor ends on the error.
+            problem = real_secure(*args)
+            if os.path.normcase(os.fspath(args[1])) == os.path.normcase(os.fspath(w.data / "sbom")) and not problem:
+                os.rmdir(args[1])
+            return problem
+        w.m.secure = secure
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED, log)
+        self.assertIn("could not write sbom\\inventory.cdx.json", log)
+        self.assertFalse((w.data / "sbom").exists())
 
     def test_an_untrusted_output_is_replaced_without_being_read(self):
         with tempfile.TemporaryDirectory() as d:
@@ -2598,6 +2658,9 @@ class AdminOnly(unittest.TestCase):
         argv, _, env = run.calls[0]
         self.assertEqual(argv[0], "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
         self.assertEqual((env["FILING_ACL_BASE"], env["FILING_ACL_PATH"]), ("C:\\ProgramData", "C:\\ProgramData\\VITechnologies\\ecosystem"))
+
+    def test_the_allowlist_carries_an_owner_rights_entry_that_everything_below_inherits(self):
+        self.assertIn("@('S-1-3-4', 'ReadAndExecute')", acl._SECURE_SCRIPT)
 
     @unittest.skipUnless(os.name == "nt", "the ACL scripts run in Windows PowerShell")
     def test_a_programdata_base_the_user_owns_is_refused_before_anything_is_created(self):

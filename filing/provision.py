@@ -616,7 +616,10 @@ def write_if_changed(path, text, trust=None):
     if same:
         return False
     folder = os.path.dirname(path)
-    os.makedirs(folder, exist_ok=True)
+    if not os.path.isdir(folder):
+        # The kit never makes a folder here: each is made with the allowlist as it is created (setup, acl.secure_dir), so a
+        # missing one is a fault to stop on, not a folder to take the creator's default owner and permissions (ecosystem#120).
+        raise FileNotFoundError(folder)
     fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=folder)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
@@ -664,9 +667,9 @@ def setup(m, pins, program_data, kit_version=__version__, kit_exe=None, log=prin
     if problem:
         log(f"refusing to run: the ProgramData folder could not be made admin-only ({problem}); nothing was written")
         return EXIT_STEP_FAILED
-    os.makedirs(program_data, exist_ok=True)
-    # downloads is checked only by secure_dir below, which refuses a file, a link or a folder that is not admin-only there without
-    # following a link (to a share, that would be an elevated network connection).
+    # receipts, sbom and plugins are made and checked here, each through secure_dir after its own check; downloads is checked only
+    # by secure_dir below, which refuses a file, a link or a folder that is not admin-only there without following a link (to a
+    # share, that would be an elevated network connection).
     for sub in ("receipts", "sbom", "plugins"):
         # A file or a link there (dangling or not) stops the run too: only a real folder is checked and used.
         folder = os.path.join(program_data, sub)
@@ -674,6 +677,13 @@ def setup(m, pins, program_data, kit_version=__version__, kit_exe=None, log=prin
         problem = _trust(m, folder) if kind == "folder" else kind
         if problem:
             log(f"refusing to run: {sub} is not admin-only ({problem}); nothing was written")
+            return EXIT_STEP_FAILED
+        # Made like the root, in the call that creates it: an explicit owner Administrators and the allowlist, never the creator's
+        # default owner and permissions (ecosystem#120). An existing folder is used only when it is admin-only with inheritance
+        # off; one whose entries are inherited is refused, never re-permissioned.
+        problem = m.secure(m.run, folder, m.environ, m.folders)
+        if problem:
+            log(f"refusing to run: {sub} could not be made admin-only ({problem}); nothing was written")
             return EXIT_STEP_FAILED
     # Installers are downloaded and run here, not in the user's temporary folder, where a process the user runs without elevation
     # could replace one between its check and its run. downloads and each download's folder are made like the root, with the
@@ -700,9 +710,8 @@ def setup(m, pins, program_data, kit_version=__version__, kit_exe=None, log=prin
     genv = git_env(env)
     git = detect.detect_git(m.run, genv, git_exe)
 
+    # plugins was made with the allowlist above; the kit never makes it by a plain call.
     root = os.path.join(program_data, "plugins")
-    if git["present"]:
-        os.makedirs(root, exist_ok=True)
     copies, ready = [], []
     for copy in pins["pluginsCopies"]:
         path = os.path.join(root, copy["name"])
