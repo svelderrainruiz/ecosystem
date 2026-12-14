@@ -1601,7 +1601,7 @@ class Setup(unittest.TestCase):
         self.assertEqual(w.verified, w.fetched_to)
         steps = w.read("receipts/detection.json")["steps"]
         self.assertEqual({k: v["state"] for k, v in steps.items()},
-                         {"vscode": "ready", "node": "ready", "extension": "skipped", "pluginsCopies": "ready"})
+                         {"vscode": "ready", "node": "ready", "git": "ready", "extension": "skipped", "pluginsCopies": "ready"})
         self.assertIn("vscode: installed", log)
         vscode = next(c[0] for c in w.run.calls if c[0][0].endswith("VSCodeSetup-x64.exe"))
         self.assertEqual(vscode, [w.fetched_to[0], *provision.VSCODE_ARGS])
@@ -1614,6 +1614,75 @@ class Setup(unittest.TestCase):
         self.assertIn("vscode: present", log)
         self.assertEqual(log.count("unchanged:"), 3, log)
         self.assertEqual(w.snapshot(), before)
+
+    # ecosystem#108: the kit installs the pinned Git for Windows when no Git is found in a machine location, like the VS Code and
+    # Node installers (ecosystem#112), and a Git that is found is never replaced.
+    def test_missing_git_is_installed_from_its_pin(self):
+        w = World(self, git=False)
+
+        def install_git(argv):
+            w.files.add(GIT)
+            return ok()
+
+        w.run.rules[:0] = [(lambda a: a[0].endswith("Git-2.56.1.2-64-bit.exe"), install_git)]
+        code, log = w.setup()
+        self.assertEqual(code, 0, log)
+        self.assertEqual([Path(p).name for p in w.read("filing.json")["pluginsCopies"]], ["labview-icon-editor", "actor-framework"])
+        self.assertEqual(w.fetched, [PINS["git"]["url"]])
+        downloads = w.data / "downloads"
+        self.assertEqual([Path(p).name for p in w.fetched_to], ["Git-2.56.1.2-64-bit.exe"])
+        folder = Path(w.fetched_to[0]).parent
+        self.assertEqual((folder.parent, os.listdir(downloads)), (downloads, []))
+        self.assertEqual([Path(p) for p in w.secured], [w.data, downloads, folder])
+        self.assertEqual(w.verified, w.fetched_to)
+        installer = next(c[0] for c in w.run.calls if c[0][0].endswith("Git-2.56.1.2-64-bit.exe"))
+        self.assertEqual(installer, [w.fetched_to[0], *provision.GIT_ARGS])
+        self.assertIn("git: installed", log)
+        receipt = w.read("receipts/detection.json")
+        self.assertEqual((receipt["steps"]["git"], receipt["steps"]["pluginsCopies"]), ({"state": "ready"}, {"state": "ready"}))
+        self.assertEqual((receipt["git"]["present"], receipt["git"]["version"]), (True, "2.53.0"))
+        text = (w.data / "receipts" / "detection.json").read_text(encoding="utf-8")
+        self.assertNotIn(":\\\\", text)
+        self.assertNotIn("Users", text)
+        # The next run finds Git present: nothing is downloaded and the files keep their bytes.
+        before = w.snapshot()
+        time.sleep(0.05)
+        code, log = w.setup()
+        self.assertEqual(code, 0, log)
+        self.assertIn("git: present", log)
+        self.assertNotIn("git: installed", log)
+        self.assertEqual(w.fetched, [PINS["git"]["url"]])
+        self.assertEqual(w.snapshot(), before)
+
+    def test_a_failed_git_install_keeps_the_git_missing_handling(self):
+        w = World(self, git=False)
+        w.run.rules[:0] = [(lambda a: a[0].endswith("Git-2.56.1.2-64-bit.exe"), lambda a: Result(exit_code=1))]
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED)
+        self.assertFalse((w.data / "filing.json").exists())
+        receipt = w.read("receipts/detection.json")
+        self.assertEqual(receipt["steps"]["git"], {"state": "failed", "reason": "exit-code", "exitCode": 1})
+        self.assertEqual(receipt["steps"]["pluginsCopies"], {"state": "failed", "reason": "git-missing"})
+        self.assertIn("git: failed (exit-code)", log)
+        self.assertEqual(os.listdir(w.data / "downloads"), [])
+
+    def test_git_installed_but_not_found_afterwards_is_a_failure(self):
+        w = World(self, git=False)
+        w.run.rules[:0] = [(lambda a: a[0].endswith("Git-2.56.1.2-64-bit.exe"), lambda a: ok())]
+        code, log = w.setup()
+        self.assertEqual(code, provision.EXIT_STEP_FAILED)
+        steps = w.read("receipts/detection.json")["steps"]
+        self.assertEqual(steps["git"], {"state": "failed", "reason": "not-found-after-install"})
+        self.assertEqual(steps["pluginsCopies"], {"state": "failed", "reason": "git-missing"})
+        self.assertIn("git: failed (not-found-after-install)", log)
+
+    def test_existing_git_is_never_installed_or_replaced(self):
+        w = World(self)
+        code, log = w.setup()
+        self.assertEqual(code, 0, log)
+        self.assertEqual(w.fetched, [])
+        self.assertIn("git: present", log)
+        self.assertEqual([c[0] for c in w.run.calls if c[0][0].endswith("Git-2.56.1.2-64-bit.exe")], [])
 
     def test_a_failed_download_is_a_failed_step_and_the_files_are_still_written(self):
         reg = registry({(64, detect.NODE_KEY): None})
@@ -2472,7 +2541,7 @@ class Pins(unittest.TestCase):
     """INST-REQ-117: every download and copy is pinned."""
 
     def test_every_download_is_pinned_by_https_url_size_and_sha256(self):
-        for key in ("python", "node", "vscode"):
+        for key in ("python", "node", "vscode", "git"):
             pin = PINS[key]
             self.assertTrue(pin["url"].startswith("https://"), key)
             self.assertIsInstance(pin["size"], int)

@@ -20,13 +20,14 @@ Windows Sandbox has no NI software and no VIPM, so it exercises the refusal path
 and Node installs and the clones.
 
 1. Start Windows Sandbox with networking on. Map the kit folder read-only.
-2. Git is not on a fresh Sandbox and the kit does not install it (an open operator decision). To test the clones, install the Git
-   for Windows 64-bit setup first. Without Git the copies are skipped and the kit ends with exit code 3.
+2. A fresh Sandbox has no Git, so this run exercises the Git install: do not install Git by hand first. The log must say
+   `git: installed`, `C:\Program Files\Git\cmd\git.exe` must exist afterwards and the run must reach the copies.
 3. In an elevated PowerShell, run `$p = Start-Process <kit>\ecosystem-filing-setup.exe -ArgumentList '/S' -Wait -PassThru`. The
    exit code is `$p.ExitCode`. To test the Community branch as well, install VIPM Community first and set
    `$env:VIPM_COMMUNITY_EDITION = '1'` in that PowerShell before you start the kit.
 4. Check:
-   - the exit code is 0, or 3 without Git;
+   - the exit code is 0;
+   - the log says `git: installed` and the receipt's `steps.git` is `{"state": "ready"}`;
    - `C:\ProgramData\VITechnologies\ecosystem\receipts\detection.json` has `capabilities.prerequisitesMet` false and
      `refusalReasons` `["vipm-absent", "labview-absent"]`, or `vipm-not-pro` with VIPM Community;
    - `py -3.14 -m filing validate C:\ProgramData\VITechnologies\ecosystem\filing.json` and the same for
@@ -52,8 +53,8 @@ and Node installs and the clones.
 5. As the Sandbox user, in a non-elevated VS Code, install LBA: `code --install-extension svelderrainruiz.labview-benchmark-actor`,
    then check `code --list-extensions` lists it. The kit does not do this step: extensions are per user (`extension.state` is
    `skipped` in the receipt).
-6. Run the kit a second time. Check that the exit code is the same and that the three files have the same bytes and the same
-   modification times: the rerun is idempotent.
+6. Run the kit a second time. Check that the exit code is the same, that the log now says `git: present` and that the three
+   files have the same bytes and the same modification times: the rerun is idempotent.
 7. With Git, simulate a killed checkout. In an elevated PowerShell, delete
    `C:\ProgramData\VITechnologies\ecosystem\plugins\<copy>\.git\index` and create an empty `.git\index.lock` next to it, then run
    the kit again. Check that the exit code is 0, that `index.lock` is gone, that the copy's `HEAD` equals its pin and that

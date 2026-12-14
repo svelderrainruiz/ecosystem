@@ -119,7 +119,7 @@ Private until the operator publishes it. Every requirement has a decision (or th
 | INST-REQ-111 | D-F1 | ARCH-16 | INST-TC-067 | specified |
 | INST-REQ-112 | D-F3 | ARCH-16 | INST-TC-067 | specified |
 | INST-REQ-113 | D-F3 | ARCH-16 | INST-TC-068 | specified |
-| INST-REQ-114 | D-F1, D-F2 | ARCH-16 | INST-TC-069 | specified |
+| INST-REQ-114 | D-F1, D-F2, D-F6 | ARCH-16 | INST-TC-069 | specified |
 | INST-REQ-115 | D-F2 | ARCH-16 | INST-TC-069 | specified |
 | INST-REQ-116 | D-F2 | ARCH-16 | INST-TC-070 | specified |
 | INST-REQ-117 | D-F2 | ARCH-16 | INST-TC-071 | specified |
@@ -130,6 +130,7 @@ Private until the operator publishes it. Every requirement has a decision (or th
 | INST-REQ-122 | D-F4 | ARCH-16 | INST-TC-076 | specified |
 | INST-REQ-123 | D-F3 | ARCH-16 | INST-TC-077 | specified |
 | INST-REQ-124 | D-F1 | ARCH-16 | INST-TC-078 | specified |
+| INST-REQ-125 | D-F6 | ARCH-16 | INST-TC-079 | specified |
 
 ## 2. Decisions to requirements
 
@@ -189,3 +190,4 @@ Private until the operator publishes it. Every requirement has a decision (or th
 | D-F2 | INST-REQ-114, INST-REQ-115, INST-REQ-116, INST-REQ-117 |
 | D-F3 | INST-REQ-109, INST-REQ-110, INST-REQ-112, INST-REQ-113, INST-REQ-118, INST-REQ-119, INST-REQ-120, INST-REQ-121, INST-REQ-123 |
 | D-F4 | INST-REQ-110, INST-REQ-122 |
+| D-F6 | INST-REQ-114, INST-REQ-125 |
