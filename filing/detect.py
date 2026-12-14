@@ -349,6 +349,9 @@ def vi_server_problem(read_head, exe, port):
     # LabVIEW writes its INI in the system code page: Latin-1 reads every byte, and the two keys and their values are ASCII.
     ini = configparser.ConfigParser(delimiters=("=",), interpolation=None, strict=False, allow_no_value=True)
     try:
+        # configparser already ignores the spaces around keys, values and section names, and it joins an indented line to the value
+        # before it; stripping every line changes only that join, which LabVIEW.ini never writes, so no value loses or gains a character
+        # and an indented key is read as a key. Only the two server.tcp keys are read from the result.
         text = "\n".join(line.strip() for line in data.removeprefix(codecs.BOM_UTF8).decode("latin-1").splitlines())
         ini.read_string(text)
     except configparser.Error:
