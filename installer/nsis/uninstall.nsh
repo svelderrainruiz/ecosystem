@@ -57,7 +57,7 @@ FunctionEnd
 ; raises again, even when Windows gave it no administrator rights, so there is no loop. Nothing else is handed over: the uninstaller reads
 ; no other word (it has no answers, /S never gets here, the stub cuts /D=); the program path is not taken from $CMDLINE (it would come twice).
 ; SHELLEXECUTEINFOW (15 fields) with fMask 0x540: SEE_MASK_NOCLOSEPROCESS 0x40 for the process handle, plus SEE_MASK_FLAG_DDEWAIT 0x100 and
-; SEE_MASK_FLAG_NO_UI 0x400 as ExecShellWait sets them (v310 Source/script.cpp). ExecShellWait itself throws the exit code away.
+; SEE_MASK_FLAG_NO_UI 0x400 as ExecShellWait sets them (v313 Source/script.cpp line 3090). ExecShellWait itself throws the exit code away.
 ; The copy ran but its exit code cannot be read (no handle, or GetExitCodeProcess fails): exit code 51 (footprint.json elevated-exit-unknown).
 Function un.Elevate_Raise
   ${un.GetParameters} $1

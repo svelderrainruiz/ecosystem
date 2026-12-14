@@ -217,7 +217,7 @@ PROGRAM_PATH = '"C:\\Program Files\\Ecosystem Installer\\setup.exe"'
 
 
 def get_parameters(cmdline):
-    """${GetParameters} as in FileFunc.nsh (GetParameters_, NSIS 3.10): $CMDLINE without the program name. The separator is a quote when
+    """${GetParameters} as in FileFunc.nsh (GetParameters_, NSIS 3.13): $CMDLINE without the program name. The separator is a quote when
     the first character is one, else a blank; the scan for it starts at the THIRD character; only blanks are trimmed, on both sides.
     The real function saves and restores $0-$3, uses no $R register, leaves the stack as it was and never sets or clears the error flag."""
     if cmdline == "":
@@ -711,7 +711,7 @@ class UpdateWorld(World):
             else:
                 if path not in self.files:
                     self.grants.pop(path, None)  # a new file has only the entries it inherits from the folder
-                # CREATE_ALWAYS (exec.c EW_WRITEUNINSTALLER, v310) rewrites an existing file and keeps its DACL
+                # CREATE_ALWAYS (exec.c EW_WRITEUNINSTALLER, v313 line 1583) rewrites an existing file and keeps its DACL
                 self.files[path] = "uninstaller"
                 self.events.append("entry")
                 self.acl_ops.append("write " + path[len(ROOT) + 1:])
@@ -878,7 +878,7 @@ class UpdateWorld(World):
 
 
 # SL-16b: page creation (recorded only), nsExec::Exec (records the command line, answers a chosen code), Pop, IfFileExists, and the compile-time ENGINE_EXE define.
-# ENGINE-1: nsExec::ExecToStack records its command line in self.stack_execs and, as nsexec.c (v310) does, pushes the output and then the exit code
+# ENGINE-1: nsExec::ExecToStack records its command line in self.stack_execs and, as nsexec.c (v313) does, pushes the output and then the exit code
 # on top. Each call takes the next (code, output) of stack_answers; with none left it answers ("error", ""), what nsExec pushes when it cannot run.
 # SL-21b: GetDlgItem (a handle that names the dialog and the control id) and EnableWindow (recorded in self.windows by handle).
 def _sl16b_world_init(self, *a, exec_codes=None, shell_fails=False, stack_answers=None, **k):

@@ -1,7 +1,7 @@
 """SL-16c (ecosystem-control#110, part of #97 and #64): the command-line loops skip the program name.
 INST-REQ-023, 075, 098 (a secret option is refused on every launch), 026 (exits 30 and 31 in a silent run), 029 (Elevate_Raise, the one raise),
 021 (typed values keep their case). $CMDLINE always starts with the program path, quoted when it holds a blank; the loops read
-${GetParameters} (FileFunc.nsh, NSIS 3.10) instead of $CMDLINE, and the test interpreter models that function. No Windows, no network."""
+${GetParameters} (FileFunc.nsh, NSIS 3.13) instead of $CMDLINE, and the test interpreter models that function. No Windows, no network."""
 import unittest
 
 from installer import schema as S
