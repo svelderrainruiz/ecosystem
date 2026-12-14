@@ -11,8 +11,23 @@ and not a partner's completed run.
 ```
 python tools/partner_rehearsal.py                                  # the report on standard output
 python tools/partner_rehearsal.py --out testdata\rehearsal\report.json
+python tools/partner_rehearsal.py --observed <record.json> --out <report.json>
 ```
 
 The fixture names the revision of `filing/VM-TEST.md` it was written for (`procedureSha256`). When the test file changes,
 `tests/test_partner_rehearsal.py` fails until the fixture is read against the new steps and its `procedureSha256` is the
 new hash. The rehearsal never submits or ticks an issue: it has no network and writes only the report it is asked for.
+
+The observed mode labels the record a job collected on a real machine. The record is a JSON object with the schema
+`ecosystem/partner-observed-record@1` and these keys: `schema`, `notice`, `procedureSha256` (the hash of
+`filing/VM-TEST.md` at the revision the form names), `sourceCommit`, `kitSha256` (the kit's SHA-256, or null),
+`environment` (the capabilities the job verified on the machine, each true or false, from the fixture's list) and `steps`,
+one entry per step ID of the form: either `executed` true with `seen`, the list of what the job checked (`check`,
+`expected`, `actual`, `matches`), and optionally `elapsedMs`, `intervention` and `blocked`; or `executed` false with
+`reason`. The record may hold no local path, no user name and no review text: each text is one line of at most 240
+characters, with no `C:\Users\<name>` other than `Public` and no network share. A step is `OBSERVED` only when the job
+executed it, every check it saw matched and no one intervened; otherwise it is `DEVIATES` (a check differed or someone
+intervened), `BLOCKED` (the job stopped at it) or `NOT RUN` (not executed; its reason is kept). The report copies no
+text that was seen, only counts. Nothing is ever marked passed: the run is labelled `OBSERVED` only when every step of
+the form is `OBSERVED` at the form's revision, and even then it is not installer acceptance and not a partner's
+completed run; otherwise it is `INCOMPLETE`, with exit status 1.

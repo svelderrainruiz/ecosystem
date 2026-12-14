@@ -71,7 +71,9 @@ def fixture(**changes):
     return data
 
 
-class Rehearsal(unittest.TestCase):
+class FormRoot(unittest.TestCase):
+    """A temporary folder with the public files the three-step test form needs."""
+
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
@@ -80,6 +82,8 @@ class Rehearsal(unittest.TestCase):
         (self.tmp / "filing" / "kit.py").write_text("x = 1\n", encoding="utf-8")
         (self.tmp / ns.FORM).write_text(form(), encoding="utf-8", newline="\n")
 
+
+class Rehearsal(FormRoot):
     def run_rehearsal(self, data=None, argv=(), form_text=None, cost=None):
         if data is not None:
             (self.tmp / "synthetic.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
@@ -226,6 +230,165 @@ class Rehearsal(unittest.TestCase):
                 code, text, out, *_ = self.run_rehearsal(fixture(), cost=bad)
                 self.assertEqual(code, 2, text)
                 self.assertNotIn("C:/Users", text)
+
+
+def seen(check="the exit code", expected="0", actual="0", matches=True):
+    return {"check": check, "expected": expected, "actual": actual, "matches": matches}
+
+
+def record(**changes):
+    """A record in which the job executed and saw all three steps of the test form on a machine with a Windows VM."""
+    data = {
+        "schema": ns.RECORD_SCHEMA,
+        "notice": "A record a job collected.",
+        "procedureSha256": TEST_SHA,
+        "sourceCommit": "d" * 40,
+        "kitSha256": "e" * 64,
+        "environment": dict(HOST, **{"windows-vm": True, "vmware-vm": True, "elevated-powershell": True}),
+        "steps": {
+            "FK-0.1": {"executed": True, "seen": [seen()], "elapsedMs": 1200},
+            "FK-0.2": {"executed": True, "seen": [seen(), seen("the log", "git: installed", "git: installed")], "elapsedMs": 900},
+            "FK-1.1": {"executed": True, "seen": [seen("the receipt", "ready", "ready")], "elapsedMs": 500},
+        },
+    }
+    for key, value in changes.items():
+        if value is None:
+            del data[key]
+        else:
+            data[key] = value
+    return data
+
+
+class Observed(FormRoot):
+    def run_observed(self, data=None, argv=()):
+        if data is not None:
+            (self.tmp / "record.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+        out = self.tmp / "report.json"
+        before = sorted(p.relative_to(self.tmp).as_posix() for p in self.tmp.rglob("*"))
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
+            code = ns.main(["--observed", "record.json", "--out", str(out)] + list(argv), root=self.tmp)
+        after = sorted(p.relative_to(self.tmp).as_posix() for p in self.tmp.rglob("*"))
+        return code, buffer.getvalue(), out, before, after
+
+    def test_a_record_in_which_every_step_was_executed_and_seen_is_a_complete_run_and_never_a_pass(self):
+        code, text, out, _, _ = self.run_observed(record())
+        self.assertEqual(code, 0, text)
+        report = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(report["mode"], "observed-run")
+        self.assertEqual(report["label"], "OBSERVED")
+        self.assertEqual(report["steps"], [
+            {"id": "FK-0.1", "status": "OBSERVED", "executed": True, "intervention": False, "checks": 1, "failedChecks": 0, "elapsedMs": 1200},
+            {"id": "FK-0.2", "status": "OBSERVED", "executed": True, "intervention": False, "checks": 2, "failedChecks": 0, "elapsedMs": 900},
+            {"id": "FK-1.1", "status": "OBSERVED", "executed": True, "intervention": False, "checks": 1, "failedChecks": 0, "elapsedMs": 500},
+        ])
+        self.assertEqual(report["counts"], {"OBSERVED": 3, "DEVIATES": 0, "NOT RUN": 0, "BLOCKED": 0})
+        self.assertEqual(report["notObserved"], [])
+        self.assertEqual(report["findings"], [])
+        self.assertEqual(report["sourceCommit"], "d" * 40)
+        self.assertEqual(report["kitSha256"], "e" * 64)
+        self.assertEqual(report["host"], record()["environment"])
+        self.assertEqual(report["host"]["vmware-vm"], True)
+        self.assertEqual(report["recordSha256"], hashlib.sha256((self.tmp / "record.json").read_bytes()).hexdigest())
+        self.assertNotIn("passed", text)
+        self.assertIn("never marked passed", json.dumps(report))
+        self.assertIn("complete", text)
+
+    def test_the_report_shows_no_text_that_was_seen_even_when_a_step_differs(self):
+        data = record()
+        data["steps"]["FK-0.2"] = {"executed": True, "seen": [seen("the log", "git: installed", "git: present", matches=False)], "elapsedMs": 1}
+        code, text, out, _, _ = self.run_observed(data)
+        self.assertEqual(code, 1, text)
+        report = json.loads(out.read_text(encoding="utf-8"))
+        step = report["steps"][1]
+        self.assertEqual((step["status"], step["failedChecks"]), ("DEVIATES", 1))
+        self.assertNotIn("git: present", out.read_text(encoding="utf-8"))
+
+    def test_a_step_that_was_not_executed_stopped_or_needed_someone_is_never_observed_and_says_why(self):
+        data = record()
+        data["steps"]["FK-1.1"] = {"executed": False, "reason": "needs a hand in the LabVIEW Options dialog"}
+        data["steps"]["FK-0.1"] = {"executed": True, "seen": [seen()], "blocked": True, "elapsedMs": 3}
+        data["steps"]["FK-0.2"] = {"executed": True, "seen": [seen()], "intervention": "the agent reran the kit by hand", "elapsedMs": 4}
+        code, text, out, _, _ = self.run_observed(data)
+        self.assertEqual(code, 1, text)
+        report = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual([s["status"] for s in report["steps"]], ["BLOCKED", "DEVIATES", "NOT RUN"])
+        self.assertEqual(report["label"], "INCOMPLETE")
+        self.assertEqual(report["counts"], {"OBSERVED": 0, "DEVIATES": 1, "NOT RUN": 1, "BLOCKED": 1})
+        self.assertEqual(report["notObserved"], [{"step": "FK-0.1", "status": "BLOCKED", "reason": None},
+                                                 {"step": "FK-0.2", "status": "DEVIATES", "reason": None},
+                                                 {"step": "FK-1.1", "status": "NOT RUN", "reason": "needs a hand in the LabVIEW Options dialog"}])
+        self.assertEqual([s["intervention"] for s in report["steps"]], [False, True, False])
+        self.assertEqual(report["steps"][2], {"id": "FK-1.1", "status": "NOT RUN", "executed": False, "intervention": False,
+                                             "reason": "needs a hand in the LabVIEW Options dialog"})
+        self.assertIn("incomplete", text)
+
+    def test_a_record_for_another_revision_of_the_procedure_is_incomplete_even_when_every_step_was_observed(self):
+        data = record(procedureSha256="f" * 64)
+        code, text, out, _, _ = self.run_observed(data)
+        self.assertEqual(code, 1, text)
+        report = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(report["counts"]["OBSERVED"], 3)
+        self.assertEqual(report["label"], "INCOMPLETE")
+        self.assertEqual(report["findings"], [{"step": None, "kind": "record-for-another-revision", "form": TEST_SHA, "record": "f" * 64}])
+
+    def test_a_record_that_breaks_a_rule_is_an_error_that_names_the_place_and_writes_no_report(self):
+        bad_records = [
+            ("missing step", record(steps={"FK-0.1": record()["steps"]["FK-0.1"], "FK-0.2": record()["steps"]["FK-0.2"]}), "step FK-1.1 of the form"),
+            ("step the form has not", record(steps=dict(record()["steps"], **{"FK-9.9": {"executed": False, "reason": "x"}})), "FK-9.9"),
+            ("nothing seen", record(steps=dict(record()["steps"], **{"FK-0.1": {"executed": True, "seen": []}})), "FK-0.1"),
+            ("executed without what was seen", record(steps=dict(record()["steps"], **{"FK-0.1": {"executed": True}})), "FK-0.1"),
+            ("not executed without a reason", record(steps=dict(record()["steps"], **{"FK-0.1": {"executed": False}})), "FK-0.1"),
+            ("not executed with seen", record(steps=dict(record()["steps"], **{"FK-0.1": {"executed": False, "reason": "x", "seen": [seen()]}})), "FK-0.1"),
+            ("a personal folder", record(steps=dict(record()["steps"], **{"FK-0.1": {"executed": True, "seen": [seen(actual="C:\\Users\\Ana\\kit")]}},
+                                                    **{"FK-0.2": record()["steps"]["FK-0.2"], "FK-1.1": record()["steps"]["FK-1.1"]})), "personal folder"),
+            ("a network share", record(steps=dict(record()["steps"], **{"FK-0.1": {"executed": True, "seen": [seen(actual="\\\\host\\kit")]}})), "network share"),
+            ("two lines", record(steps=dict(record()["steps"], **{"FK-0.1": {"executed": True, "seen": [seen(actual="one\ntwo")]}})), "one line"),
+            ("an unknown capability", record(environment={"labview-2019": True}), "environment"),
+            ("a wrong kit hash", record(kitSha256="abc"), "kitSha256"),
+            ("a short commit", record(sourceCommit="d" * 7), "sourceCommit"),
+            ("another key", record(extra=1), "keys"),
+            ("another schema", record(schema="ecosystem/partner-observed-record@2"), "schema"),
+            ("a check without matches", record(steps=dict(record()["steps"], **{"FK-0.1": {"executed": True, "seen": [{"check": "x", "expected": "0", "actual": "0"}]}})), "check 1 of step FK-0.1"),
+            ("not an object", [1, 2], "not a JSON object"),
+        ]
+        for label, data, needle in bad_records:
+            with self.subTest(label):
+                code, text, out, before, after = self.run_observed(data)
+                self.assertEqual(code, 2, text)
+                self.assertIn(needle, text)
+                self.assertNotIn("Ana", text)
+                self.assertEqual(after, before)
+
+    def test_a_record_that_is_not_json_or_is_missing_is_an_error(self):
+        (self.tmp / "record.json").write_text("{", encoding="utf-8", newline="\n")
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
+            code = ns.main(["--observed", "record.json"], root=self.tmp)
+            self.assertEqual(code, 2)
+            self.assertIn("record.json: not JSON", buffer.getvalue())
+            code = ns.main(["--observed", "missing.json"], root=self.tmp)
+        self.assertEqual(code, 2)
+        self.assertIn("missing.json", buffer.getvalue())
+
+    def test_the_report_goes_only_where_it_is_asked_for_and_the_record_is_never_written(self):
+        code, _, _, before, after = self.run_observed(record())
+        self.assertEqual(code, 0)
+        self.assertEqual([p for p in after if p not in before], ["report.json"])
+        (self.tmp / "report.json").unlink()
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            code = ns.main(["--observed", "record.json"], root=self.tmp)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(buffer.getvalue())["label"], "OBSERVED")
+        self.assertEqual(sorted(p.relative_to(self.tmp).as_posix() for p in self.tmp.rglob("*")), before)
+
+    def test_the_two_modes_cannot_be_asked_for_together(self):
+        buffer = io.StringIO()
+        with contextlib.redirect_stderr(buffer), self.assertRaises(SystemExit) as stopped:
+            ns.main(["--fixture", "synthetic.json", "--observed", "record.json"], root=self.tmp)
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("not allowed with argument --fixture", buffer.getvalue())
 
 
 class CommittedFixture(unittest.TestCase):
