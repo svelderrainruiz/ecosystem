@@ -394,6 +394,120 @@ class Observed(FormRoot):
         self.assertIn("not allowed with argument --fixture", buffer.getvalue())
 
 
+_JOB = importlib.util.spec_from_file_location("partner_observed_job", ROOT / "tools" / "partner_observed_job.py")
+job = importlib.util.module_from_spec(_JOB)
+_JOB.loader.exec_module(job)
+
+COMMIT = "f80cf3dbfb56295efff850c466b912552096ecce"
+EXE_SHA = hashlib.sha256(b"the installer").hexdigest()
+PROCEDURE = hashlib.sha256(b"x = 1\n").hexdigest()
+
+
+def job_runner(commit=COMMIT, build=0, verify=0, extra_step=None):
+    """A runner that makes the files the job reads, and never runs a program."""
+    def run(command, cwd):
+        if command[0] == "git":
+            if command[1] == "clone":
+                src = Path(command[-1])
+                (src / "filing").mkdir(parents=True)
+                (src / "filing" / "VM-TEST.md").write_bytes(b"x = 1\n")
+                text = form(test_sha=PROCEDURE)
+                if extra_step:
+                    text = text.replace("        - [ ] **FK-1.1** Check the log.",
+                                        f"        - [ ] **{extra_step}** A step without a reason.\n        - [ ] **FK-1.1** Check the log.")
+                (src / ns.FORM).parent.mkdir(parents=True)
+                (src / ns.FORM).write_text(text, encoding="utf-8", newline="\n")
+                return 0, "", ""
+            if command[1] == "rev-parse":
+                return 0, commit, ""
+            return 0, "", ""
+        assert command[2:4] == ["filing.kit", "build"] or command[2:4] == ["filing.kit", "verify"], command
+        if command[3] == "build":
+            if build == 0:
+                kit = Path(cwd) / command[-1]
+                kit.mkdir(parents=True)
+                (kit / job.EXE).write_bytes(b"the installer")
+                (kit / job.SUMS).write_text(f"{EXE_SHA}  {job.EXE}\n", encoding="ascii", newline="\n")
+            return build, "", "the build's own words never reach the record"
+        return verify, "", ""
+    return run
+
+
+class HostJob(FormRoot):
+    """The host job on the three-step test form, with a runner that runs no program."""
+
+    def collect(self, run=None, work="work"):
+        return job.record(COMMIT, self.tmp / work, "remote", run or job_runner())
+
+    def status(self, data, step_id):
+        return ns.observe(step_id, ns.check_record(data, "record", list(data["steps"]))[step_id])
+
+    def test_the_record_holds_the_two_host_steps_as_seen_and_the_other_step_with_its_reason(self):
+        data = self.collect()
+        self.assertEqual(ns.check_record(data, "record", ["FK-0.1", "FK-0.2", "FK-1.1"])["FK-0.2"]["seen"][0]["expected"], "0")
+        first = data["steps"]["FK-0.1"]
+        self.assertEqual([check["check"] for check in first["seen"]], [
+            "the clone is at the pinned commit", "git status of the clone prints nothing",
+            "the form at the pinned commit names this revision of filing/VM-TEST.md",
+            "the exit code of the build (python -m filing.kit build)",
+            "the kit folder holds exactly the installer and SHA256SUMS"])
+        self.assertTrue(all(check["matches"] for check in first["seen"]) and not first["blocked"])
+        self.assertEqual(self.status(data, "FK-0.1"), "OBSERVED")
+        self.assertEqual(self.status(data, "FK-0.2"), "OBSERVED")
+        self.assertEqual(data["steps"]["FK-1.1"], {"executed": False, "reason": job.NOT_RUN["FK-1.1"]})
+        self.assertEqual((data["sourceCommit"], data["kitSha256"], data["procedureSha256"]), (COMMIT, EXE_SHA, PROCEDURE))
+        self.assertEqual(data["environment"], {})
+        self.assertNotIn("Users", json.dumps(data))
+
+    def test_a_failed_build_blocks_the_build_step_and_leaves_nothing_to_verify(self):
+        data = self.collect(job_runner(build=1))
+        first = data["steps"]["FK-0.1"]
+        self.assertEqual((first["seen"][3]["actual"], first["seen"][3]["matches"]), ("1", False))
+        self.assertEqual(data["steps"]["FK-0.2"], {"executed": False, "reason": "step FK-0.1 built no complete kit, so there is nothing to verify"})
+        self.assertIsNone(data["kitSha256"])
+        self.assertNotIn("never reach", json.dumps(data))
+
+    def test_a_verify_that_fails_is_seen_and_blocks_the_verify_step(self):
+        data = self.collect(job_runner(verify=3))
+        second = data["steps"]["FK-0.2"]
+        self.assertEqual(second["seen"][0]["actual"], "3")
+        self.assertEqual(self.status(data, "FK-0.2"), "BLOCKED")
+
+    def test_a_clone_that_is_not_at_the_commit_gives_no_record(self):
+        with self.assertRaisesRegex(job.JobError, "not at commit"):
+            self.collect(job_runner(commit="0" * 40))
+
+    def test_a_step_of_the_form_the_job_has_no_reason_for_gives_no_record(self):
+        with self.assertRaisesRegex(job.JobError, "FK-9.9"):
+            self.collect(job_runner(extra_step="FK-9.9"))
+
+    def test_the_job_has_a_reason_for_every_step_of_the_committed_form_but_its_two(self):
+        form_text = ns.normal((ROOT / ns.FORM).read_bytes()).decode("utf-8")
+        ids = [step_id for step_id, _ in ns.form_steps(form_text.split("\n"), ns.FORM)[0]]
+        self.assertEqual(set(ids) - set(job.HOST_STEPS), set(job.NOT_RUN))
+        for step_id, reason in job.NOT_RUN.items():
+            ns.check_text(reason, step_id)
+        self.assertEqual(len(ids), 22)
+
+    def test_main_writes_the_record_into_the_work_folder_and_names_no_other_place(self):
+        job.runner, original = job_runner(), job.runner
+        self.addCleanup(setattr, job, "runner", original)
+        work = self.tmp / "work"
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            self.assertEqual(job.main(["host", "--commit", COMMIT, "--work", str(work)]), 0)
+        data = json.loads((work / "record.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["sourceCommit"], COMMIT)
+        self.assertTrue((work / "src" / "kit-filing" / COMMIT[:12] / job.EXE).is_file())
+
+    def test_main_refuses_a_work_folder_that_exists_and_writes_nothing(self):
+        self.tmp.mkdir(exist_ok=True)
+        buffer = io.StringIO()
+        with contextlib.redirect_stderr(buffer), self.assertRaises(SystemExit):
+            job.main(["host", "--commit", COMMIT, "--work", str(self.tmp)])
+        self.assertFalse((self.tmp / "record.json").exists())
+
+
 class CommittedFixture(unittest.TestCase):
     def test_the_committed_fixture_agrees_with_the_form_on_every_step_at_the_committed_revision(self):
         text = (ROOT / "filing" / "VM-TEST.md").read_bytes().replace(b"\r\n", b"\n")
