@@ -308,6 +308,13 @@ class BoundedRunner(unittest.TestCase):
         self.assertTrue(r.missing)
         self.assertFalse(r.ok)
 
+    def test_an_os_error_of_the_helper_s_own_temporary_folder_is_returned_not_raised(self):
+        # ecosystem#207: a full disk or an unwritable TEMP is the call's outcome, like a Popen that cannot start.
+        from filing import run
+        with mock.patch.object(run.tempfile, "TemporaryDirectory", side_effect=OSError("disk full")):
+            r = run_bounded(["cmd", "/c", "echo"], 5)
+        self.assertEqual((r.error, r.missing, r.timed_out, r.exit_code, r.ok), ("OSError", False, False, None, False))
+
     def test_a_time_out_ends_the_tree_with_taskkill_from_the_system_folder_windows_reports(self):
         from filing import run
         for folders, expected in ((lambda: FOLDERS, [["C:\\Windows\\System32\\taskkill.exe", "/T", "/F", "/PID", "4321"]]),
@@ -837,6 +844,20 @@ class LabviewDetection(unittest.TestCase):
         self.assertEqual(p["labviewClose"], "closed")
         p, _ = self.probe(ok("42"), images=([], [LV_EXE], None), close_timeout=2)
         self.assertEqual((p["labviewClose"], len(self.lists)), ("still-running", 4))
+
+    def test_a_probe_whose_helper_cannot_make_its_temporary_folder_records_failed_exit_code_and_runs_the_close(self):
+        # ecosystem#207: run_bounded returns the OSError of its own temporary folder as Result(error=...), as it does for Popen, so
+        # the probe records failed with exit-code (a call that could not start) instead of ending the helper, and the close runs.
+        from filing import run
+        lists = iter(([], [LV_EXE], []))
+
+        def processes():
+            return set(next(lists, []))
+        with mock.patch.object(run.tempfile, "TemporaryDirectory", side_effect=OSError("disk full")):
+            p = detect.probe_labview(run.run_bounded, {}, LV_EXE, CLI, PINS["labview"]["probe"], KIT, {VI}.__contains__,
+                                    lambda path, pin: None, lambda path, size: LV_INI[:size], processes, lambda s: None, lambda: 0)
+        self.assertEqual((p["state"], p["reason"], p["exitCode"], p["retry"], p["labviewClose"]),
+                         ("failed", "exit-code", None, "not-needed", "closed"))
 
     def test_the_probe_reads_no_process_list_and_closes_nothing_when_it_does_not_call_the_cli(self):
         for kw, reason in (({"exe_": None}, "labview-absent"), ({"cli_": None}, "labviewcli-missing"),
