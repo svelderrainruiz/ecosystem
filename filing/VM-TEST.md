@@ -6,26 +6,31 @@ SHA256SUMS line. Do not attach the receipt from a real laptop to a public issue:
 
 ## Before you start
 
-Build the kit from a fresh clone that no one else can write to, and verify it. The build catches your own edits to tracked files,
-not changes by anyone else who can write to the clone, its `.git` folder or the files git ignores:
+1. **FK-0.1** Build the kit from a fresh clone that no one else can write to:
 
-```
-python -m filing.kit build --out kit-filing\<12-hex commit>
-python -m filing.kit verify kit-filing\<12-hex commit>
-```
+   ```
+   python -m filing.kit build --out kit-filing\<12-hex commit>
+   ```
+
+2. **FK-0.2** Verify the kit. The build catches your own edits to tracked files, not changes by anyone else who can write to the
+   clone, its `.git` folder or the files git ignores:
+
+   ```
+   python -m filing.kit verify kit-filing\<12-hex commit>
+   ```
 
 ## 1. Windows Sandbox: the refusal path
 
 Windows Sandbox has no NI software and no VIPM, so it exercises the refusal path. It also exercises the Python bootstrap, the VS Code
 and Node installs and the clones.
 
-1. Start Windows Sandbox with networking on. Map the kit folder read-only.
-2. A fresh Sandbox has no Git, so this run exercises the Git install: do not install Git by hand first. The log must say
+1. **FK-1.1** Start Windows Sandbox with networking on. Map the kit folder read-only.
+2. **FK-1.2** A fresh Sandbox has no Git, so this run exercises the Git install: do not install Git by hand first. The log must say
    `git: installed`, `C:\Program Files\Git\cmd\git.exe` must exist afterwards and the run must reach the copies.
-3. In an elevated PowerShell, run `$p = Start-Process <kit>\ecosystem-filing-setup.exe -ArgumentList '/S' -Wait -PassThru`. The
+3. **FK-1.3** In an elevated PowerShell, run `$p = Start-Process <kit>\ecosystem-filing-setup.exe -ArgumentList '/S' -Wait -PassThru`. The
    exit code is `$p.ExitCode`. To test the Community branch as well, install VIPM Community first and set
    `$env:VIPM_COMMUNITY_EDITION = '1'` in that PowerShell before you start the kit.
-4. Check:
+4. **FK-1.4** Check:
    - the exit code is 0;
    - the log says `git: installed` and the receipt's `steps.git` is `{"state": "ready"}`;
    - `C:\ProgramData\VITechnologies\ecosystem\receipts\detection.json` has `capabilities.prerequisitesMet` false and
@@ -51,12 +56,12 @@ and Node installs and the clones.
    - `receipts`, `sbom` and `plugins` exist and `icacls` shows each with the same entries as `ecosystem`, `OWNER RIGHTS:(OI)(CI)(RX)` included, and each one's owner (`(Get-Item <folder>).GetAccessControl().Owner`) is Administrators and its `AreAccessRulesProtected` is `True` (ecosystem#120). A kit built before ecosystem#120 made these three without the allowlist (entries inherited): on a machine where such a kit ran, remove the three folders first, or expect the refusal `could not be made admin-only (inherited)`.
    - running `bootstrap-python.ps1` from `C:\Program Files\VITechnologies\ecosystem-filing` in a non-elevated PowerShell with
      `-Pins` set to `filing\pins.json` ends with exit code 45 and downloads nothing.
-5. As the Sandbox user, in a non-elevated VS Code, install LBA: `code --install-extension svelderrainruiz.labview-benchmark-actor`,
+5. **FK-1.5** As the Sandbox user, in a non-elevated VS Code, install LBA: `code --install-extension svelderrainruiz.labview-benchmark-actor`,
    then check `code --list-extensions` lists it. The kit does not do this step: extensions are per user (`extension.state` is
    `skipped` in the receipt).
-6. Run the kit a second time. Check that the exit code is the same, that the log now says `git: present` and that the three
+6. **FK-1.6** Run the kit a second time. Check that the exit code is the same, that the log now says `git: present` and that the three
    files have the same bytes and the same modification times: the rerun is idempotent.
-7. With Git, simulate a killed checkout. In an elevated PowerShell, delete
+7. **FK-1.7** With Git, simulate a killed checkout. In an elevated PowerShell, delete
    `C:\ProgramData\VITechnologies\ecosystem\plugins\<copy>\.git\index` and create an empty `.git\index.lock` next to it, then run
    the kit again. Check that the exit code is 0, that `index.lock` is gone, that the copy's `HEAD` equals its pin and that
    `filing.json` still lists it: the copy was deleted and cloned again.
@@ -76,11 +81,11 @@ and Node installs and the clones.
   longer connection timeout or another retry cannot correct. Check which `LabVIEW.exe` owns the port (Task Manager's Details
   tab), quit it, then run the kit again.
 
-1. In LabVIEW 2026 Q3, enable TCP/IP in Tools » Options » VI Server with port 3363, click OK and quit LabVIEW. The probe needs
+1. **FK-2.1** In LabVIEW 2026 Q3, enable TCP/IP in Tools » Options » VI Server with port 3363, click OK and quit LabVIEW. The probe needs
    VI Server TCP/IP on that port, and the kit only reads `LabVIEW.ini`: it never turns the setting on itself (ecosystem#187;
    without it every LabVIEW CLI call fails with error -350000, which is not the slow start of ecosystem#183). Close VIPM too,
    then run the kit elevated.
-2. Run the kit cold first: no LabVIEW is running, so `labview.probe.labviewWasRunning` is false. On a cold start the
+2. **FK-2.2** Run the kit cold first: no LabVIEW is running, so `labview.probe.labviewWasRunning` is false. On a cold start the
    LabVIEW CLI waits for LabVIEW for 60 seconds (`AfterLaunchOpenAppReferenceTimeoutInSecond`, the default in
    `LabVIEWCLI.ini`) and can then fail with -350000 while LabVIEW is still starting. The kit makes the same call once more
    within the probe's timeout (ecosystem#183, closed by #191) and records it in `labview.probe.retry`: `retried`,
@@ -88,7 +93,7 @@ and Node installs and the clones.
    -350000, LabVIEW needed still longer: start LabVIEW 2026 Q3 64-bit by hand, wait for its start window, run the kit again
    (warm; `labviewWasRunning` is then true and `labviewClose` is `not-started-by-probe`) and record both runs in
    svelderrainruiz/ecosystem-ops#106, the coordination issue.
-3. Check:
+3. **FK-2.3** Check:
    - `vipm.state` is `pro`;
    - `labview.present` is true with `version` 26.3.x;
    - `labview.probe.state` is `passed` and `prerequisitesMet` is true. `not-run` with `vi-server-tcp-off`,
@@ -104,21 +109,30 @@ and Node installs and the clones.
      kit never ends a process itself, so quit that LabVIEW by hand;
    - the inventory lists the two copies (subject 2), the machine's programs (subject 3) and the kit (subject 4). Its kit hash equals
      the kit's SHA256SUMS line.
-4. Run the kit again: the three files are unchanged.
-5. As the machine's user (not elevated), install LBA in VS Code if it is not there yet: `code --install-extension
+4. **FK-2.4** Run the kit again: the three files are unchanged.
+5. **FK-2.5** As the machine's user (not elevated), install LBA in VS Code if it is not there yet: `code --install-extension
    svelderrainruiz.labview-benchmark-actor`. The kit never installs it.
-6. Start a capture in LBA and check that LBA merges the inventory into its own `machine.cdx.json` (labview-benchmark-actor#247).
+6. **FK-2.6** Start a capture in LBA and check that LBA merges the inventory into its own `machine.cdx.json` (labview-benchmark-actor#247).
    That check belongs to LBA: the kit does not write that file.
-7. Report in ecosystem#106: the kit's SHA256SUMS line, the exit codes of both runs, `capabilities`, the probe's state, reason,
+7. **FK-2.7** Report in ecosystem#106: the kit's SHA256SUMS line, the exit codes of both runs, `capabilities`, the probe's state, reason,
    `labviewWasRunning`, `labviewClose` and `retry`, and the number of components per subject. Do not report the paths, the user name or
    the program list.
+8. **FK-2.8** Force the slow start on purpose, to see the retry of step 2 on this machine (ecosystem#208; the VMware VM only,
+   never the laptop). With no LabVIEW and no VIPM running, copy `LabVIEWCLI.ini`, the file beside the `LabVIEWCLI.exe` that the
+   kit uses (`find_labview_cli` in `filing/detect.py`: Program Files (x86) first), and keep its SHA-256 (`Get-FileHash`). In every
+   `[LabVIEWCLI]` section of that file, set `AfterLaunchOpenAppReferenceTimeoutInSecond` to `2`; the default is 60. Run the kit
+   elevated and check: the exit code is 0; the LabVIEW CLI's own log shows `-350000` once, for its first call; `labview.probe.retry`
+   is `retried` and `labview.probe.state` is `passed`; `labview.probe.labviewClose` is `closed` and `labview.probe.labviewWasRunning`
+   is false; no LabVIEW process remains afterwards. On 14 December 2026 this run took 30.3 seconds against 25.9 seconds for a run
+   with the default wait. Then put the ini back from your copy, byte for byte, check that its SHA-256 is the one you kept, and run
+   the kit once more: `labview.probe.retry` is `not-needed` and `labview.probe.state` is `passed`. Leave the ini as it was.
 
 ## 3. The "Object creator" owner policy (the VMware VM only, never the laptop)
 
 This policy makes an administrator's own account the default owner of what the administrator creates (ecosystem#120). The kit answers it by giving every folder it creates an explicit owner and the `OWNER RIGHTS` entry. Check it on the VM only: it sets a machine-wide setting.
 
-1. Take a snapshot of the VM. In an elevated PowerShell, `New-Item -ItemType Directory "$env:ProgramData\owner-probe-0" | Out-Null; (Get-Item "$env:ProgramData\owner-probe-0").GetAccessControl().Owner` prints `BUILTIN\Administrators` on the default policy.
-2. `Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\Lsa nodefaultadminowner 1 -Type DWord`, then restart the VM.
-3. Repeat step 1 with `owner-probe-1`. When it prints the administrator's own account, the policy is in effect; when it still prints `BUILTIN\Administrators`, Windows ignores it there: record which, then go on either way.
-4. Remove the two probe folders and run the kit built from a commit that has ecosystem#120, twice. Record: the exit code of each run and, when a run stops, its log line; the owner and `icacls` entries of `ecosystem`, `receipts`, `sbom`, `plugins` and `downloads` (the owner must be Administrators, the entries must include `OWNER RIGHTS:(OI)(CI)(RX)`, and `AreAccessRulesProtected` must be `True`); and whether the second run wrote the three files again (`Get-ChildItem` shows their last write times).
-5. `Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\Lsa nodefaultadminowner 0 -Type DWord` (or remove the value when it was absent before step 2), restart the VM and remove the probe folders.
+1. **FK-3.1** Take a snapshot of the VM. In an elevated PowerShell, `New-Item -ItemType Directory "$env:ProgramData\owner-probe-0" | Out-Null; (Get-Item "$env:ProgramData\owner-probe-0").GetAccessControl().Owner` prints `BUILTIN\Administrators` on the default policy.
+2. **FK-3.2** `Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\Lsa nodefaultadminowner 1 -Type DWord`, then restart the VM.
+3. **FK-3.3** Repeat step 1 with `owner-probe-1`. When it prints the administrator's own account, the policy is in effect; when it still prints `BUILTIN\Administrators`, Windows ignores it there: record which, then go on either way.
+4. **FK-3.4** Remove the two probe folders and run the kit built from a commit that has ecosystem#120, twice. Record: the exit code of each run and, when a run stops, its log line; the owner and `icacls` entries of `ecosystem`, `receipts`, `sbom`, `plugins` and `downloads` (the owner must be Administrators, the entries must include `OWNER RIGHTS:(OI)(CI)(RX)`, and `AreAccessRulesProtected` must be `True`); and whether the second run wrote the three files again (`Get-ChildItem` shows their last write times).
+5. **FK-3.5** `Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\Lsa nodefaultadminowner 0 -Type DWord` (or remove the value when it was absent before step 2), restart the VM and remove the probe folders.
