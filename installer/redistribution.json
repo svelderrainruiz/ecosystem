@@ -1,0 +1,41 @@
+{
+  "nsis": {
+    "licence": "Zlib AND CPL-1.0",
+    "source": "COPYING at the root of the pinned nsis-3.10.zip (the same text as tag v310 of the NSIS source)",
+    "note": "The installer stub is zlib/libpng; the build compresses with SetCompressor /SOLID lzma, so the LZMA module (CPL-1.0, with the NSIS special exception for linked code) is in installer.exe. The bzip2 module is not used.",
+    "output": "installer.exe",
+    "notices": [
+      {"file": "NSIS-COPYING.txt", "contains": ["ZLIB/LIBPNG LICENSE", "COMMON PUBLIC LICENSE VERSION 1.0", "SPECIAL EXCEPTION FOR LZMA COMPRESSION MODULE"]}
+    ]
+  },
+  "cpython": {
+    "licence": "Python-2.0 AND 0BSD AND bzip2-1.0.6 AND MIT AND BSD-3-Clause AND Apache-2.0",
+    "source": "LICENSE.txt in the pinned embeddable ZIP",
+    "note": "Python-2.0 is the PSF, BeOpen, CNRI and CWI stack; 0BSD covers code in the documentation. The Windows build adds the Microsoft Distributable Code conditions (no SPDX identifier), bzip2, libffi (MIT), Zstandard (BSD-3-Clause) and OpenSSL (Apache-2.0). The file also carries the Tcl/Tk terms, whose files the embeddable ZIP does not contain.",
+    "notices": [
+      {"member": "LICENSE.txt", "contains": ["PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2", "Additional Conditions for this Windows binary build", "bzip2/libbzip2", "libffi", "For Zstandard software", "Apache License"]}
+    ]
+  },
+  "npTDMS": {
+    "licence": "LGPL-3.0-only",
+    "source": "License-Expression and License-File in nptdms-1.14.0.dist-info/METADATA",
+    "note": "COPYING.LESSER adds to the GNU GPL version 3, so the GPL text goes with it.",
+    "notices": [
+      {"member": "nptdms-1.14.0.dist-info/licenses/COPYING.LESSER", "contains": ["GNU LESSER GENERAL PUBLIC LICENSE", "Version 3"]},
+      {"file": "GPL-3.0.txt", "contains": ["GNU GENERAL PUBLIC LICENSE", "Version 3"]}
+    ]
+  },
+  "numpy": {
+    "licence": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+    "source": "License-Expression and License-File in numpy-2.5.5.dist-info/METADATA",
+    "note": "Every License-File of METADATA must be in the wheel. LICENSE.txt covers the native libraries in numpy.libs.",
+    "bundled": [
+      {"name": "OpenBLAS", "licence": "BSD-3-Clause"},
+      {"name": "LAPACK", "licence": "BSD-3-Clause-Open-MPI"},
+      {"name": "GCC runtime library", "licence": "GPL-3.0-or-later WITH GCC-exception-3.1"}
+    ],
+    "notices": [
+      {"member": "numpy-2.5.5.dist-info/licenses/LICENSE.txt", "contains": ["Name: OpenBLAS", "Name: LAPACK", "Name: GCC runtime library", "GCC RUNTIME LIBRARY EXCEPTION"]}
+    ]
+  }
+}
