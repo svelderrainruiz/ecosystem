@@ -31,7 +31,7 @@ def text_of(path):
 
 DOC = text_of(INST / "VM-TEST.md")
 PS1 = text_of(PS1_PATH)
-STEPS = [(int(n), body) for n, body in re.findall(r"^- \*\*T(\d+)\*\* (.*)$", DOC, re.M)]
+STEPS = [(int(n), body) for n, body in re.findall(r"^- \*\*RI-T(\d+)\*\* (.*)$", DOC, re.M)]
 PART_AB = DOC[DOC.index("## Part A"):DOC.index("\n---\n")]
 BLOCK = next(b for b in re.findall(r"```powershell\n(.*?)```", DOC, re.S) if "$rows" in b)
 
@@ -243,7 +243,7 @@ class StepTests(unittest.TestCase):
     def test_parts_a_and_b_are_one_line_per_step_and_at_most_90_lines(self):
         lines = [l for l in PART_AB.splitlines() if l.strip()]
         for line in lines:
-            self.assertTrue(line.startswith("- **T") or line.startswith("## "), line[:60])
+            self.assertTrue(line.startswith("- **RI-T") or line.startswith("## "), line[:60])
         self.assertLessEqual(len(lines), 90)
 
     def test_every_step_is_tagged_read_or_measured(self):
