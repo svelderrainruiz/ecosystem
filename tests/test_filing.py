@@ -2394,6 +2394,79 @@ class DeadlineOverTls(unittest.TestCase):
         self.assertEqual(str(e.exception), "download-timeout")
         self.assertLess(elapsed, 3.0)
 
+    def silent(self, hold=3.0):
+        """Accepts one connection and answers nothing: the socket is never wrapped in TLS and nothing is sent, so the client's ClientHello
+        gets no ServerHello. The connection is held until the test's stop event is set or hold seconds have passed; returns the port."""
+        listener = socket.create_server(("127.0.0.1", 0))
+        listener.settimeout(10)
+        stop = threading.Event()
+
+        def hold_it():
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            with conn:
+                stop.wait(hold)
+
+        thread = threading.Thread(target=hold_it, daemon=True)
+        thread.start()
+
+        def close():
+            stop.set()
+            thread.join(15)
+            listener.close()
+        self.addCleanup(close)
+        return listener.getsockname()[1]
+
+    def test_a_server_that_never_answers_the_client_hello_ends_the_handshake_at_the_deadline(self):
+        # A handshake gets one deadline, the socket's timeout when it starts, so against a server that never answers the ClientHello it
+        # must be the time left after connect. Only a silent server shows that: a dripping one is ended by the deadline given to each
+        # receive (_DeadlineReads), and through a proxy _tunnel sets the timeout again. The clock answers 0.0 until connect has returned,
+        # then 1.0, 2.0, ... at each call, as if connect had taken a second of the 1.5 s deadline: connect gets the 1.5 s left before it
+        # and the handshake the 0.5 s left after it, so the handshake ends after about 0.5 s and a second attempt has no time left.
+        # READ_TIMEOUT (patched to 6 s) where the handshake's timeout is set lets the handshake wait for the server's close at 3 s, no
+        # re-arm after connect leaves it 1.5 s, and no timeout waits for that close too: each lasts longer than the 1.2 s allowed.
+        # READ_TIMEOUT set before connect alone changes nothing the clock can show (connect to 127.0.0.1 returns at once), so the
+        # timeout in force when connect starts is read in the wrapped connect and checked against the 1.5 s left.
+        # The clock is switched by connect() itself, socket.socket.connect being wrapped, rather than by counting the calls of the
+        # clock: every call before connect has returned gets 0.0 and the first one after it 1.0, so one more or one fewer call on
+        # either side changes nothing.
+        # Why that replacement is the one the handshake's connect goes through: wrap_socket wraps the very socket.socket instance
+        # that connected, and a call on an instance looks the method up on the class, where the replacement stands. The check
+        # timeouts == [1.5] below fails on an empty list, so it proves that the replacement was called, not passed over.
+        class Clock:
+            connected = False
+            calls = 0
+
+            def __call__(self):
+                if not self.connected:
+                    return 0.0
+                self.calls += 1
+                return float(self.calls)
+
+        clock, original, timeouts = Clock(), socket.socket.connect, []
+
+        def connect(sock, address):
+            timeouts.append(sock.gettimeout())
+            original(sock, address)
+            clock.connected = True
+
+        with tempfile.TemporaryDirectory() as d:
+            dest = os.path.join(d, "f")
+            pin = {"url": f"https://127.0.0.1:{self.silent()}/f", "size": 10, "sha256": "0" * 64}
+            with mock.patch.object(provision, "READ_TIMEOUT", 6), mock.patch.object(socket.socket, "connect", connect):
+                start = time.monotonic()
+                with self.assertRaises(provision.FetchError) as e:
+                    provision.fetch_pinned(pin, dest, deadline=1.5, clock=clock,
+                                           context=ssl.create_default_context(cafile=self.cert))
+                elapsed = time.monotonic() - start
+            self.assertEqual(str(e.exception), "download-timeout")
+            # The timeout in force when connect starts is the whole time left, 1.5 s (READ_TIMEOUT would be 6 s).
+            self.assertEqual(timeouts, [1.5])
+            self.assertLess(elapsed, 1.2)
+            self.assertFalse(os.path.exists(dest))
+
 
 class Pins(unittest.TestCase):
     """INST-REQ-117: every download and copy is pinned."""
