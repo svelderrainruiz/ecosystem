@@ -8,7 +8,9 @@ Batch 3 ([ecosystem#37](https://github.com/svelderrainruiz/ecosystem/issues/37))
 
 Batch 5 ([ecosystem#38](https://github.com/svelderrainruiz/ecosystem/issues/38)) inventories the first persona, SYS-REQ-026 to SYS-REQ-045, on the laptop and the workstation on 2026-12-05 against `7b7a088`; its runs are listed under [Batch 5 runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#batch-5-runs). Every inspection only reads, and from the laptop only names, counts, versions, ports and hashes are recorded. Neither machine runs the first persona, no bake-off record, labelled test set, `owui-doc-sync` job or challenge record exists, and no passing install is recorded, so all 20 rows stay `specified`; SYS-REQ-026 and SYS-REQ-040 fail outright. Each gap has its own issue, [#59](https://github.com/svelderrainruiz/ecosystem/issues/59) to [#67](https://github.com/svelderrainruiz/ecosystem/issues/67). After batch 5, of the SyRS's 66 rows 22 are `Verified`, 3 are `Partial` and 41 are `specified`.
 
-The DRS intake ([ecosystem#52](https://github.com/svelderrainruiz/ecosystem/issues/52)) adds SYS-REQ-075 to SYS-REQ-078, which take in the released interfaces of the DIAdem Reviewer Station (DRS). They are checked on 2026-12-08 against DRS `v0.2.0`, published at 05:44:15Z as an immutable release, with tag commit `d6daafdfe034ea9376426bc4a9fe0f4803c2116b739444c83a4348f0f89ab714`: the RTM and the SRS at the tag, the release asset, and the tests at the tag. Nothing on DRS's `develop` branch counts as evidence. SYS-REQ-078 is `Verified`. SYS-REQ-075, SYS-REQ-076 and SYS-REQ-077 are `Partial`: every condition of their fit criteria is shown, but each cites a DRS row that is `Partial` at the tag, whose open conditions it keeps. Of the 78 rows, 23 are `Verified`, 6 are `Partial` and 49 are `specified`. The runs are listed under [DRS intake runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#drs-intake-runs).
+The DRS intake ([ecosystem#52](https://github.com/svelderrainruiz/ecosystem/issues/52)) adds SYS-REQ-075 to SYS-REQ-078, which take in the released interfaces of the DIAdem Reviewer Station (DRS). They are checked on 2026-12-08 against DRS `v0.2.0`, published at 05:44:15Z as an immutable release, with tag commit `d6daafdfe034ea9376426bc4a9fe0f4803c2116b739444c83a4348f0f89ab714`: the RTM and the SRS at the tag, the release asset, and the tests at the tag. Nothing on DRS's `develop` branch counts as evidence. SYS-REQ-078 is `Verified`. SYS-REQ-075, SYS-REQ-076 and SYS-REQ-077 are `Partial`: every condition of their fit criteria is shown, but each cites a DRS row that is `Partial` at the tag, whose open conditions it keeps. Of the 84 rows, 25 are `Verified`, 7 are `Partial` and 52 are `specified`. The runs are listed under [DRS intake runs](https://github.com/svelderrainruiz/ecosystem/blob/main/docs/installer-spec/syrs-evidence.md#drs-intake-runs).
+
+The status view rows ([ecosystem-ops#106](https://github.com/svelderrainruiz/ecosystem-ops/issues/106)) add SYS-REQ-079 to SYS-REQ-084 on 2026-12-17, on the operator's word of 16:28:31+01:00 of that day: the lead of ecosystem-ops wrote them from the six rows it had proposed for the twelve software requirements of its lane without a parent on main. They are checked on 2026-12-17 against ecosystem-ops `6f1fdd9` and ecosystem-ui `2d5f874`; their evidence is under [SYS-REQ-079](#sys-req-079).
 
 ## Batch 1 runs
 
@@ -1024,6 +1026,30 @@ Verdict: **Verified**. Every condition is shown at the tag, and DRS-REQ-014 and 
 | The release asset holds no file under `test/`. | D-3: no entry of `diadem-reviewer-station-v0.2.0.zip` is under `test/` or `tests/`. |
 | T-014 shows the run folder unchanged after a conversion, with only `<stationRoot>\run-<uuid>\` changed (DRS-REQ-014). | The T-014.1 and T-014.2 case for a read-only run folder (it converts, only `<stationRoot>\run-<uuid>\` changes, and the run listing stays) passes in D-1 and D-2, with the other T-014 cases (16 in all). |
 | Every cited row that is not `Implemented` in DRS's RTM at the tag is listed as an open condition. | Shown: none is. DRS-REQ-014 and DRS-REQ-016 are `Implemented` at the tag. |
+
+## SYS-REQ-079
+
+`Partial`. On the laptop, in a clone of ecosystem-ui at `2d5f874` and in ecosystem-ops `6f1fdd9` (the same package under `tools/ecosystem-ui`): `npm run types-report --silent -- labview/type-report.txt --vi labview` prints `39 types, 0 differences`; `npm test` gives 32 of 32 and 26 of 26. Open condition: four types of the 43 of the mapping table have no type VI (`Banner`, `EncodedFrame`, `Reading`, `Handoff`).
+
+## SYS-REQ-080
+
+`Verified`. In ecosystem-ui at `2d5f874`: `npm test` gives 32 of 32; the parser's 11 cases are among them (the two forms of absence; the unit of a measured value).
+
+## SYS-REQ-081
+
+`Verified`. In ecosystem-ui at `2d5f874`: `npm test` 32 of 32 and `npm run typecheck` exit 0. In ecosystem-ops at `6f1fdd9`, under `tools/ecosystem-ui`: `npm test` 26 of 26 and `npm run typecheck` exit 0.
+
+## SYS-REQ-082
+
+`specified`. Measured on 2026-12-17: the 38 rows of the panel run from pixel row 462 to 1313 at the reference scaling of 150 %. Open condition: the reading from three metres.
+
+## SYS-REQ-083
+
+`specified`. Measured on the frame of 2026-12-17: the workstation group holds twelve rows, read over one read-only SSH session. Open condition: the presence, health, free space and age of the last backup of every backup disk.
+
+## SYS-REQ-084
+
+`specified`. Not measured on 2026-12-17.
 
 ## DRS intake runs
 
