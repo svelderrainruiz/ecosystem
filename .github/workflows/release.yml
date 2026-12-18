@@ -209,7 +209,7 @@ jobs:
           echo "the download holds $(wc -l < "$RUNNER_TEMP/draft-names") files, each name a name of the package"
           diff -r "$RUNNER_TEMP/package" "$RUNNER_TEMP/draft"
   publish:
-    name: check the tag and the draft
+    name: check the tag and the draft, then publish
     if: github.event_name == 'workflow_dispatch' && inputs.action == 'publish'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -305,3 +305,41 @@ jobs:
           if [ "$n" -ne 1 ] || [ "$draft" != true ] || [ "$target" != "$commit" ]; then
             echo "::error::no one draft of $TAG at the tag's commit $commit ($n releases carry the tag; draft=$draft, target=$target)"; exit 1
           fi
+      - name: Download the draft's assets and check SHA256SUMS (every line of the sha256sum form; one file per line)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -e "$RUNNER_TEMP/draft" ]; then
+            echo "::error::the folder $RUNNER_TEMP/draft exists already: the download needs an empty folder"; exit 1
+          fi
+          mkdir "$RUNNER_TEMP/draft"
+          gh release download "$TAG" --repo "$GH_REPO" --dir "$RUNNER_TEMP/draft"
+          cd "$RUNNER_TEMP/draft"
+          # every line of SHA256SUMS is one of two kinds: a line of the sha256sum form (64 lowercase hex digits,
+          # as the package job writes them and sha256sum reads them; counted by awk), or another line (an empty
+          # line, a comment line, a line of another form), which ends the job with the other lines printed; an
+          # empty file counts 0 lines
+          total=$(awk 'END { print NR }' SHA256SUMS)
+          lines=$(awk '/^[0-9a-f]{64} [ *]/ { n++ } END { print n + 0 }' SHA256SUMS)
+          bad=$((total - lines))
+          if [ "$bad" -ne 0 ]; then
+            echo "::error::SHA256SUMS holds $bad lines that are not sha256sum lines:"; awk '!/^[0-9a-f]{64} [ *]/' SHA256SUMS; exit 1
+          fi
+          files=$(find . -type f ! -path ./SHA256SUMS | wc -l) # every file of the folder but SHA256SUMS itself
+          if [ "$files" -ne "$lines" ]; then echo "::error::the draft holds $files files other than SHA256SUMS for $lines lines of SHA256SUMS"; exit 1; fi
+          sha256sum --check --strict SHA256SUMS
+      - name: Publish the draft (gh release edit sets draft to false; the tag exists, so GitHub makes none) and read it back
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --repo "$GH_REPO" --draft=false
+          # releases/tags/{tag} answers a published release only
+          draft=$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '.draft')
+          if [ "$draft" != false ]; then echo "::error::release $TAG still reads as draft=$draft"; exit 1; fi
+          echo "published: $TAG"
