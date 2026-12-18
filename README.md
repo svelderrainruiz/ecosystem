@@ -21,7 +21,7 @@ Windows or Linux, and exits 1 if any of them is not CPython 3.14.4.
 The SyRS specifies versioned releases of the Windows toolchain: immutable releases tagged `vX.Y.Z` from `v0.1.0`, each
 carrying the installer kit, the `verify/` package, the pinned NSIS 3.13 ZIP, `tools/build-windows.ps1`, the pinned
 CPython 3.14.4 Windows embeddable ZIP, and npTDMS with its runtime dependencies pinned for an offline install, with one
-`SHA256SUMS` over all of them. None exists yet: every release so far is an `installer-test-*` test kit. Each versioned
+`SHA256SUMS` over all of them. The first one is v0.1.0, published on 2026-12-17. Each versioned
 release of this repository (`vX.Y.Z` or `concentrator-vX.Y.Z`) also carries `ecosystem-requirements.json`, the public requirements
 snapshot, attached to the draft before it is published; the `installer-test-*` kits are not versioned and do not carry it.
 [`concentrator/README.md`](concentrator/README.md#release) has the procedure.
@@ -243,6 +243,39 @@ concentrator's installer runs per user without elevation, outside the SYSTEM con
 builds with an older host makensis (D-B1).
 The Windows build (`installer/BUILD-WINDOWS.md`, `tools/build-windows.ps1`) builds from this repository's own tree: it
 clones this public repository without credentials and builds the branch, tag or commit given by `-Ref` (ecosystem#36).
+
+## How a versioned release is made
+
+A versioned release (`vX.Y.Z`, SYS-REQ-018) carries the release set of its commit and `SHA256SUMS` over it. The set is
+assembled by `tools/assemble_release.py` from the kit of that commit (the section above; on Windows
+`tools/build-windows.ps1 -Ref <commit> -Work <folder>` builds the kit into `<folder>\kit\<first 12 hex digits of the commit>`):
+
+```
+python -m tools.assemble_release --ref <commit> --kit <kit folder> --out <empty folder> [--checkout <checkout>] [--pinned <folder of pinned files>]
+```
+
+The script reads the released tree from Git at the commit (`git cat-file`), never from the working tree, copies the
+kit's three files, fetches each pinned file of `installer/pins.json` and keeps it only when its hash equals the pin,
+writes `verify.zip` and `build-windows.ps1` from their blobs and writes `SHA256SUMS` (nine lines, the form of
+`sha256sum`). Exit 0 is a complete set, 1 a refusal that names its cause, 2 a usage error. `--pinned` reads the pinned
+files from a folder instead of the network.
+
+The workflows under `.github/workflows/` make the same set on GitHub; the owner of the repository dispatches each.
+`release` (the workflow `release`) with the action `candidate` builds the kit and the set of a commit on a Windows
+runner and checks `SHA256SUMS` against the files; `draft` creates the draft release of a tag at the commit with the
+set and the notes file read at that commit; `publish` checks that the tag is an annotated tag whose SSH signature is
+good for a key of the repository variable `RELEASE_SIGNERS`, that it names the draft's commit and that the draft's
+assets match its `SHA256SUMS`, then publishes the draft. No workflow creates, signs or pushes a tag: the operator signs
+it (D-R6-1). `requirements-snapshot` (a dispatch with `release_tag`) attaches `ecosystem-requirements.json` to the
+draft and merges its line into `SHA256SUMS` (SYS-REQ-067). `release verify` (the workflow `release verify`) runs on
+the publication and by dispatch with a tag and checks the published release, reading only: the repository's
+`tools.release_sums` for the form of the tag's name, Git for the tag object and its commit, `gh` for the release
+record and the download of the assets, `sha256sum` for the set against `SHA256SUMS`.
+
+The order of a release: the candidate and its notes are reviewed; `draft`; `requirements-snapshot`; the signed tag is
+pushed; `publish`. The first versioned release, v0.1.0 (commit bb848d4, published on 2026-12-17, immutable), was
+assembled by hand in this order before the script and the workflows existed; its eleven assets are the nine files,
+`ecosystem-requirements.json` and `SHA256SUMS`.
 
 ## Licence
 
