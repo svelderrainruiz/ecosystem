@@ -13,7 +13,7 @@ that repository's history. The paths are the same as there: `installer/`, `tests
 [`docs/installer-spec/syrs.md`](docs/installer-spec/syrs.md) is the system requirements specification (SyRS) of the
 ecosystem as a whole: its members, the one CPython version (3.14.4) of its hosts and CI, this repository's releases, the
 stakeholder site, the local AI personas, the zero-overage goal and the adoption of DIAdem
-([`diadem-adoption.md`](docs/installer-spec/diadem-adoption.md)). It is a draft: 25 of its 84 rows are verified and 7
+([`diadem-adoption.md`](docs/installer-spec/diadem-adoption.md)). It is a draft: 25 of its 85 rows are verified and 7
 partly verified, with the evidence in [`syrs-evidence.md`](docs/installer-spec/syrs-evidence.md) (ecosystem#33, ecosystem-ops#106).
 `python tools/check-host-python.py` checks a host against SYS-REQ-006: it lists every Python interpreter it finds on
 Windows or Linux, and exits 1 if any of them is not CPython 3.14.4.
@@ -243,6 +243,26 @@ concentrator's installer runs per user without elevation, outside the SYSTEM con
 builds with an older host makensis (D-B1).
 The Windows build (`installer/BUILD-WINDOWS.md`, `tools/build-windows.ps1`) builds from this repository's own tree: it
 clones this public repository without credentials and builds the branch, tag or commit given by `-Ref` (ecosystem#36).
+
+## The package index
+
+From v1.0.0 on (SYS-REQ-085) the ecosystem publishes the VI Packages it builds as a package source for
+[lvpm](https://github.com/labview-package-manager/lvpm): one entry file per package under `packages/`, in the format of
+[labview-package-manager/package-index](https://github.com/labview-package-manager/package-index) (`name`, `github`,
+`[[version]]` with `version`, `url`, `sha256`, and the optional `labview` and `requires`). A project reads the index as
+`github:svelderrainruiz/ecosystem` under `[sources]` of its `lvpm.toml`. Two commands of the repository hold it:
+
+- `python -m tools.package_index check` checks every file of `packages/` against that grammar and exits 1 on a wrong key,
+  name, owner, version, url or digest; the entry is read, the release itself is not. `--assets <folder>` also compares
+  each digest with the release's downloaded file of the same name. CI runs it on the repository's `packages/` at each
+  pull request (through the test module below), and the release-verify workflow runs it on the `packages/` of the
+  released commit at each publication.
+- `python -m tools.package_index add --name <name> --version <version> --file <built package> --tag <tag>` lists one built
+  package: the digest is computed from the file, and the file is not moved. `--assets <folder>` compares the digest with
+  the release's downloaded file of the same name, `--labview <gate>` and `--requires <rule ...>` add the optional keys,
+  and `--dry-run` prints the entry as it would be written and writes nothing.
+
+The source is [`tools/package_index.py`](tools/package_index.py); its cases are in [`tests/test_package_index.py`](tests/test_package_index.py), which CI runs with the whole suite at each pull request, one case running the checker on this repository's own `packages/`.
 
 ## How a versioned release is made
 
