@@ -6,8 +6,9 @@
 # before the publication (D-R6-1). A draft release makes no tag; GitHub makes a tag at the publication only when no
 # tag of that name exists.
 # Dispatched with action = candidate (build the kit and the release set of a commit on a Windows runner and check
-# SHA256SUMS against the files; read-only) or draft (create the draft release of the tag named by the dispatch, at
-# the commit it names, with the set and the notes file read at that commit). The action publish is the next commit.
+# SHA256SUMS against the files; read-only), draft (create the draft release of the tag named by the dispatch, at
+# the commit it names, with the set and the notes file read at that commit) or publish (check the signed tag and
+# the draft, then publish the draft).
 # The package job runs on windows-2025: installer.exe is compiled by the makensis.exe of the pinned NSIS ZIP, which
 # runs on Windows only, and a kit built on ubuntu-24.04 would compile with the host's makensis 3.09, which
 # installer/build.py refuses for installer.exe (README, How a kit is built).
@@ -17,9 +18,9 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "candidate: build the kit and the release set of a commit and check them; draft: create the draft release at a commit"
+        description: "candidate: build the kit and the release set of a commit and check them; draft: create the draft release at a commit; publish: check the signed tag and the draft, then publish"
         type: choice
-        options: [candidate, draft]
+        options: [candidate, draft, publish]
         required: true
       commit:
         description: "The released commit (a full 40-character SHA on a branch or a tag of the repository). Empty: the head of the default branch."
@@ -27,7 +28,7 @@ on:
         required: false
         default: ""
       tag:
-        description: "The release tag (vX.Y.Z), required for draft: an empty tag ends the job before anything is written"
+        description: "The release tag (vX.Y.Z), required for draft and publish: an empty tag ends the job before anything is written"
         type: string
         required: false
         default: ""
@@ -154,13 +155,20 @@ jobs:
         run: |
           set -euo pipefail
           # the list shows drafts to this token; releases/tags/{tag} answers published releases only
-          # one line per release (tag, draft); awk matches the tag as a whole field, so no tag text enters a program
-          found=$(gh api "repos/$GH_REPO/releases" --paginate --jq '.[] | [.tag_name, .draft] | @tsv' | awk -F '\t' -v tag="$TAG" '$1 == tag { print ($2 == "true") ? "draft" : "published" }')
-          if [ -n "$found" ]; then
-            echo "::error::releases with the tag $TAG exist already ($(echo "$found" | tr '\n' ' ')); nothing was created"; exit 1
+          # the releases list as tab-separated lines (tag, draft); each tag is compared with the input tag as two
+          # strings by the shell ([ = ]), line by line; no tool reads the tag as a pattern
+          gh api "repos/$GH_REPO/releases" --paginate --jq '.[] | [.tag_name, .draft] | @tsv' > "$RUNNER_TEMP/releases.tsv"
+          states=()
+          while IFS=$'\t' read -r name draft; do
+            if [ "$name" = "$TAG" ]; then
+              if [ "$draft" = true ]; then states+=("a draft"); else states+=("a published release"); fi
+            fi
+          done < "$RUNNER_TEMP/releases.tsv"
+          if [ "${#states[@]}" -gt 0 ]; then
+            echo "::error::${#states[@]} release(s) with the tag $TAG exist already (${states[*]}); nothing was created"; exit 1
           fi
           gh release create "$TAG" --repo "$GH_REPO" --draft --target "$(cat "$RUNNER_TEMP/commit")" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP"/package/*
-      - name: Read the draft back (exactly one release carries the tag, a draft, its target the released commit, as many assets as the set has files)
+      - name: Read the draft back (one release, a draft, at the released commit, with the set's count of assets)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -169,19 +177,30 @@ jobs:
           set -euo pipefail
           commit=$(cat "$RUNNER_TEMP/commit")
           files=$(find "$RUNNER_TEMP/package" -type f | wc -l)
-          read -r draft target assets <<<"$(gh api "repos/$GH_REPO/releases" --paginate --jq '.[] | [.tag_name, .draft, .target_commitish, (.assets | length)] | @tsv' | awk -F '\t' -v tag="$TAG" '$1 == tag { print $2, $3, $4 }')"
-          n=$(echo "$draft" | wc -l)
+          # the releases list as tab-separated lines (tag, draft, target, number of assets); each tag is compared with
+          # the input tag as two strings by the shell ([ = ]), line by line, and the releases found are counted
+          gh api "repos/$GH_REPO/releases" --paginate --jq '.[] | [.tag_name, .draft, .target_commitish, (.assets | length)] | @tsv' > "$RUNNER_TEMP/releases.tsv"
+          n=0
+          draft=""
+          target=""
+          assets=""
+          while IFS=$'\t' read -r name d t a; do
+            if [ "$name" = "$TAG" ]; then n=$((n + 1)); draft=$d; target=$t; assets=$a; fi
+          done < "$RUNNER_TEMP/releases.tsv"
           if [ "$n" -ne 1 ] || [ "$draft" != true ] || [ "$target" != "$commit" ] || [ "$assets" != "$files" ]; then
             echo "::error::the draft $TAG reads back on $n releases as draft=$draft target=$target assets=$assets; expected one release, true, $commit, $files"; exit 1
           fi
           echo "draft $TAG: draft $draft, target $target, $assets assets"
-      - name: The draft's downloaded assets are the package of the run (every relative file name of the download equals one of the package and no other; then diff -r compares the bytes)
+      - name: The draft's downloaded assets are the package of the run (the same file names; diff -r for the bytes)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
+          if [ -e "$RUNNER_TEMP/draft" ]; then
+            echo "::error::the folder $RUNNER_TEMP/draft exists already: the download needs an empty folder"; exit 1
+          fi
           mkdir "$RUNNER_TEMP/draft"
           gh release download "$TAG" --repo "$GH_REPO" --dir "$RUNNER_TEMP/draft"
           (cd "$RUNNER_TEMP/package" && find . -type f | sort) > "$RUNNER_TEMP/package-names"
@@ -189,3 +208,100 @@ jobs:
           diff "$RUNNER_TEMP/package-names" "$RUNNER_TEMP/draft-names"
           echo "the download holds $(wc -l < "$RUNNER_TEMP/draft-names") files, each name a name of the package"
           diff -r "$RUNNER_TEMP/package" "$RUNNER_TEMP/draft"
+  publish:
+    name: check the tag and the draft
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # gh release download of the draft's assets and gh release edit --draft=false
+    steps:
+      - name: Check out the default branch with every tag (fetch-depth 0 and fetch-tags true; the credential of the checkout stays for the fetch)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: true # the checkout keeps its credential in the local git configuration, for the fetch of the tag below
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: Fetch the tag from origin (the one tag ref; a tag missing on GitHub ends the step with git's message)
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TAG" ]; then echo "::error::the input tag is empty: publish needs the signed tag"; exit 1; fi
+          # gh is on the PATH of the runner (the credential helper of the fetch and the API reads need it)
+          if ! command -v gh > /dev/null; then
+            echo "::error::gh is not on the PATH of the runner: the fetch's credential helper and the API reads need it"; exit 1
+          fi
+          # the tag ref exists on GitHub (the API answers 404 otherwise, which ends the step with the message here)
+          if ! gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha > /dev/null 2>&1; then
+            echo "::error::no tag $TAG on GitHub: the operator signs and pushes the signed tag before the publication"; exit 1
+          fi
+          # the checkout fetched every ref already (fetch-depth 0); this fetch of the one tag ref makes the tag's
+          # presence independent of that configuration; the credential is the one the checkout stored in the local
+          # git configuration (persist-credentials), which lives as long as the workspace of this job
+          # the leading + makes the fetch update a tag ref that exists locally with another value, so the local ref
+          # always equals GitHub's after this command
+          git fetch origin "+refs/tags/$TAG:refs/tags/$TAG"
+          git cat-file -e "$TAG" # exits 0: the tag is a ref of the checkout
+      - name: Check the tag (annotated, of the version form, SSH-signed for a key of RELEASE_SIGNERS, at the draft's commit)
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_SIGNERS: ${{ vars.RELEASE_SIGNERS }}
+          SSH_AUTH_SOCK: ""
+          GIT_TERMINAL_PROMPT: "0" # git reads no terminal
+        run: |
+          set -euo pipefail
+          # git cat-file exits 0 when the ref exists and a non-zero code otherwise, which the if reads
+          if ! git cat-file -e "$TAG" 2>/dev/null; then
+            echo "::error::the tag $TAG is not a ref of this checkout, which fetches every tag: the operator signs and pushes it before the publication"; exit 1
+          fi
+          python -m tools.release_sums --check-tag "$TAG" # reads the tag's name only (the form of a versioned release)
+          type=$(git cat-file -t "$TAG")
+          if [ "$type" != tag ]; then
+            echo "::error::$TAG names a $type (a lightweight tag or a branch names a commit), not an annotated tag: the operator signs and pushes the annotated tag"; exit 1
+          fi
+          if [ -z "$RELEASE_SIGNERS" ]; then
+            echo "::error::the repository variable RELEASE_SIGNERS is empty: the owner sets it to the public key line of the release signer; no signature can be checked without it"; exit 1
+          fi
+          # gpg.format=ssh makes git verify the tag's SSH signature with ssh-keygen against the allowed signers
+          # file written from RELEASE_SIGNERS (the repository variable, which no branch can change); the format,
+          # the program and the file are given by -c, so no gpg configuration is read; the runner holds no private
+          # key, no agent is read (SSH_AUTH_SOCK is empty above) and no terminal (GIT_TERMINAL_PROMPT is 0 above);
+          # ssh-keygen is the one program the check needs from the runner image, checked here
+          if ! command -v ssh-keygen > /dev/null; then
+            echo "::error::ssh-keygen is not on the PATH of the runner: git verifies an SSH signature with it"; exit 1
+          fi
+          printf '%s\n' "$RELEASE_SIGNERS" > "$RUNNER_TEMP/allowed_signers"
+          if ! git -c gpg.format=ssh -c gpg.ssh.program=ssh-keygen -c gpg.ssh.allowedSignersFile="$RUNNER_TEMP/allowed_signers" tag -v "$TAG" > "$RUNNER_TEMP/tag-v.txt" 2>&1; then
+            echo "::error::the signature of $TAG is not good for a key of the repository variable RELEASE_SIGNERS:"; cat "$RUNNER_TEMP/tag-v.txt"; exit 1
+          fi
+          if ! commit=$(git rev-parse --verify --end-of-options "$TAG^{commit}" 2>/dev/null); then
+            echo "::error::the commit of the tag $TAG cannot be read with git rev-parse"; exit 1
+          fi
+          # the tag object of the checkout is the tag ref on GitHub (read through the API), so a stale or partial
+          # checkout cannot pass this step
+          remote_object=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)
+          local_object=$(git rev-parse --verify --end-of-options "$TAG") # the tag object, as the API names it above
+          if [ "$local_object" != "$remote_object" ]; then
+            echo "::error::the tag object of $TAG in the checkout ($local_object) differs from the tag object on GitHub ($remote_object)"; exit 1
+          fi
+          # the releases list as tab-separated lines (tag, draft, target); each tag is compared with the input tag as
+          # two strings by the shell ([ = ]), line by line, and the releases found are counted
+          gh api "repos/$GH_REPO/releases" --paginate --jq '.[] | [.tag_name, .draft, .target_commitish] | @tsv' > "$RUNNER_TEMP/releases.tsv"
+          n=0
+          draft=""
+          target=""
+          while IFS=$'\t' read -r name d t; do
+            if [ "$name" = "$TAG" ]; then n=$((n + 1)); draft=$d; target=$t; fi
+          done < "$RUNNER_TEMP/releases.tsv"
+          if [ "$n" -ne 1 ] || [ "$draft" != true ] || [ "$target" != "$commit" ]; then
+            echo "::error::no one draft of $TAG at the tag's commit $commit ($n releases carry the tag; draft=$draft, target=$target)"; exit 1
+          fi
