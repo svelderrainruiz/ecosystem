@@ -1,31 +1,52 @@
 #!/usr/bin/env python3
-"""The parts of the release set of a versioned release at a commit (SYS-REQ-010 to 016), with the rule that refuses a bad part.
+"""Assemble the release set of a versioned release at a commit into one folder (SYS-REQ-010 to 016).
 
-The command that assembles the set from them (--ref, --kit and --out; the next commit of this series) calls these functions:
+  python -m tools.assemble_release --ref REF --kit DIR --out DIR [--checkout DIR] [--pinned DIR]
 
-  blob, tracked, sha256  the files of the commit as Git stores them (`git cat-file`, `git ls-tree`): bytes that no setting of
-                         the machine (core.autocrlf, filters) changes, read in chunks so a file of any size is handled; a link
-                         or a submodule under the prefix is refused by name
-  pins_at                installer/pins.json at the commit: nsis, cpython and the wheels, each naming an https url and a sha256
-                         of 64 hex digits, its size (when given) a positive integer (SYS-REQ-012, 014, 015)
-  pin_name, pin_names    the file name of a pin, the last path segment of its url (letters, digits, dot, dash and underscore;
-                         `..`, a separator, a file of the set or SHA256SUMS is refused); two pins naming one file are refused
-                         before the first byte is downloaded
-  fetch                  the pinned file, reused from --pinned or the work folder when its sha256 equals the pin, else downloaded
-                         over https with a size limit read during the download, compared with the length its server declares and
-                         with the pin's size, kept only when its sha256 equals the pin; a refused file is removed
-  verify_archive         verify.zip: the tracked files under verify/ at the commit, one entry per file, every field of each entry
-                         set here and each blob streamed from Git into its entry in chunks, so two assemblies of one commit
-                         write the same bytes on every platform (SYS-REQ-011)
+REF is a commit, a tag or a branch of the checkout; the script resolves it to a full commit and reads every
+tracked file from that commit with `git cat-file`, so the working tree's state does not reach the set. The
+folder --out receives the assets below and SHA256SUMS:
 
-Every refusal raises ReleaseError with one line that names the part and its rule.
+  installer.exe, VM-TEST.md, vm-state.ps1   the installer kit, copied from --kit: the folder that
+                                            tools/build-windows.ps1 built for REF, named by the first 12 digits
+                                            of REF, its vm-state.ps1 equal to the committed source and its VM-TEST.md equal to
+                                            the committed source plus the last line the builder appends (SYS-REQ-010)
+  verify.zip                                one archive whose files are the tracked files under verify/ at the
+                                            commit, byte-identical (SYS-REQ-011)
+  nsis-3.13.zip                             the pinned files of installer/pins.json at the commit, each
+  python-3.14.4-embed-amd64.zip             downloaded over https from its url and kept only when its sha256
+  nptdms-1.14.0-py3-none-any.whl            equals the pin and its size, when the pin gives one (SYS-REQ-012, 014, 015);
+  numpy-2.5.5-cp314-cp314-win_amd64.whl    a pin without an https url, or a file whose size differs from its
+                                            pin's (1 GiB at most without one), is refused; a pin whose file name is not
+                                            its own (or is a file of the set), and two pins naming one file, are
+                                            refused before the first byte is downloaded
+  build-windows.ps1                         tools/build-windows.ps1 at the commit, its raw bytes (SYS-REQ-013)
+  SHA256SUMS                                one line per other asset, the form sha256sum writes: the
+                                            digest, two spaces, the name and LF, the lines sorted by name
+                                            (SYS-REQ-016)
+
+A file that is in --pinned under the pinned name is reused when its sha256 equals the pin, so a second
+assembly downloads nothing. The snapshot ecosystem-requirements.json (SYS-REQ-067) is not part of the set: the
+workflow requirements-snapshot.yml attaches it to the draft release and merges its line into SHA256SUMS.
+verify.zip is written with a fixed time stamp, one mode and sorted entry order, so two assemblies of one commit
+produce the same bytes on every platform.
+
+Exit codes: 0 for a complete set, 1 for a refusal (one line on stderr), 2 for a usage error. --kit and --out
+are absolute paths without a link or a junction on their way; the kit is an existing folder of regular files
+only, and --out, when it exists, is a folder. --out must be empty: the set is built in a folder beside it and
+moved in only when it is complete, then every file is read back against SHA256SUMS and the folder's entry list,
+so a refused assembly leaves --out empty and overwrites nothing.
 """
+import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import ssl
+import stat
 import subprocess
+import sys
 import urllib.parse
 import urllib.request
 import zipfile
@@ -33,6 +54,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 KIT = ("installer.exe", "VM-TEST.md", "vm-state.ps1")
+KIT_SOURCES = {"VM-TEST.md": "installer/VM-TEST.md", "vm-state.ps1": "installer/guest/vm-state.ps1"}
 FIXED = (*KIT, "verify.zip", "build-windows.ps1")
 SUMS = "SHA256SUMS"
 HEX40 = re.compile(r"[0-9a-f]{40}")
@@ -79,6 +101,8 @@ def blob_chunks(checkout, commit, path):
         git.stdout.close()
         if git.wait():
             raise ReleaseError(f"{path} is not a tracked file of commit {commit[:12]} in {checkout}")
+
+
 
 
 def blob(checkout, commit, path):
@@ -211,3 +235,127 @@ def verify_archive(checkout, commit, out):
             with archive.open(info, "w") as entry:
                 for chunk in blob_chunks(checkout, commit, path):
                     entry.write(chunk)
+def link_info(info):
+    """Return whether INFO, the entry os.lstat read (the entry itself, never its target), is a symbolic link, a junction or any other reparse point."""
+    attributes = getattr(info, "st_file_attributes", 0)
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_reparse_tag", 0)) or bool(attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+
+
+def plain(path, what, must_exist=False):
+    """Refuse a relative PATH, a link or a junction on its way (PATH itself and every parent), or a PATH that exists and is not a folder (or, with MUST_EXIST, is missing); the files of the set are read where they are, not through another place."""
+    if not path.is_absolute():
+        raise ReleaseError(f"--{what} {path} must be an absolute path")
+    for part in (path, *path.parents):
+        try:
+            info = os.lstat(part)
+        except FileNotFoundError:
+            if must_exist:
+                raise ReleaseError(f"--{what} {path} is not a folder") from None
+            continue  # a missing part is no link; --out and its parents may not exist yet
+        if link_info(info):
+            raise ReleaseError(f"{part} on the way to the {what} folder is a link or a junction; the set is not assembled")
+        if not stat.S_ISDIR(info.st_mode):
+            raise ReleaseError(f"--{what} {path} is not a folder")
+
+
+def check_kit(checkout, commit, kit):
+    """Refuse a kit that is not the one tools/build-windows.ps1 built for COMMIT.
+
+    installer/guest/vmkit.py names the kit folder by the first 12 digits of the commit and copies the commit's two
+    text sources into it, VM-TEST.md ending with the line `built from: <commit>`; installer.exe is the builder's output,
+    which a second build of one commit reproduces byte for byte, so it is checked as a Windows executable only.
+    """
+    plain(kit, "kit", must_exist=True)
+    if kit.name != commit[:12]:
+        raise ReleaseError(f"the kit folder {kit.name} is not named by the first 12 digits of commit {commit[:12]}, as tools/build-windows.ps1 names it")
+
+    def held(name):
+        try:
+            return stat.S_ISREG(os.lstat(kit / name).st_mode) and (kit / name).stat().st_size > 0
+        except OSError:
+            return False
+    missing = [name for name in KIT if not held(name)]
+    if missing:
+        raise ReleaseError(f"the kit {kit} lacks {', '.join(missing)} or holds it as a link (build it first: tools/build-windows.ps1 -Ref {commit})")
+    # The builder copies the files of its checkout, whose line ends Git sets per machine (CRLF where core.autocrlf is true).
+    sources = {name: blob(checkout, commit, path).replace(b"\r\n", b"\n") for name, path in KIT_SOURCES.items()}
+    sources["VM-TEST.md"] += f"built from: {commit}\n".encode("ascii")
+    for name, content in sources.items():
+        if (kit / name).read_bytes().replace(b"\r\n", b"\n") != content:
+            raise ReleaseError(f"the kit {kit} holds a {name} that is not the one installer/guest/vmkit.py builds for commit {commit[:12]}")
+    if (kit / "installer.exe").read_bytes()[:2] != b"MZ":
+        raise ReleaseError(f"the kit {kit} holds an installer.exe that is not a Windows executable")
+
+
+def assemble(ref, kit, out, checkout=ROOT, pinned=None):
+    """Write the release set of REF into OUT; return the commit and the names of the assets."""
+    commit = resolve(checkout, ref)
+    check_kit(checkout, commit, kit)
+    plain(out, "out")
+    out.mkdir(parents=True, exist_ok=True)
+    held = sorted(p.name for p in out.iterdir())
+    if held:
+        raise ReleaseError(f"--out {out} is not empty ({len(held)} entries: {', '.join(held[:8])}{'; and ' + str(len(held) - 8) + ' more' if len(held) > 8 else ''}); choose an empty folder: no file is overwritten")
+    work = out.parent / f"{out.name}.partial"
+    if work.exists():
+        raise ReleaseError(f"{work} is left by an assembly that did not end; remove it and run again")
+    work.mkdir()
+    try:
+        pins = pins_at(checkout, commit)
+        pin_names(pins)
+        names = list(FIXED)
+        for name in KIT:
+            (work / name).write_bytes((kit / name).read_bytes())
+        verify_archive(checkout, commit, work / "verify.zip")
+        (work / "build-windows.ps1").write_bytes(blob(checkout, commit, "tools/build-windows.ps1"))
+        for pin in pins:
+            names.append(fetch(pin, work, pinned))
+        lines = "".join(f"{sha256(work / name)}  {name}\n" for name in sorted(names))
+        (work / SUMS).write_bytes(lines.encode("ascii"))
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+    for name in sorted(names + [SUMS]):
+        try:
+            (work / name).replace(out / name)
+        except OSError as error:
+            for moved in names + [SUMS]:
+                (out / moved).unlink(missing_ok=True)
+            shutil.rmtree(work, ignore_errors=True)
+            raise ReleaseError(f"the file {name} could not be moved into {out} ({error}); the files moved before it are removed again and the set is not assembled") from None
+    expected = sorted(names + [SUMS])
+    absent = [name for name in expected if not (out / name).is_file() or not (out / name).stat().st_size]
+    if absent:
+        raise ReleaseError(f"{len(absent)} of the {len(names) + 1} files of the set are missing or empty in {out}: {', '.join(absent)}")
+    lines = dict(reversed(line.split("  ", 1)) for line in (out / SUMS).read_text(encoding="ascii").splitlines())
+    wrong = [name for name in names if sha256(out / name) != lines.get(name)]
+    extra = sorted({entry.name for entry in out.iterdir()} - set(expected))
+    if wrong or extra:
+        for name in expected:
+            (out / name).unlink(missing_ok=True)
+        raise ReleaseError(f"the files read back from {out} differ from SHA256SUMS ({', '.join(wrong) or 'none'}) or are not part of the set ({', '.join(extra) or 'none'}); the files are removed and the set is not assembled")
+    work.rmdir()
+    return commit, sorted(names)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="tools.assemble_release", description=__doc__.splitlines()[0])
+    parser.add_argument("--ref", required=True, help="the commit, tag or branch of the released tree")
+    parser.add_argument("--kit", type=Path, required=True, help="the folder holding installer.exe, VM-TEST.md and vm-state.ps1")
+    parser.add_argument("--out", type=Path, required=True, help="the folder that receives the assets and SHA256SUMS")
+    parser.add_argument("--checkout", type=Path, default=ROOT, help="the Git checkout the commit is read from (default: this repository)")
+    parser.add_argument("--pinned", type=Path, help="a folder holding downloaded pinned files, reused when their sha256 matches")
+    args = parser.parse_args(argv)
+    try:
+        commit, names = assemble(args.ref, args.kit, args.out, args.checkout, args.pinned)
+    except (ReleaseError, OSError) as error:
+        print(f"release set refused: {' '.join(str(error).split())}", file=sys.stderr)
+        return 1
+    for name in names:
+        print(f"{name}  {(args.out / name).stat().st_size} bytes")
+    print(f"{args.out / SUMS}  {len(names)} lines; the release set of {commit} is in {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
