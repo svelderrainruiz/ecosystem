@@ -1,0 +1,93 @@
+# PUB-REQ-008: checks a published versioned release of this repository with Git and GNU core utilities (read-only).
+# Runs on the publication of a release and by dispatch with a tag. It checks that the release is published (not a
+# draft) and immutable; that the tag is an annotated tag whose commit is the release's target; that the release
+# holds no file but SHA256SUMS and the files it names; that every line of SHA256SUMS is the SHA-256 of its file; and
+# that the target commit carries tools/assemble_release.py, the script whose set a release carries. It runs no code
+# of the repository and writes nothing. The snapshot's own line is also checked by the workflow
+# requirements-snapshot, whose verify job runs on the same publication.
+name: release verify
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag (vX.Y.Z) of a published release"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-verify-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: verify the published release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the release's commit with every tag (fetch-depth 0 and fetch-tags true; the credential of the checkout stays for the fetch of the tag)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.target_commitish || inputs.tag }} # the release's target by publication, the tag (which names the commit) by dispatch
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: true # the checkout keeps its credential in the local git configuration, for the fetch of the tag below
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: The release is published and immutable, its tag names a versioned release and an annotated tag whose commit is the release's target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          # the tag ref of GitHub in the checkout (the leading + updates a local ref of another value), so the reads
+          # below name the tag object of GitHub; the credential is the one the checkout stored (persist-credentials)
+          git fetch origin "+refs/tags/$TAG:refs/tags/$TAG"
+          # the checkout is at the release's commit, so this command is the code of the release
+          python -m tools.release_sums --check-tag "$TAG"
+          # releases/tags/{tag} answers a published release only; a draft or a missing tag answers 404, so the read is empty and the check below ends the step
+          read -r draft immutable target assets <<<"$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '[.draft, .immutable, .target_commitish, (.assets | length)] | @tsv')"
+          if [ "$draft" != false ] || [ "$immutable" != true ]; then
+            echo "::error::release $TAG reads as draft=$draft immutable=$immutable; expected a published immutable release"; exit 1
+          fi
+          if [ "$(git cat-file -t "$TAG" 2>/dev/null)" != tag ]; then
+            echo "::error::$TAG is not an annotated tag of this checkout, which fetches every tag"; exit 1
+          fi
+          commit=$(git rev-parse --verify --end-of-options "$TAG^{commit}")
+          if [ "$commit" != "$target" ]; then
+            echo "::error::the tag $TAG names commit $commit and the release targets $target"; exit 1
+          fi
+          # the script of the release set at the target commit: a commit's hash names its whole tree, so the blob
+          # id read here is the content of the script at that commit (nothing is compared: the release carries no
+          # copy of the script; its files are the ones SHA256SUMS names)
+          if ! script_blob=$(git rev-parse --verify --end-of-options "$commit:tools/assemble_release.py" 2>/dev/null); then
+            echo "::error::the target commit $commit carries no tools/assemble_release.py: a release assembled before the script (v0.1.0 was assembled by hand) cannot pass this check"; exit 1
+          fi
+          echo "release $TAG: published, immutable, $assets assets, target $commit, assemble_release.py $script_blob"
+      - name: The assets, no file but SHA256SUMS and the files it names, every line checked (sha256sum --check --strict refuses a malformed line)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/release"
+          gh release download "$TAG" --repo "$GH_REPO" --dir "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          lines=$(wc -l < SHA256SUMS)
+          # every file of the folder but SHA256SUMS itself; a release asset's name has no path separator, so the
+          # download has no subfolder, and a file of another name is counted here
+          files=$(find . -type f ! -path ./SHA256SUMS | wc -l)
+          if [ "$files" -ne "$lines" ]; then
+            echo "::error::the release holds $files files other than SHA256SUMS for $lines lines of SHA256SUMS"; exit 1
+          fi
+          sha256sum --check --strict SHA256SUMS
