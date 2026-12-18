@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -549,6 +550,20 @@ def guest_record(**changes):
     return data
 
 
+def slow_record(**changes):
+    """A record of the slow-start job: step FK-2.8 executed and seen with the expected result, and no other step."""
+    data = {"schema": guest.SCHEMA, "sourceCommit": COMMIT, "procedureSha256": PROCEDURE, "kitSha256": EXE_SHA,
+            "environment": dict(GUEST_ENV),
+            "steps": {"FK-2.8": {"executed": True, "seen": [
+                seen("the exit code of the kit in the forced run", "0", "0"),
+                seen("labview.probe.retry after the forced run", "retried", "retried"),
+                seen("LabVIEWCLI.ini after the forced run: back from the kept bytes (its SHA-256 is the one kept)", "back", "back"),
+                seen("labview.probe.retry after the control run", "not-needed", "not-needed")], "elapsedMs": 61000}}}
+    for key, value in changes.items():
+        data[key] = value(data[key]) if callable(value) else value
+    return data
+
+
 def write_json(data, path):
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
     return path
@@ -579,10 +594,23 @@ class GuestJob(FormRoot):
         self.assertEqual(self.run_main("build", "--host", str(self.host), "--kit", str(self.kit), "--out", str(out))[0], 0)
         self.assertEqual(sorted(p.name for p in out.iterdir()), sorted((job.EXE, job.SUMS, *guest.JOB_FILES, guest.EXPECTED)))
         self.assertEqual(json.loads((out / guest.EXPECTED).read_text(encoding="utf-8")),
-                         {"sourceCommit": COMMIT, "procedureSha256": PROCEDURE, "kitSha256": EXE_SHA})
+                         {"sourceCommit": COMMIT, "procedureSha256": PROCEDURE, "kitSha256": EXE_SHA, "job": "install"})
         self.assertEqual(hashlib.sha256((out / job.EXE).read_bytes()).hexdigest(), EXE_SHA)
         for name in guest.JOB_FILES:
             self.assertEqual((out / name).read_bytes(), (ROOT / "tools" / "partner_guest_job" / name).read_bytes())
+
+    def test_build_of_the_slow_start_job_copies_its_starter_as_job_cmd_and_names_the_job_in_expected_json(self):
+        out = self.tmp / "slow"
+        self.assertEqual(self.run_main("build", "--host", str(self.host), "--kit", str(self.kit), "--out", str(out), "--job", "slow-start")[0], 0)
+        self.assertEqual((out / "job.cmd").read_bytes(), (ROOT / "tools" / "partner_guest_job" / "slow-start.cmd").read_bytes())
+        self.assertIn('-File "%~dp0guest.ps1" -Job slow-start', ns.normal((out / "job.cmd").read_bytes()).decode("utf-8"))
+        self.assertEqual(json.loads((out / guest.EXPECTED).read_text(encoding="utf-8"))["job"], "slow-start")
+        other = self.tmp / "other"
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.run_main("build", "--host", str(self.host), "--kit", str(self.kit), "--out", str(other), "--job", "teardown")
+        self.assertFalse(other.exists())
+        self.assertEqual(self.run_main("build", "--host", str(self.host), "--kit", str(self.kit), "--out", str(other))[0], 0)
+        self.assertEqual((other / "job.cmd").read_bytes(), (ROOT / "tools" / "partner_guest_job" / "job.cmd").read_bytes())
 
     def test_build_refuses_a_kit_that_is_not_the_one_the_host_record_names_and_writes_nothing(self):
         out = self.tmp / "job"
@@ -621,6 +649,22 @@ class GuestJob(FormRoot):
         self.assertEqual(self.run_main("merge", "--host", str(self.host), "--guest", str(back), "--out", str(out))[0], 0)
         self.assertEqual(json.loads(out.read_text(encoding="utf-8")), merged)
 
+    def test_merge_takes_the_steps_of_the_slow_start_job_and_leaves_the_install_steps_of_the_host(self):
+        back = self.tmp / "slow-back"
+        back.mkdir()
+        write_json(slow_record(), back / guest.RECORD)
+        merged = guest.merge(self.host, back, self.tmp / "merged.json")
+        ns.check_record(merged, "merged", IDS)
+        self.assertEqual((self.status(merged, "FK-2.8"), merged["steps"]["FK-2.8"]["seen"]), ("OBSERVED", slow_record()["steps"]["FK-2.8"]["seen"]))
+        self.assertEqual((merged["environment"], merged["notice"], merged["sourceCommit"]), (GUEST_ENV, guest.NOTICE, COMMIT))
+        for step_id in ("FK-2.2", "FK-2.3", "FK-2.4", "FK-2.7"):
+            self.assertEqual(merged["steps"][step_id], host_of_guest()["steps"][step_id])
+            self.assertEqual(self.status(merged, step_id), "NOT RUN")
+        seen_once = seen("labview.probe.retry after the forced run", "retried", "not-needed", False)
+        write_json(slow_record(steps=lambda steps: {"FK-2.8": dict(steps["FK-2.8"], seen=[seen_once])}), back / guest.RECORD)
+        merged = guest.merge(self.host, back, self.tmp / "merged.json")
+        self.assertEqual((self.status(merged, "FK-2.8"), self.status(merged, "FK-2.2")), ("DEVIATES", "NOT RUN"))
+
     def test_a_seen_check_that_differs_or_a_run_that_blocked_is_never_observed(self):
         back = self.tmp / "back"
         back.mkdir()
@@ -656,6 +700,8 @@ class GuestJob(FormRoot):
             "kitSha256": guest_record(kitSha256="0" * 64),
             "schema": guest_record(schema="ecosystem/partner-observed-record@1"),
             "steps are not exactly": guest_record(steps=lambda steps: dict(steps, **{"FK-2.7": steps.pop("FK-2.8")})),
+            "steps of one job (FK-2.2, FK-2.3, FK-2.4, FK-2.8; FK-2.8)": slow_record(
+                steps=lambda steps: dict(steps, **{"FK-2.2": guest_record()["steps"]["FK-2.2"]})),
             "a personal folder": guest_record(steps=lambda steps: dict(steps, **{
                 "FK-2.3": {"executed": True, "seen": [seen("vipm.state", "pro", "C:\\Users\\someone\\vipm", False)]}})),
             "known capabilities": guest_record(environment={"telepathy": True}),
@@ -676,25 +722,118 @@ class GuestJob(FormRoot):
 
     def test_the_job_changes_no_execution_policy_and_starts_nothing_but_the_kit(self):
         folder = ROOT / "tools" / "partner_guest_job"
-        cmd = ns.normal((folder / "job.cmd").read_bytes()).decode("utf-8")
-        script = ns.normal((folder / "guest.ps1").read_bytes()).decode("utf-8")
-        for text in (cmd, script):
+        starters = [ns.normal((folder / name).read_bytes()).decode("utf-8") for name in ("job.cmd", "slow-start.cmd")]
+        scripts = [ns.normal((folder / name).read_bytes()).decode("utf-8") for name in ("guest.ps1", "cli-ini.ps1")]
+        for text in starters + scripts:
             lower = text.lower()
             self.assertIsNone(re.search(r"executionpolicy\s+(bypass|unrestricted)", lower))
             for word in ("set-executionpolicy", "stop-process", "taskkill", "invoke-expression", "scriptblock", "remove-item"):
                 self.assertNotIn(word, lower)
-        self.assertIn('-File "%~dp0guest.ps1"', cmd)
+        for cmd in starters:
+            self.assertIn('-File "%~dp0guest.ps1"', cmd)
+        for cmd in starters:
+            self.assertIn('set "PSModulePath="', cmd)
+        self.assertIn('-File "%~dp0guest.ps1" -Job slow-start', starters[1])
+        script, library = scripts
         self.assertIn("Get-Process -Name 'LabVIEW', 'vipm', 'ecosystem-filing-setup'", script)
         starts = [line for line in script.split("\n") if "Start-Process" in line]
-        self.assertEqual(len(starts), 2)
-        self.assertTrue(all(line.count("-FilePath $kit ") == 1 and " -ArgumentList '/S' " in line for line in starts))
+        self.assertEqual(len(starts), 1)
+        self.assertIn("try { return (Start-Process -FilePath $kit -ArgumentList '/S' -PassThru -Wait).ExitCode } catch { return 'not run' }", starts[0])
+        self.assertEqual([line.strip() for line in script.split("\n") if line.strip().endswith("= Run-Kit")],
+                         ["$forced = Run-Kit", "$control = Run-Kit", "$first = Run-Kit", "$second = Run-Kit"])
+        self.assertNotIn("start-process", library.lower())
         powershell = shutil.which("powershell.exe")
         if sys.platform == "win32" and powershell:
-            parse = ("$t = $null; $e = $null; [System.Management.Automation.Language.Parser]::ParseFile('{}', [ref]$t, [ref]$e) | Out-Null; "
-                     "if ($e.Count -gt 0) { $e | ForEach-Object { $_.Message }; exit 1 } else { 'parsed' }")
-            proc = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", parse.replace("{}", str(folder / "guest.ps1"), 1)],
-                                  capture_output=True, text=True)
-            self.assertEqual((proc.returncode, proc.stdout.strip()), (0, "parsed"), proc.stderr.strip()[:300])
+            for name in ("guest.ps1", "cli-ini.ps1"):
+                parse = ("$t = $null; $e = $null; [System.Management.Automation.Language.Parser]::ParseFile('{}', [ref]$t, [ref]$e) | Out-Null; "
+                         "if ($e.Count -gt 0) { $e | ForEach-Object { $_.Message }; exit 1 } else { 'parsed' }")
+                proc = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", parse.replace("{}", str(folder / name), 1)],
+                                      capture_output=True, text=True)
+                self.assertEqual((proc.returncode, proc.stdout.strip()), (0, "parsed"), proc.stderr.strip()[:300])
+
+    def test_the_ini_patch_sets_the_wait_in_every_labviewcli_section_and_keeps_every_other_byte(self):
+        powershell = shutil.which("powershell.exe")
+        if sys.platform != "win32" or not powershell:
+            self.skipTest("the patch runs in Windows PowerShell 5.1")
+        library = ROOT / "tools" / "partner_guest_job" / "cli-ini.ps1"
+        key = b"AfterLaunchOpenAppReferenceTimeoutInSecond"
+        crlf = b"[LabVIEW]\r\nName=\xe9\r\n[LabVIEWCLI]\r\n; a comment = 1\r\n" + key + b" = 60\r\nother=\xe9\r\n[labviewcli]\r\nLastKey=1\r\n[/]\r\n"
+        utf8 = b"\xef\xbb\xbf[LabVIEWCLI]\n; only a comment\n"
+        utf16 = ("[LabVIEWCLI]\r\n" + key.decode("ascii") + "=60\r\n").encode("utf-16")
+        cases = {
+            "crlf, one key replaced and one inserted": (
+                crlf,
+                b"[LabVIEW]\r\nName=\xe9\r\n[LabVIEWCLI]\r\n; a comment = 1\r\n" + key + b" = 2\r\nother=\xe9\r\n[labviewcli]\r\nLastKey=1\r\n" + key + b"=2\r\n[/]\r\n",
+                2),
+            "utf-8 with a byte order mark, the key after the header": (
+                utf8, b"\xef\xbb\xbf[LabVIEWCLI]\n" + key + b"=2\n; only a comment\n", 1),
+            "utf-16, the line ending kept": (utf16, ("[LabVIEWCLI]\r\n" + key.decode("ascii") + "=2\r\n").encode("utf-16"), 1),
+            "no [LabVIEWCLI] section": (b"[LabVIEW]\r\n" + key + b"=60\r\n", None, 0),
+            "crlf, the last line of the file has no line ending": (
+                b"[LabVIEWCLI]\r\nLast=1", b"[LabVIEWCLI]\r\nLast=1\r\n" + key + b"=2", 1),
+            "lf, the last line of the file has no line ending": (
+                b"[LabVIEWCLI]\nLast=1", b"[LabVIEWCLI]\nLast=1\n" + key + b"=2", 1),
+            "crlf, only the header, without a line ending": (b"[LabVIEWCLI]\r\n", b"[LabVIEWCLI]\r\n" + key + b"=2\r\n", 1),
+            "mixed endings: the new line takes the ending of the line behind it": (
+                b"[LabVIEWCLI]\r\nLast=1\n[Other]\r\n", b"[LabVIEWCLI]\r\nLast=1\n" + key + b"=2\n[Other]\r\n", 1),
+            "mixed endings, the last line has no line ending and the line above it ends with LF": (
+                b"[LabVIEWCLI]\r\nA=1\nLast=1", b"[LabVIEWCLI]\r\nA=1\nLast=1\n" + key + b"=2", 1),
+            "mixed endings, the last line has no line ending and the line above it ends with CRLF": (
+                b"[LabVIEWCLI]\nA=1\r\nLast=1", b"[LabVIEWCLI]\nA=1\r\nLast=1\r\n" + key + b"=2", 1),
+            "the only line of the file is the header, without a line ending": (b"[LabVIEWCLI]", b"[LabVIEWCLI]\n" + key + b"=2", 1),
+            "utf-8 without a byte order mark, a non-ascii byte kept and the key inserted": (
+                b"[LabVIEWCLI]\nName=\xc3\xa9\n", b"[LabVIEWCLI]\nName=\xc3\xa9\n" + key + b"=2\n", 1),
+            "utf-8 without a byte order mark, a non-ascii byte kept and the key replaced": (
+                b"[LabVIEWCLI]\nName=\xc3\xa9\n" + key + b"=60\n", b"[LabVIEWCLI]\nName=\xc3\xa9\n" + key + b"=2\n", 1),
+        }
+        command = (". '{}'; $r = Set-CliWait ([IO.File]::ReadAllBytes('{}')) '2'; "
+                   "if ($null -eq $r) { 'none' } else { [IO.File]::WriteAllBytes('{}', $r.Bytes); $r.Changed }")
+        for name, (source, expected, changed) in cases.items():
+            with self.subTest(name):
+                src, dst = self.tmp / "in.ini", self.tmp / "out.ini"
+                src.write_bytes(source)
+                dst.unlink(missing_ok=True)
+                command_here = command.replace("{}", str(library), 1).replace("{}", str(src), 1).replace("{}", str(dst), 1)
+                proc = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", command_here], capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, proc.stderr.strip()[:300])
+                if expected is None:
+                    self.assertEqual((proc.stdout.strip(), dst.exists()), ("none", False))
+                else:
+                    self.assertEqual((proc.stdout.strip(), dst.read_bytes()), (str(changed), expected))
+
+    def test_the_slow_start_job_without_the_kit_runs_nothing_and_says_so(self):
+        if sys.platform != "win32":
+            self.skipTest("the job runs in Windows PowerShell 5.1 on Windows")
+        # With its kit verified but no LabVIEW CLI on the machine, the job changes nothing and says why. (On a machine that
+        # has the CLI the job would run the kit, so the case is not made there.)
+        cli = [os.path.join(root, "National Instruments", "Shared", "LabVIEW CLI", "LabVIEWCLI.exe")
+               for root in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")) if root]
+        if not any(os.path.isfile(path) for path in cli):
+            whole = self.tmp / "slow-whole"
+            self.assertEqual(self.run_main("build", "--host", str(self.host), "--kit", str(self.kit), "--out", str(whole), "--job", "slow-start")[0], 0)
+            proc = subprocess.run([os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", str(whole / "job.cmd")], capture_output=True, text=True, cwd=str(whole))
+            self.assertEqual(proc.returncode, 0, (proc.stdout + proc.stderr).strip()[:300])
+            record = json.loads((whole / guest.RECORD).read_text(encoding="utf-8"))
+            self.assertEqual(record["steps"], {"FK-2.8": {"executed": False, "reason": "the LabVIEW CLI the kit uses, or the LabVIEWCLI.ini beside it, was not found in the guest; nothing ran"}})
+        out = self.tmp / "slow"
+        self.assertEqual(self.run_main("build", "--host", str(self.host), "--kit", str(self.kit), "--out", str(out), "--job", "slow-start")[0], 0)
+        (out / job.SUMS).unlink()
+        starter = [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", str(out / "job.cmd")]
+        proc = subprocess.run(starter, capture_output=True, text=True, cwd=str(out))
+        self.assertEqual(proc.returncode, 0, (proc.stdout + proc.stderr).strip()[:300])
+        self.assertTrue((out / guest.POLICY).is_file())
+        record = json.loads((out / guest.RECORD).read_text(encoding="utf-8"))
+        self.assertEqual(set(record["steps"]), {"FK-2.8"})
+        self.assertEqual(record["steps"]["FK-2.8"],
+                         {"executed": False, "reason": "the kit in the guest is not the one the host job built (its file, its SHA256SUMS line or expected.json differs); nothing ran"})
+        # The starter of the install job in the folder of the slow-start job: the job expected.json names rules, nothing runs.
+        shutil.copyfile(ROOT / "tools" / "partner_guest_job" / "job.cmd", out / "job.cmd")
+        proc = subprocess.run(starter, capture_output=True, text=True, cwd=str(out))
+        self.assertEqual(proc.returncode, 0, (proc.stdout + proc.stderr).strip()[:300])
+        record = json.loads((out / guest.RECORD).read_text(encoding="utf-8"))
+        self.assertEqual(set(record["steps"]), set(guest.GUEST_STEPS))
+        self.assertEqual({entry["reason"] for entry in record["steps"].values()},
+                         {"the folder was built for the slow-start job but this starter runs the install job; nothing ran"})
 
     def test_the_job_covers_exactly_the_steps_the_host_job_leaves_to_it(self):
         self.assertEqual(set(guest.GUEST_STEPS), {"FK-2.2", "FK-2.3", "FK-2.4", "FK-2.8"})
