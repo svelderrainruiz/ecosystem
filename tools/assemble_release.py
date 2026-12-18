@@ -248,10 +248,10 @@ def plain(path, what, must_exist=False):
     for part in (path, *path.parents):
         try:
             info = os.lstat(part)
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             if must_exist:
                 raise ReleaseError(f"--{what} {path} is not a folder") from None
-            continue  # a missing part is no link; --out and its parents may not exist yet
+            continue  # a missing part, or a part below a file (Linux answers ENOTDIR where Windows answers "not found"), is no link; --out and its parents may not exist yet
         if link_info(info):
             raise ReleaseError(f"{part} on the way to the {what} folder is a link or a junction; the set is not assembled")
         if not stat.S_ISDIR(info.st_mode):
