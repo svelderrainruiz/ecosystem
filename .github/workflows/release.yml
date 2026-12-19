@@ -108,6 +108,10 @@ jobs:
 
   draft:
     name: create the draft release
+    # the draft downloads the artifact that the package job uploads in the same run (download-artifact
+    # below), so it waits for that job: without it, run 50436148913 (first attempt, 2026-12-19) ended with
+    # "Artifact not found for name: package": the two jobs ran in parallel on two runners and the download came before the upload
+    needs: package
     if: github.event_name == 'workflow_dispatch' && inputs.action == 'draft'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
