@@ -1,0 +1,8 @@
+name = "ni_icon_editor"
+github = "svelderrainruiz/ecosystem"
+
+[[version]]
+version = "27.1.0.4"
+url = "https://github.com/svelderrainruiz/ecosystem/releases/download/v1.2.0/ni_icon_editor-27.1.0.4.vip"
+sha256 = "e6e844a6a5afcda4619dda3506c1191487b796bea1068ce2a47e8be20392f6c8"
+labview = ">=20.0"
