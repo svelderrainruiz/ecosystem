@@ -302,7 +302,7 @@ class EntryFiles(unittest.TestCase):
             path, created, _ = add(folder, "a", "1.0.0", package, "v1.0.0", assets=assets)
             self.assertTrue(created)
             self.assertEqual(check_folder(folder, assets), [])
-            self.assertEqual([p.name for p in folder.iterdir()], [".lock", "a.toml"])
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), [".lock", "a.toml"])  # the order of a folder listing is the file system's
 
     @unittest.skipUnless(os.name == "nt", "the share check reads the drive type of Windows")
     def test_s_network_share_refused(self):
