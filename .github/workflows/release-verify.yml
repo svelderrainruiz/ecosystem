@@ -2,8 +2,10 @@
 # Runs on the publication of a release and by dispatch with a tag. It checks that the release is published (not a
 # draft) and immutable; that the tag is an annotated tag whose commit is the release's target; that the release
 # holds no file but SHA256SUMS and the files it names; that every line of SHA256SUMS is the SHA-256 of its file; and
-# that the target commit carries tools/assemble_release.py, the script whose set a release carries. It runs no code
-# of the repository and writes nothing. The snapshot's own line is also checked by the workflow
+# that the target commit carries tools/assemble_release.py, the script whose set a release carries; and, from the
+# commit that carries it, that the package index of the release's commit passes tools/package_index.py (SYS-REQ-085),
+# read from the commit into a temporary folder. It runs no code of the branch and writes nothing to the repository.
+# The snapshot's own line is also checked by the workflow
 # requirements-snapshot, whose verify job runs on the same publication.
 name: release verify
 
@@ -43,6 +45,7 @@ jobs:
         with:
           python-version-file: .python-version
       - name: The release is published and immutable, its tag names a versioned release and an annotated tag whose commit is the release's target
+        id: release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -73,6 +76,28 @@ jobs:
             echo "::error::the target commit $commit carries no tools/assemble_release.py: a release assembled before the script (v0.1.0 was assembled by hand) cannot pass this check"; exit 1
           fi
           echo "release $TAG: published, immutable, $assets assets, target $commit, assemble_release.py $script_blob"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - name: The package index of the release's commit passes its checker (SYS-REQ-085; a commit without the checker is a v0 release)
+        env:
+          COMMIT: ${{ steps.release.outputs.commit }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "$COMMIT:tools/package_index.py" 2>/dev/null; then
+            echo "tools/package_index.py is not at commit $COMMIT: this release has no package index to check"; exit 0
+          fi
+          if ! git cat-file -e "$COMMIT:packages" 2>/dev/null; then
+            echo "::error::commit $COMMIT carries the checker and no packages/ folder"; exit 1
+          fi
+          # the checker and the packages of the release's commit, read from the commit itself (the checkout may be at a
+          # branch tip); the checker takes no lock and writes nothing; the folder is removed when the step ends
+          trap 'rm -rf -- "$RUNNER_TEMP/index"' EXIT
+          mkdir "$RUNNER_TEMP/index"
+          # a failed archive or extraction ends the step (set -o pipefail), and the two extracted paths are asserted
+          git archive "$COMMIT" tools packages | tar -x -C "$RUNNER_TEMP/index"
+          cd "$RUNNER_TEMP/index"
+          test -f tools/package_index.py && test -d packages
+          # python -m reads the module from the current folder, so the checker is the one extracted from the commit
+          python -m tools.package_index check
       - name: The assets, no file but SHA256SUMS and the files it names, every line checked (sha256sum --check --strict refuses a malformed line)
         env:
           GH_TOKEN: ${{ github.token }}

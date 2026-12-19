@@ -3,3 +3,5 @@ __pycache__/
 installer/guest/payload/
 kit-concentrator/
 tests/approvals/*.received.json
+packages/.lock
+packages/*.pending
