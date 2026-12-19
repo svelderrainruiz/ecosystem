@@ -536,6 +536,15 @@ def written_line(path, created, name, version, tag, assets):
             f"the release {tag} was not read by this command, so whether it holds the file is unchecked; {compared}")
 
 
+def check_line(count, assets):
+    """The line `check` prints when no entry file is refused: how many entry files passed and whether their
+    digests were compared with the release's downloaded files. One file passes; zero files or many pass."""
+    noun = "entry file" if count == 1 else "entry files"
+    verb = "passes" if count == 1 else "pass"
+    compared = "; digests compared with the assets" if assets else "; digests not compared (no --assets)"
+    return f"packages/: {count} {noun} {verb}{compared}"
+
+
 def join_rules(items):
     """The rules of `--requires` as the shell passed them: a rule is one argument (`--requires "bar >=2"`), two
     (`--requires bar >=2`) or three (`--requires bar > 2`): a name, then an operator that starts with `>`,
@@ -591,9 +600,7 @@ def main(argv=None):
         for problem in problems:
             print(f"package index refused: {' '.join(problem.split())}", file=sys.stderr)
         if not problems:
-            count = entry_count(PACKAGES)
-            print(f"packages/: {count} entry file{'s' if count != 1 else ''} pass"
-                  f"{'; digests compared with the assets' if args.assets else '; digests not compared (no --assets)'}")
+            print(check_line(entry_count(PACKAGES), args.assets))
         return 1 if problems else 0
     try:
         requires = join_rules(args.requires)

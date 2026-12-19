@@ -1,0 +1,8 @@
+name = "actor_framework_2024_for_2020"
+github = "svelderrainruiz/ecosystem"
+
+[[version]]
+version = "2.0.0.24"
+url = "https://github.com/svelderrainruiz/ecosystem/releases/download/v1.1.0/actor_framework_2024_for_2020-2.0.0.24.vip"
+sha256 = "b5db798792db1d6931ae35d84c0dd4f421eb38a3679a9ba8be0bba9293f21092"
+labview = ">=20.0"

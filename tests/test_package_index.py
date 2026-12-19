@@ -13,6 +13,7 @@ from tools.package_index import (
     add,
     check_entry,
     check_folder,
+    check_line,
     lock_file,
     main,
     name_key,
@@ -338,6 +339,14 @@ class EntryFiles(unittest.TestCase):
         self.assertEqual(mount_type("/", lines), "ext4")
         self.assertIsNone(mount_type("/packages", ["30 1 0:25 / rw - tmpfs tmpfs rw"]), "a line without a mount point")
 
+    def test_check_line(self):
+        """The count line of `check`: one entry file passes, zero or many pass; the clause of the digests follows
+        --assets (three counts, both clauses)."""
+        self.assertEqual(check_line(0, None), "packages/: 0 entry files pass; digests not compared (no --assets)")
+        self.assertEqual(check_line(1, None), "packages/: 1 entry file passes; digests not compared (no --assets)")
+        self.assertEqual(check_line(2, Path("assets")),
+                         "packages/: 2 entry files pass; digests compared with the assets")
+
     def test_q_main_exit_codes(self):
         with tempfile.TemporaryDirectory() as tmp:
             package = Path(tmp) / "a-1.0.0.vip"
@@ -345,10 +354,10 @@ class EntryFiles(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(main(["add", "--name", "con", "--version", "1.0.0", "--file", str(package), "--tag", "v1.0.0"]), 1)
                 self.assertNotIn("created", out.getvalue())
+        before = sorted(p.name for p in PACKAGES.iterdir() if p.suffix == ".toml")
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(main(["check"]), 0)
-            self.assertIn("entry files pass", out.getvalue())
-        before = sorted(p.name for p in PACKAGES.iterdir() if p.suffix == ".toml")
+            self.assertEqual(out.getvalue(), check_line(len(before), None) + "\n")  # the folder's own count
         with tempfile.TemporaryDirectory() as tmp:
             package = Path(tmp) / "dry_run_package-1.0.0.vip"
             package.write_bytes(b"a package")
