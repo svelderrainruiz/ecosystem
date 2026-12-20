@@ -1,0 +1,200 @@
+# Publication of the Windows images of the host lane and of the guest lane: docker/windows/host and docker/windows/guest,
+# pinned by docker/windows/images.json (docs/windows-images.md).
+#
+# What a run does, per selected role and place: pull the base pinned by digest, build the image, push it to the registry
+# under the tag sha-<commit>, check it against the plan and write a receipt; the collect job then hands each receipt to
+# windows-image-verify.yml, which pulls the digest on the place it was published and verifies it there.
+# Trigger: the operator's dispatch only (role host|guest|both; where laptop|hosted). Nothing runs on a push. The first
+# publication is the operator's decision (policy action publication.first): opening this workflow dispatches nothing.
+# Permissions: read the repository, write packages.
+# Rules: the token of the job reaches docker through a temporary configuration folder (DOCKER_CONFIG), deleted at the end of
+# the job; a container of an image runs with no network, no port, no privilege and no mount; the receipts and the report
+# lines hold metadata only. The image stays on the laptop's disk after a by-hand pull; the operator decides on it.
+name: Windows image publication
+on:
+  workflow_dispatch:
+    inputs:
+      role:
+        description: host, guest or both
+        type: choice
+        options: [host, guest, both]
+        default: both
+      where:
+        description: hosted (the hosted runner of the role's build line, billed) or laptop (the self-hosted runner; refused while none is registered on this repository)
+        type: choice
+        options: [hosted, laptop]
+        default: hosted
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: windows-image-publication
+  cancel-in-progress: false
+jobs:
+  plan:
+    name: Plan the publication
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: Read the plan
+        id: plan
+        shell: bash
+        env:
+          IMAGE_ROLE: ${{ inputs.role }}
+          IMAGE_WHERE: ${{ inputs.where }}
+          IMAGE_REVISION: ${{ github.sha }}
+          IMAGE_OWNER: ${{ github.repository_owner }}
+          IMAGE_REPOSITORY: ${{ github.event.repository.name }}
+        run: python3 tools/windows_image.py plan --output "$GITHUB_OUTPUT"
+  publish:
+    name: Publish ${{ matrix.role }} on ${{ matrix.place }}
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      IMAGE_ROLE: ${{ matrix.role }}
+      IMAGE_WHERE: ${{ matrix.place }}
+      IMAGE_REVISION: ${{ github.sha }}
+      IMAGE_OWNER: ${{ github.repository_owner }}
+      IMAGE_REPOSITORY: ${{ github.event.repository.name }}
+      IMAGE_ACTOR: ${{ github.actor }}
+      IMAGE_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: Read the engine and check the free space
+        shell: pwsh
+        run: |
+          $env:DOCKER_CONFIG = "$env:RUNNER_TEMP\docker-config"; "DOCKER_CONFIG=$env:DOCKER_CONFIG" | Add-Content -LiteralPath $env:GITHUB_ENV
+          $plan = python tools/windows_image.py image | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'the plan of the image was not read' }
+          $plan | ConvertTo-Json -Depth 6 -Compress | Set-Content -LiteralPath "$env:RUNNER_TEMP\plan.json" -Encoding utf8
+          $isolation = docker info --format '{{.Isolation}}'
+          if ($LASTEXITCODE -ne 0) { throw 'docker info failed' }
+          $build = docker version --format '{{.Server.OsVersion}}'
+          if ($LASTEXITCODE -ne 0) { throw 'docker version failed' }
+          $root = docker info --format '{{.DockerRootDir}}'
+          $free = [math]::Round([System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($root)).AvailableFreeSpace / 1GB, 1)
+          $least = if ($env:IMAGE_WHERE -eq 'laptop') { $plan.limits.laptop_free_gb_min } else { $plan.limits.hosted_free_gb_min }
+          if ($free -lt $least) { throw "the drive of docker holds $free GB free; this place needs $least GB" }
+          @{ isolation_default = $isolation; engine_os_build = $build; free_gb_before = $free } | ConvertTo-Json -Compress |
+              Set-Content -LiteralPath "$env:RUNNER_TEMP\engine.json" -Encoding utf8
+      - name: Log in to the registry
+        shell: pwsh
+        run: |
+          $plan = Get-Content -LiteralPath "$env:RUNNER_TEMP\plan.json" -Raw | ConvertFrom-Json
+          $env:IMAGE_TOKEN | docker login $plan.registry --username $env:IMAGE_ACTOR --password-stdin > $null 2>&1
+          if ($LASTEXITCODE -ne 0) { throw 'docker login failed' }
+      - name: Pull the base
+        shell: pwsh
+        run: |
+          $plan = Get-Content -LiteralPath "$env:RUNNER_TEMP\plan.json" -Raw | ConvertFrom-Json
+          $watch = [System.Diagnostics.Stopwatch]::StartNew()
+          docker pull --quiet $plan.base
+          if ($LASTEXITCODE -ne 0) { throw 'docker pull of the base failed' }
+          "pull=$([math]::Round($watch.Elapsed.TotalSeconds, 1))" | Set-Content -LiteralPath "$env:RUNNER_TEMP\seconds.txt" -Encoding utf8
+      - name: Build the image
+        shell: pwsh
+        run: |
+          $plan = Get-Content -LiteralPath "$env:RUNNER_TEMP\plan.json" -Raw | ConvertFrom-Json
+          $docker = @('build', '--file', $plan.dockerfile, '--tag', "$($plan.image):$($plan.tag)")
+          foreach ($argument in $plan.build_args.PSObject.Properties) { $docker += @('--build-arg', "$($argument.Name)=$($argument.Value)") }
+          foreach ($label in $plan.labels.PSObject.Properties) { $docker += @('--label', "$($label.Name)=$($label.Value)") }
+          $docker += $plan.context
+          $watch = [System.Diagnostics.Stopwatch]::StartNew()
+          docker @docker
+          if ($LASTEXITCODE -ne 0) { throw 'docker build failed' }
+          Add-Content -LiteralPath "$env:RUNNER_TEMP\seconds.txt" -Value "build=$([math]::Round($watch.Elapsed.TotalSeconds, 1))"
+      - name: Push the image
+        shell: pwsh
+        run: |
+          $plan = Get-Content -LiteralPath "$env:RUNNER_TEMP\plan.json" -Raw | ConvertFrom-Json
+          $watch = [System.Diagnostics.Stopwatch]::StartNew()
+          docker push --quiet "$($plan.image):$($plan.tag)"
+          if ($LASTEXITCODE -ne 0) { throw 'docker push failed' }
+          Add-Content -LiteralPath "$env:RUNNER_TEMP\seconds.txt" -Value "push=$([math]::Round($watch.Elapsed.TotalSeconds, 1))"
+      - name: Check the published image and write the receipt
+        shell: pwsh
+        env:
+          IMAGE_INSPECT: ${{ runner.temp }}\inspect.json
+          IMAGE_FACTS: ${{ runner.temp }}\engine.json
+          IMAGE_RECEIPT: ${{ runner.temp }}\windows-image-publish-${{ matrix.role }}.json
+        run: |
+          $plan = Get-Content -LiteralPath "$env:RUNNER_TEMP\plan.json" -Raw | ConvertFrom-Json
+          docker image inspect "$($plan.image):$($plan.tag)" | Set-Content -LiteralPath $env:IMAGE_INSPECT -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { throw 'docker image inspect failed' }
+          $env:IMAGE_SECONDS = (Get-Content -LiteralPath "$env:RUNNER_TEMP\seconds.txt") -join ' '
+          $report = python tools/windows_image.py check-publish
+          if ($LASTEXITCODE -ne 0) { throw 'the published image differs from the plan' }
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $report
+      - name: Upload the receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-image-publish-${{ matrix.role }}
+          path: ${{ runner.temp }}\windows-image-publish-${{ matrix.role }}.json
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Remove the docker configuration of the job
+        if: always()
+        shell: pwsh
+        run: Remove-Item -LiteralPath "$env:RUNNER_TEMP\docker-config" -Recurse -Force -ErrorAction SilentlyContinue
+  collect:
+    name: Collect the receipts
+    needs: publish
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.collect.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: windows-image-publish-*
+          path: receipts
+          merge-multiple: true
+      - name: Read the receipts
+        id: collect
+        shell: bash
+        env:
+          IMAGE_RECEIPTS: receipts
+        run: |
+          test -n "$(ls receipts/*.json 2>/dev/null)" || { echo "::error::no publish job reached its receipt; read the publish jobs"; exit 1; }
+          python3 tools/windows_image.py verify-matrix --output "$GITHUB_OUTPUT"
+  verify:
+    name: Verify ${{ matrix.role }} on ${{ matrix.place }}
+    needs: collect
+    if: needs.collect.outputs.matrix != ''
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.collect.outputs.matrix) }}
+    uses: ./.github/workflows/windows-image-verify.yml
+    with:
+      role: ${{ matrix.role }}
+      digest: ${{ matrix.digest }}
+      place: ${{ matrix.place }}

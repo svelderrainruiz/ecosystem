@@ -25,3 +25,5 @@ filing/probe/*.vi binary
 # The installer embeds the committed stand-in runner payload by its bytes (ecosystem#56),
 # so it checks out with LF on every platform: what a test build embeds is the committed text.
 installer/guest/stand-in-payload.txt text eol=lf
+# The Windows images are built from docker/windows on every platform (the Dockerfile and the self-check verify.ps1 are read by the engine as bytes): they check out with LF.
+docker/windows/** text eol=lf
