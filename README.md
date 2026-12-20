@@ -168,6 +168,15 @@ uninstall report." even in "Local only (no forge)" mode; select OK (`VM-TEST.md`
 It needs no internet. Start it as `VM-TEST.md` step T4 says: with `/SIGNER=` and 64 hex digits; without it the
 installer stops at once (exit 3) and starts nothing.
 
+## Windows images
+
+Two payload-free Windows container images, `ghcr.io/svelderrainruiz/ecosystem/windows-host` (the build line of the laptop
+host, of the Server 2025 runner and of the installer's container) and `ghcr.io/svelderrainruiz/ecosystem/windows-guest`
+(the build line of the guest proofs, of the LabVIEW runtime image and of the Server 2022 runner), are published by the
+dispatch of `.github/workflows/windows-image-publish.yml` and verified on Actions by
+`.github/workflows/windows-image-verify.yml` or on a laptop by hand with `python tools/windows_image.py check-verify`.
+The material is under `docker/windows`; the runbook is [`docs/windows-images.md`](docs/windows-images.md).
+
 ## Run the tests
 
 The tests use the Python standard library only, on the CPython version in `.python-version` (3.14.4). From the top of

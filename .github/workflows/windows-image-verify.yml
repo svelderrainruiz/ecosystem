@@ -1,0 +1,159 @@
+# Verification of a published Windows image of the host lane or of the guest lane (docs/windows-images.md).
+#
+# What a run does, per place: pull the image by its digest on the hosted runner of the role's build line (and on the
+# laptop, the self-hosted runner, once one is registered on this repository), then check it: the pulled digest is the one
+# named (the receipt of a publication or the dispatch), the labels of the image name the role, the base pinned by digest
+# and a full commit, and a container of the image runs the self-check (docker/windows/verify.ps1) with no network, no
+# published port, no privilege, no mount and no secret, and its record names the role. Each place writes a receipt and a
+# report line in the step summary.
+# Triggers: the operator's dispatch (role, digest from a publication receipt, place) and the call of
+# windows-image-publish.yml after a publication. Permissions: read the repository, read packages.
+# Rules: the token of the job reaches docker through a temporary configuration folder (DOCKER_CONFIG), deleted at the end of
+# the job; nothing else of the laptop is read or changed; metadata only in the receipts and the report lines; the image
+# stays on the laptop's disk after the run (the operator decides on it).
+name: Windows image verification
+on:
+  workflow_dispatch:
+    inputs:
+      role:
+        description: host or guest
+        type: choice
+        options: [host, guest]
+        required: true
+      digest:
+        description: the digest of the published image (sha256:...), from the receipt of a publication
+        type: string
+        required: true
+      place:
+        description: hosted, laptop or both
+        type: choice
+        options: [hosted, laptop, both]
+        default: hosted
+  workflow_call:
+    inputs:
+      role:
+        type: string
+        required: true
+      digest:
+        type: string
+        required: true
+      place:
+        type: string
+        required: true
+permissions:
+  contents: read
+  packages: read
+jobs:
+  plan:
+    name: Plan the verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: Read the plan
+        id: plan
+        shell: bash
+        env:
+          IMAGE_ROLE: ${{ inputs.role }}
+          IMAGE_PLACE: ${{ inputs.place }}
+          IMAGE_DIGEST: ${{ inputs.digest }}
+          IMAGE_OWNER: ${{ github.repository_owner }}
+          IMAGE_REPOSITORY: ${{ github.event.repository.name }}
+        run: python3 tools/windows_image.py verify-plan --output "$GITHUB_OUTPUT"
+  verify:
+    name: Verify ${{ inputs.role }} on ${{ matrix.place }}
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      IMAGE_ROLE: ${{ inputs.role }}
+      IMAGE_PLACE: ${{ matrix.place }}
+      IMAGE_DIGEST: ${{ inputs.digest }}
+      IMAGE_OWNER: ${{ github.repository_owner }}
+      IMAGE_REPOSITORY: ${{ github.event.repository.name }}
+      IMAGE_ACTOR: ${{ github.actor }}
+      IMAGE_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: Read the engine and check the free space
+        shell: pwsh
+        run: |
+          $env:DOCKER_CONFIG = "$env:RUNNER_TEMP\docker-config"; "DOCKER_CONFIG=$env:DOCKER_CONFIG" | Add-Content -LiteralPath $env:GITHUB_ENV
+          $plan = python tools/windows_image.py verify-plan | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'the plan of the verification was not read' }
+          $plan | ConvertTo-Json -Depth 6 -Compress | Set-Content -LiteralPath "$env:RUNNER_TEMP\plan.json" -Encoding utf8
+          $isolation = docker info --format '{{.Isolation}}'
+          if ($LASTEXITCODE -ne 0) { throw 'docker info failed' }
+          $build = docker version --format '{{.Server.OsVersion}}'
+          if ($LASTEXITCODE -ne 0) { throw 'docker version failed' }
+          $root = docker info --format '{{.DockerRootDir}}'
+          $free = [math]::Round([System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($root)).AvailableFreeSpace / 1GB, 1)
+          $least = if ($env:IMAGE_PLACE -eq 'laptop') { $plan.limits.laptop_free_gb_min } else { $plan.limits.hosted_free_gb_min }
+          if ($free -lt $least) { throw "the drive of docker holds $free GB free; this place needs $least GB" }
+          @{ isolation_default = $isolation; engine_os_build = $build; free_gb_before = $free } | ConvertTo-Json -Compress |
+              Set-Content -LiteralPath "$env:RUNNER_TEMP\engine.json" -Encoding utf8
+      - name: Log in to the registry
+        shell: pwsh
+        run: |
+          $plan = Get-Content -LiteralPath "$env:RUNNER_TEMP\plan.json" -Raw | ConvertFrom-Json
+          $env:IMAGE_TOKEN | docker login $plan.registry --username $env:IMAGE_ACTOR --password-stdin > $null 2>&1
+          if ($LASTEXITCODE -ne 0) { throw 'docker login failed' }
+      - name: Pull the image by its digest
+        shell: pwsh
+        run: |
+          $plan = Get-Content -LiteralPath "$env:RUNNER_TEMP\plan.json" -Raw | ConvertFrom-Json
+          $watch = [System.Diagnostics.Stopwatch]::StartNew()
+          docker pull --quiet "$($plan.image)@$($plan.digest)"
+          if ($LASTEXITCODE -ne 0) { throw 'docker pull of the image failed' }
+          "pull=$([math]::Round($watch.Elapsed.TotalSeconds, 1))" | Set-Content -LiteralPath "$env:RUNNER_TEMP\seconds.txt" -Encoding utf8
+      - name: Inspect the image and run its self-check
+        shell: pwsh
+        env:
+          IMAGE_INSPECT: ${{ runner.temp }}\inspect.json
+          IMAGE_RUN: ${{ runner.temp }}\run.txt
+          IMAGE_FACTS: ${{ runner.temp }}\engine.json
+        run: |
+          $plan = Get-Content -LiteralPath "$env:RUNNER_TEMP\plan.json" -Raw | ConvertFrom-Json
+          docker image inspect "$($plan.image)@$($plan.digest)" | Set-Content -LiteralPath $env:IMAGE_INSPECT -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { throw 'docker image inspect failed' }
+          $watch = [System.Diagnostics.Stopwatch]::StartNew()
+          docker run --rm --network none --label ecosystem.proof=1 "$($plan.image)@$($plan.digest)" |
+              Set-Content -LiteralPath $env:IMAGE_RUN -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { throw 'the container of the image did not run its self-check' }
+          Add-Content -LiteralPath "$env:RUNNER_TEMP\seconds.txt" -Value "run=$([math]::Round($watch.Elapsed.TotalSeconds, 1))"
+      - name: Check the image and write the receipt
+        shell: pwsh
+        env:
+          IMAGE_RECEIPT: ${{ runner.temp }}\windows-image-verify-${{ matrix.place }}.json
+        run: |
+          $env:IMAGE_SECONDS = (Get-Content -LiteralPath "$env:RUNNER_TEMP\seconds.txt") -join ' '
+          $report = python tools/windows_image.py check-verify
+          if ($LASTEXITCODE -ne 0) { throw 'the pulled image differs from what the publication named' }
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $report
+      - name: Upload the receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-image-verify-${{ matrix.place }}
+          path: ${{ runner.temp }}\windows-image-verify-${{ matrix.place }}.json
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Remove the docker configuration of the job
+        if: always()
+        shell: pwsh
+        run: Remove-Item -LiteralPath "$env:RUNNER_TEMP\docker-config" -Recurse -Force -ErrorAction SilentlyContinue

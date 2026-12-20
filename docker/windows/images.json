@@ -1,0 +1,21 @@
+{
+  "schema": "ecosystem/windows-images@1",
+  "note": "The pinned facts of the Windows images of the host lane and of the guest lane. The registry is ghcr.io, a fact of the git host held by tools/windows_image.py. A base changes here and in the FROM line of the role's Dockerfile together (a test holds both equal). laptop_runner is null while no self-hosted runner is registered on this repository: the workflows then publish and verify on the hosted runner of the role's build line, and the laptop pulls and verifies by hand (docs/windows-images.md, section 2).",
+  "laptop_runner": null,
+  "laptop_free_gb_min": 25,
+  "hosted_free_gb_min": 20,
+  "roles": {
+    "host": {
+      "lane": "the Windows build line of the laptop host, of the Server 2025 runner and of the installer's container (the payload-free image the installer's files are copied into at run time)",
+      "base": "mcr.microsoft.com/windows/servercore@sha256:a43c2d41a3d6e940dec865731e2f5db5c3e03f705f5300ef0b5817d3e01ecfb1",
+      "base_tag": "ltsc2025",
+      "hosted_runner": "windows-2025"
+    },
+    "guest": {
+      "lane": "the Windows build line of the guest proofs, of the LabVIEW runtime image and of the Server 2022 runner",
+      "base": "mcr.microsoft.com/windows/servercore@sha256:f1a914079973258061ddbc95a9af579eab2ee252a6fddb254b1be5d769761acd",
+      "base_tag": "ltsc2022",
+      "hosted_runner": "windows-2022"
+    }
+  }
+}
