@@ -1,0 +1,145 @@
+name: Partner choice run
+description: "One run of the concentrator installer's partner choice (concentrator/PARTNER-TEST.md). The steps of the test are ticked in the issue."
+title: "Partner choice run: "
+labels: ["partner-run", "procedure:choice"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One issue per run. A partner runs the partner choice on the PC where they use VS Code (PARTNERS.md); the repository's own test runs are made in Windows Sandbox or in a VM that is thrown away afterwards. Use the installer of the release that your kickoff issue names, or the one PARTNERS.md names under "Before the first partner".
+        Tick each step as you do it. The steps are the test `concentrator/PARTNER-TEST.md`, and they are the same for a person and for an agent.
+        Never post user names, host names, paths, serial numbers or customer data.
+  - type: input
+    id: release
+    attributes:
+      label: "Release"
+      description: "The release whose installer you ran, from its tag (step LC-T4)."
+      placeholder: "concentrator-v0.2.0"
+    validations:
+      required: true
+  - type: input
+    id: installer-sha256
+    attributes:
+      label: "concentrator-installer.exe sha256"
+      description: "The concentrator-installer.exe line of the release's SHA256SUMS (step LC-T4)."
+    validations:
+      required: true
+  - type: input
+    id: kickoff
+    attributes:
+      label: "Kickoff issue"
+      description: "Your kickoff issue (PARTNERS.md, \"How a partner joins\", step 1): owner/repo#N, or \"none\"."
+      placeholder: "owner/repo#N or none"
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: "Where it ran"
+      options:
+        - The PC where I use VS Code
+        - Windows Sandbox
+        - Windows VM
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: "Windows edition and build"
+      description: "From `winver` on the PC where you ran the installer (step LC-T2)."
+      placeholder: "Windows 11 Pro 26100"
+    validations:
+      required: true
+  - type: input
+    id: vscode
+    attributes:
+      label: "VS Code version"
+      description: "The first line that `code.cmd --version` prints (step LC-T3)."
+      placeholder: "1.102.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: "Result"
+      options:
+        - Every step I ran matched PARTNER-TEST.md
+        - Some steps differ (write what you saw under each of them)
+        - The installer stopped with an exit code (write it and its last line under LC-T13)
+        - I stopped before the end
+    validations:
+      required: true
+  - type: input
+    id: minutes
+    attributes:
+      label: "Minutes spent"
+      description: "From LC-T1 to your last step. It tells us what a run costs."
+      placeholder: "20"
+    validations:
+      required: true
+  - type: textarea
+    id: procedure
+    attributes:
+      label: "Procedure: tick each step when it is done"
+      description: "The steps of `concentrator/PARTNER-TEST.md`, each with its step ID. Tick a step when it is done; write what you saw, if anything, under its line. Never paste the line of step LC-T7: it shows a path of your PC."
+      value: |
+        **Part A: before the installer**
+
+        - [ ] **LC-T1** Write the first comment of your kickoff issue (PARTNERS.md, "How a partner joins", step 1): the LabVIEW version and bitness, the DETT version, the Windows build and the GPU. Never a user name, a host name or a path. READ (src: PARTNERS.md How a partner joins)
+          Escribe el primer comentario de tu issue de arranque (PARTNERS.md, "How a partner joins", paso 1): la versión de LabVIEW y su arquitectura (32 o 64 bits), la versión de DETT, la compilación de Windows y la GPU. Nunca un nombre de usuario, un nombre de equipo ni una ruta. READ (src: PARTNERS.md How a partner joins)
+        - [ ] **LC-T2** Write down the Windows edition and build (`winver`, or `Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion`): the form asks for them. READ
+          Apunta la edición y la compilación de Windows (`winver`, o `Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion`): el formulario las pide. READ
+        - [ ] **LC-T3** Check that VS Code is installed for the user who runs the installer: `code.cmd --version`. See: at least one line with a version number. If Windows does not find `code.cmd`, install VS Code for this user before you go on; the partner choice stops with exit 21 otherwise. READ (src: partner/install-lba.ps1 Find-Code)
+          Comprueba que VS Code está instalado para el usuario que ejecuta el instalador: `code.cmd --version`. Debes ver: al menos una línea con un número de versión. Si Windows no encuentra `code.cmd`, instala VS Code para este usuario antes de continuar; de lo contrario, la opción de socio se detiene con el código de salida 21. READ (src: partner/install-lba.ps1 Find-Code)
+        - [ ] **LC-T4** Get the installer of the release the form names, for example `concentrator-v0.2.0`: `concentrator-installer.exe` and the release's `SHA256SUMS`. Check the file: `(Get-FileHash .\concentrator-installer.exe).Hash.ToLower() -eq ((Get-Content .\SHA256SUMS | Where-Object { $_ -match 'concentrator-installer\.exe' }) -split '\s+')[0]`. See: `True`. MEASURED for the release `concentrator-v0.2.0`: two builds on two machines gave the same file, 181724 bytes with SHA-256 `6ff13f29369f1d63e4ef351ac8faf8c8f95aaeceb1a0e4983186154f0272aab8` (PARTNERS.md, "Before the first partner"); READ for any other release (src: PARTNERS.md Before the first partner)
+          Consigue el instalador de la versión (release) que nombra el formulario, por ejemplo `concentrator-v0.2.0`: `concentrator-installer.exe` y el `SHA256SUMS` de esa versión. Comprueba el archivo: `(Get-FileHash .\concentrator-installer.exe).Hash.ToLower() -eq ((Get-Content .\SHA256SUMS | Where-Object { $_ -match 'concentrator-installer\.exe' }) -split '\s+')[0]`. Debes ver: `True`. MEASURED para la versión `concentrator-v0.2.0`: dos compilaciones en dos máquinas dieron el mismo archivo, de 181724 bytes, con SHA-256 `6ff13f29369f1d63e4ef351ac8faf8c8f95aaeceb1a0e4983186154f0272aab8` (PARTNERS.md, "Before the first partner"); READ para cualquier otra versión (src: PARTNERS.md Before the first partner)
+
+        **Part B: the partner choice**
+
+        - [ ] **LC-T5** Start `concentrator-installer.exe`. The page whose first line is "Choose what to install, then select Next." shows two radio buttons: "Ecosystem Concentrator: the status server and its Start Menu and Startup entries" (chosen first, the full concentrator) and "Partner: install LabVIEW Benchmark Actor into VS Code only", and under them the text "The partner choice starts when you select Next. VS Code must already be installed. It downloads the pinned LabVIEW Benchmark Actor, checks its size and SHA-256, and installs it into VS Code. It writes no concentrator file, entry or setting, and starts or stops no server." Choose the second button, never the first: the full concentrator installs a server, Start Menu and Startup entries. READ (src: nsis/concentrator.nsi Page_choice)
+          Inicia `concentrator-installer.exe`. La página cuya primera línea es "Choose what to install, then select Next." muestra dos botones de opción: "Ecosystem Concentrator: the status server and its Start Menu and Startup entries" (marcado de entrada, el concentrador completo) y "Partner: install LabVIEW Benchmark Actor into VS Code only", y debajo de ellos el texto "The partner choice starts when you select Next. VS Code must already be installed. It downloads the pinned LabVIEW Benchmark Actor, checks its size and SHA-256, and installs it into VS Code. It writes no concentrator file, entry or setting, and starts or stops no server." Elige el segundo botón, nunca el primero: el concentrador completo instala un servidor y entradas en el menú Inicio y en el inicio automático. READ (src: nsis/concentrator.nsi Page_choice)
+        - [ ] **LC-T6** Select Next. No folder page is shown, because the partner choice writes nothing under the install folder; the install page follows. Its details show "Partner choice: installing the pinned LabVIEW Benchmark Actor into VS Code" and then the lines of the script, each starting with a time in brackets, for example `[14:03:12] Pinned: labview-benchmark-actor-2.0.1.vsix, 303839 bytes, SHA-256 dcfdadf80e6824ac6b478955c84539931948d2cfda249d135f898cd1e32a2189` (the pin of the kit of release 0.2.0; another release may pin another version). READ (src: nsis/concentrator.nsi Page_directory_Pre) (src: nsis/concentrator.nsi Partner_Install) (src: partner/install-lba.ps1 Invoke-Partner)
+          Selecciona Next. No se muestra ninguna página de carpeta, porque la opción de socio no escribe nada en la carpeta de instalación; después sigue la página de instalación. Sus detalles muestran "Partner choice: installing the pinned LabVIEW Benchmark Actor into VS Code" y después las líneas del script, cada una con una hora entre corchetes al principio, por ejemplo `[14:03:12] Pinned: labview-benchmark-actor-2.0.1.vsix, 303839 bytes, SHA-256 dcfdadf80e6824ac6b478955c84539931948d2cfda249d135f898cd1e32a2189` (la versión fijada en el kit de la versión 0.2.0; otra versión puede fijar otra). READ (src: nsis/concentrator.nsi Page_directory_Pre) (src: nsis/concentrator.nsi Partner_Install) (src: partner/install-lba.ps1 Invoke-Partner)
+        - [ ] **LC-T7** The next script line is `VS Code command line: <the path of code.cmd>`: the script looks in `%LOCALAPPDATA%\Programs\Microsoft VS Code\bin`, then in `%ProgramFiles%\Microsoft VS Code\bin`, then on `PATH`. That line shows a path of your PC: never copy it into the report. Without `code.cmd`, the line is `ERROR: VS Code was not found: there is no code.cmd in %LOCALAPPDATA%\Programs\Microsoft VS Code\bin, in %ProgramFiles%\Microsoft VS Code\bin or on PATH. Install VS Code, then run this installer again. Nothing was downloaded.` and the run ends with exit code 21. READ (src: partner/install-lba.ps1 Find-Code)
+          La siguiente línea del script es `VS Code command line: <la ruta de code.cmd>`: el script busca en `%LOCALAPPDATA%\Programs\Microsoft VS Code\bin`, después en `%ProgramFiles%\Microsoft VS Code\bin` y después en `PATH`. Esa línea muestra una ruta de tu equipo: nunca la copies al informe. Sin `code.cmd`, la línea es `ERROR: VS Code was not found: there is no code.cmd in %LOCALAPPDATA%\Programs\Microsoft VS Code\bin, in %ProgramFiles%\Microsoft VS Code\bin or on PATH. Install VS Code, then run this installer again. Nothing was downloaded.` y la ejecución termina con el código de salida 21. READ (src: partner/install-lba.ps1 Find-Code)
+        - [ ] **LC-T8** The line `Downloading <address> (attempt 1 of 3)`: the file comes from the official GitHub release address of the pinned `.vsix` only, over TLS 1.2. On a transient error the script says why and adds `; trying again in <1 or 2> s`; a redirect away from HTTPS is refused. After three transient failures, or one permanent failure such as HTTP 404, the run ends with exit code 22. READ (src: partner/install-lba.ps1 Get-Once)
+          La línea `Downloading <dirección> (attempt 1 of 3)`: el archivo procede solo de la dirección oficial en GitHub de la versión (release) del `.vsix` fijado, por TLS 1.2. En un error transitorio, el script dice por qué y añade `; trying again in <1 or 2> s`; se rechaza cualquier redirección que abandone HTTPS. Después de tres fallos transitorios, o de uno permanente como HTTP 404, la ejecución termina con el código de salida 22. READ (src: partner/install-lba.ps1 Get-Once)
+        - [ ] **LC-T9** The script checks the size, then the SHA-256, of the downloaded file against the pin. A difference deletes the file, so that VS Code never sees it, and ends the run with exit code 23 (size) or 24 (SHA-256). When both match, the line is `The size and SHA-256 match the pin. Installing it into VS Code`. READ (src: partner/install-lba.ps1 Invoke-Partner)
+          El script comprueba el tamaño y después el SHA-256 del archivo descargado contra la versión fijada. Si hay una diferencia, se borra el archivo, para que VS Code nunca lo vea, y la ejecución termina con el código de salida 23 (tamaño) o 24 (SHA-256). Cuando ambos coinciden, la línea es `The size and SHA-256 match the pin. Installing it into VS Code`. READ (src: partner/install-lba.ps1 Invoke-Partner)
+        - [ ] **LC-T10** VS Code installs the file: `code.cmd --install-extension <file> --force`. What VS Code prints is shown as `code: <line>`. When VS Code does not install it, the run ends with exit code 25. READ (src: partner/install-lba.ps1 Invoke-Partner)
+          VS Code instala el archivo: `code.cmd --install-extension <archivo> --force`. Lo que VS Code imprime se muestra como `code: <línea>`. Cuando VS Code no lo instala, la ejecución termina con el código de salida 25. READ (src: partner/install-lba.ps1 Invoke-Partner)
+        - [ ] **LC-T11** The script asks VS Code what it has: `code.cmd --list-extensions --show-versions` must list `svelderrainruiz.labview-benchmark-actor@<pinned version>` (`svelderrainruiz.labview-benchmark-actor@2.0.1` for the kit of release 0.2.0). Then the line is `VS Code lists <that line>. Reload VS Code to use it.`. When VS Code does not list it, the run ends with exit code 26. READ (src: partner/install-lba.ps1 Invoke-Partner)
+          El script pregunta a VS Code qué tiene instalado: `code.cmd --list-extensions --show-versions` debe listar `svelderrainruiz.labview-benchmark-actor@<versión fijada>` (`svelderrainruiz.labview-benchmark-actor@2.0.1` para el kit de la versión 0.2.0). Entonces la línea es `VS Code lists <esa línea>. Reload VS Code to use it.`. Cuando VS Code no lo lista, la ejecución termina con el código de salida 26. READ (src: partner/install-lba.ps1 Invoke-Partner)
+        - [ ] **LC-T12** The download is deleted, and the installer's last detail line is `LabVIEW Benchmark Actor is installed into VS Code. Reload VS Code to use it.`. READ (src: partner/install-lba.ps1 Remove-Download) (src: nsis/concentrator.nsi Partner_Install)
+          Se borra la descarga, y la última línea de detalle del instalador es `LabVIEW Benchmark Actor is installed into VS Code. Reload VS Code to use it.`. READ (src: partner/install-lba.ps1 Remove-Download) (src: nsis/concentrator.nsi Partner_Install)
+        - [ ] **LC-T13** Finish the installer. On a failure, its last line is `LabVIEW Benchmark Actor was not installed (exit code <number>). The lines above say why.`, the window shows a box with the same text, and the installer's exit code is the number named: 20 (the pin is not valid), 21 (VS Code was not found), 22 (the download failed), 23 (size), 24 (SHA-256), 25 (VS Code did not install the file), 26 (VS Code does not list the pinned version), 27 (any other error in the script) or 28 (Windows PowerShell did not run the script to its end, for example because a policy blocks scripts; its line is `Windows PowerShell did not run the partner script to its end (result <result>).`). Report the number and the last line, never a path. READ (src: nsis/concentrator.nsi Partner_Install)
+          Termina el instalador. Si algo falla, su última línea es `LabVIEW Benchmark Actor was not installed (exit code <number>). The lines above say why.`, la ventana muestra un recuadro con el mismo texto, y el código de salida del instalador es el número indicado: 20 (la versión fijada no es válida), 21 (no se encontró VS Code), 22 (falló la descarga), 23 (tamaño), 24 (SHA-256), 25 (VS Code no instaló el archivo), 26 (VS Code no lista la versión fijada), 27 (cualquier otro error del script) o 28 (Windows PowerShell no ejecutó el script hasta el final, por ejemplo porque una directiva bloquea los scripts; su línea es `Windows PowerShell did not run the partner script to its end (result <result>).`). Informa el número y la última línea, nunca una ruta. READ (src: nsis/concentrator.nsi Partner_Install)
+        - [ ] **LC-T14** Reload VS Code. In its Extensions view, "LabVIEW Benchmark Actor" is listed with the pinned version. MEASURED for the kit of release 0.2.0 (the operator's own run of 2026-12-04, PARTNERS.md: VS Code showed LabVIEW Benchmark Actor 2.0.1, installed from the pinned VSIX of 303839 bytes)
+          Recarga VS Code. En su vista de Extensiones, "LabVIEW Benchmark Actor" aparece con la versión fijada. MEASURED para el kit de la versión 0.2.0 (la ejecución propia del operador del 2026-12-04, PARTNERS.md: VS Code mostró LabVIEW Benchmark Actor 2.0.1, instalado desde el VSIX fijado de 303839 bytes)
+        - [ ] **LC-T15** (optional, the silent line) `$p = Start-Process .\concentrator-installer.exe -ArgumentList '/S', '/PARTNER' -Wait -PassThru; $p.ExitCode`. See: `0`, and no window and no box. `/S` alone still installs the full concentrator: always add `/PARTNER`. READ (src: nsis/concentrator.nsi Partner_ReadCmdline)
+          (opcional, la línea silenciosa) `$p = Start-Process .\concentrator-installer.exe -ArgumentList '/S', '/PARTNER' -Wait -PassThru; $p.ExitCode`. Debes ver: `0`, sin ninguna ventana ni recuadro. `/S` solo sigue instalando el concentrador completo: añade siempre `/PARTNER`. READ (src: nsis/concentrator.nsi Partner_ReadCmdline)
+
+        **Part C: what the run left**
+
+        - [ ] **LC-T16** Check that nothing of the full concentrator was installed. Each line prints only `True` or `False`, never a path: `Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\EcosystemConcentrator'`, `Test-Path "$env:LOCALAPPDATA\Programs\EcosystemConcentrator"`, `Test-Path "$env:LOCALAPPDATA\Ecosystem\concentrator.json"`, `Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Ecosystem"` and `(Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup" | Where-Object Name -like 'Ecosystem Concentrator*').Count`. See: `False` four times and `0`. READ (src: nsis/concentrator.nsi Partner_Install) (src: README.md Partner choice)
+          Comprueba que no se instaló nada del concentrador completo. Cada línea imprime solo `True` o `False`, nunca una ruta: `Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\EcosystemConcentrator'`, `Test-Path "$env:LOCALAPPDATA\Programs\EcosystemConcentrator"`, `Test-Path "$env:LOCALAPPDATA\Ecosystem\concentrator.json"`, `Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Ecosystem"` y `(Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup" | Where-Object Name -like 'Ecosystem Concentrator*').Count`. Debes ver: `False` cuatro veces y `0`. READ (src: nsis/concentrator.nsi Partner_Install) (src: README.md Partner choice)
+        - [ ] **LC-T17** Only on a PC that already has the full concentrator: its files, its entries and its running server stay as they were. Report any difference without naming a path. MEASURED (the operator's own run of 2026-12-04, on a laptop with concentrator 0.1.4: configuration, Startup entry, uninstall entry, installed files, server status file and running server unchanged)
+          Solo en un equipo que ya tiene el concentrador completo: sus archivos, sus entradas y su servidor en ejecución quedan como estaban. Informa cualquier diferencia sin nombrar una ruta. MEASURED (la ejecución propia del operador del 2026-12-04, en un portátil con el concentrador 0.1.4: sin cambios en la configuración, la entrada de inicio automático, la entrada de desinstalación, los archivos instalados, el archivo de estado del servidor ni el servidor en ejecución)
+        - [ ] **LC-T18** (optional, to undo) The partner choice made no uninstall entry. To remove the extension, select it in the Extensions view of VS Code and uninstall it there. READ (src: README.md Partner choice)
+          (opcional, para deshacer) La opción de socio no creó ninguna entrada de desinstalación. Para quitar la extensión, selecciónala en la vista de Extensiones de VS Code y desinstálala allí. READ (src: README.md Partner choice)
+
+        procedure concentrator/PARTNER-TEST.md sha256 68390452592a770767b8fe01e9ddff3da06ee85f84c88cc24eafaded6289a34d · spanish sha256 6d23c9ef1f2b39a9e39ea519f22d12fa1b2a481a6d11b88ac8bb3c618fd111f1 · requirements snapshot sha256 none · generator sha256 865e8f2d4dc1455197e1a58e45e6f263c411b53c3f5c7d3b90d1a3d2148e5929
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Before you submit
+      options:
+        - label: I ran the installer on the PC where I use VS Code, or in Windows Sandbox or in a VM I can throw away. I know that the partner choice downloads the pinned LabVIEW Benchmark Actor from GitHub and installs it into VS Code for my user.
+          required: true
+        - label: This report has no customer data, and no user names, host names or paths from my real PC.
+          required: true
+        - label: I typed only made-up values (like `dummy token`), never a real secret.
+          required: true

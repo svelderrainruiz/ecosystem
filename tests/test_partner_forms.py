@@ -1,6 +1,6 @@
-"""The partner procedure forms are generated from their test files (ecosystem#216): every step of filing/VM-TEST.md
-and of installer/VM-TEST.md is one task-list item of its form under its step ID, and a Spanish sibling is checked by its
-stamps. The tests work on copies in a temporary folder; the tests of the committed forms travel with the forms."""
+"""The partner procedure forms are generated from their test files (ecosystem#216): every step of filing/VM-TEST.md,
+of installer/VM-TEST.md and of concentrator/PARTNER-TEST.md is one task-list item of its form under its step ID, and a
+Spanish sibling is checked by its stamps. The tests work on copies in a temporary folder; the tests of the committed forms travel with the forms."""
 import contextlib
 import hashlib
 import importlib.util
@@ -302,6 +302,38 @@ class CommittedForm(unittest.TestCase):
             step_id = lines[n].split("**")[1].strip()
             self.assertEqual(lines[n + 1], "          " + texts[step_id], step_id)
             self.assertNotEqual(texts[step_id], next(st["text"] for st in english_steps if st["id"] == step_id), step_id)
+        self.assertNotIn("spanish sha256 none ", form)
+        self.assertIn(f"spanish sha256 {hashlib.sha256(spanish_file).hexdigest()} ·", form)
+
+    def test_the_partner_choice_test_gives_its_18_steps_in_three_parts_without_text_of_their_own(self):
+        sections = forms.parse(forms.read(ROOT / forms.CHOICE.test), forms.CHOICE.test, proc=forms.CHOICE)
+        self.assertEqual([st["id"] for st in forms.steps(sections)], [f"LC-T{n}" for n in range(1, 19)])
+        self.assertEqual([s["title"] for s in sections],
+                         ["Part A: before the installer", "Part B: the partner choice", "Part C: what the run left"])
+        self.assertEqual([(len(s["steps"]), s["intro"], s["blocks"]) for s in sections], [(4, [], 0), (11, [], 0), (3, [], 0)])
+
+    def test_the_committed_partner_choice_form_is_what_the_script_writes_lists_the_18_steps_and_ends_with_its_privacy_block(self):
+        form = (ROOT / forms.CHOICE.form).read_bytes().decode("utf-8").replace("\r\n", "\n")
+        items = [line.strip() for line in form.split("\n") if line.startswith("        - [ ] **")]
+        self.assertEqual([item.split("**")[1] for item in items], [f"LC-T{n}" for n in range(1, 19)])
+        self.assertIn(f"procedure {forms.CHOICE.test} sha256 ", form)
+        self.assertIn('labels: ["partner-run", "procedure:choice"]', form)
+        self.assertEqual(form.split("\n")[-len(forms.CHOICE.privacy) - 1:-1], forms.CHOICE.privacy)
+        self.assertEqual(forms.CHOICE.privacy[5], forms.CHOICE_PRIVACY[5])
+        self.assertEqual(forms.CHOICE.privacy[:5] + forms.CHOICE.privacy[6:], forms.PRIVACY[:5] + forms.PRIVACY[6:])
+
+    def test_the_committed_spanish_sibling_of_the_partner_choice_test_gives_each_step_its_spanish_line_in_the_form(self):
+        english_steps = forms.steps(forms.parse(forms.read(ROOT / forms.CHOICE.test), forms.CHOICE.test, proc=forms.CHOICE))
+        spanish_file = (ROOT / forms.CHOICE.spanish).read_bytes().replace(b"\r\n", b"\n")
+        texts = forms.pair(english_steps, forms.parse(spanish_file.decode("utf-8"), forms.CHOICE.spanish, spanish=True,
+                                                      proc=forms.CHOICE), forms.CHOICE.spanish)
+        form = (ROOT / forms.CHOICE.form).read_bytes().decode("utf-8").replace("\r\n", "\n")
+        lines = form.split("\n")
+        items = [n for n, line in enumerate(lines) if line.startswith("        - [ ] **")]
+        self.assertEqual(len(items), 18)
+        for n in items:
+            step_id = lines[n].split("**")[1].strip()
+            self.assertEqual(lines[n + 1], "          " + texts[step_id], step_id)
         self.assertNotIn("spanish sha256 none ", form)
         self.assertIn(f"spanish sha256 {hashlib.sha256(spanish_file).hexdigest()} ·", form)
 
