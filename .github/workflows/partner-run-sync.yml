@@ -1,0 +1,47 @@
+# ecosystem#216, slice 4: the open run issues of the filing kit follow its test. When a push to main changes the
+# generated form (or this tool), every open issue labelled partner-run and procedure:filing whose stamp line differs
+# from the form gets its procedure block rewritten by tools/partner_run_sync.py, and one comment that lists the
+# changed step IDs. The token can do one thing beyond reading: write issues. It edits the body of a run issue and
+# comments on it; it never touches a pull request, a label or a release.
+name: partner run sync
+
+on:
+  push:
+    branches:
+      - "main"
+    paths:
+      - ".github/ISSUE_TEMPLATE/partner-filing.yml"
+      - ".github/workflows/partner-run-sync.yml"
+      - "tools/partner_run_sync.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+# One run at a time, so that two pushes never rewrite the same issue together. A second push waits.
+concurrency:
+  group: partner-run-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: open run issues follow the test
+    runs-on: ubuntu-24.04 # 3.14.4 has no setup-python build for 26.04 (ubuntu-latest)
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version-file: .python-version
+      - name: The interpreter is the pinned patch version
+        run: test "$(python3 --version)" = "Python $(cat .python-version)"
+      - name: The stamp line of the committed form is found in the history of the form
+        run: python3 tools/partner_run_sync.py --check
+      - name: Rewrite the open run issues whose procedure is not the current one
+        run: python3 tools/partner_run_sync.py --apply
+        env:
+          GH_TOKEN: ${{ github.token }}

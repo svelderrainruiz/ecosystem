@@ -283,5 +283,38 @@ class Run(unittest.TestCase):
         self.assertEqual(sync.historical_block(new[-1]), new)
 
 
+class WorkflowTests(unittest.TestCase):
+    """The workflow runs the tool with the token of the run, and that token gets one write scope: issues
+    (the condition of the lead's acceptance of the workflow on 15 December 2026)."""
+
+    WORKFLOW = ROOT / ".github" / "workflows" / "partner-run-sync.yml"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = cls.WORKFLOW.read_text(encoding="utf-8")
+        cls.lines = cls.text.splitlines()
+
+    def permissions(self):
+        """The keys under `permissions:` at the left margin and their values, read until the next key at the left margin."""
+        start = self.lines.index("permissions:")
+        block = {}
+        for line in self.lines[start + 1:]:
+            if not line.startswith("  ") or ":" not in line:
+                break
+            key, value = line.strip().split(":", 1)
+            block[key] = value.strip()
+        return block
+
+    def test_the_token_of_the_workflow_writes_issues_and_nothing_else(self):
+        """`issues: write` is the one scope beyond reading that the workflow's token gets (no `contents: write`,
+        no `write-all`, no other scope)."""
+        self.assertEqual(self.permissions(), {"contents": "read", "issues": "write"})
+
+    def test_the_tool_runs_with_the_token_of_the_run_and_with_no_stored_secret(self):
+        """The only credential is `github.token`, whose scopes are the block above; a stored secret could bring more."""
+        self.assertIn("GH_TOKEN: ${{ github.token }}", self.text)
+        self.assertNotIn("secrets.", self.text)
+
+
 if __name__ == "__main__":
     unittest.main()
