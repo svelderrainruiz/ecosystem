@@ -37,7 +37,7 @@ Private until the operator publishes it. Every requirement has a decision (or th
 | INST-REQ-020 | D-R1-3 | ARCH-3 | INST-TC-018 | implemented |
 | INST-REQ-021 | D-R1-3, D-R6-5 | ARCH-3 | INST-TC-018 | implemented |
 | INST-REQ-022 | D-R1-3, D-R6-5 | ARCH-3 | INST-TC-021 | implemented |
-| INST-REQ-102 | D-R6-5 | ARCH-4, ARCH-12 | INST-TC-058 | specified |
+| INST-REQ-102 | D-R6-5 | ARCH-4, ARCH-12 | INST-TC-058 | implemented |
 | INST-REQ-023 | D-R1-3, D-R2-3, D-R6-2 | ARCH-3 | INST-TC-019 | implemented |
 | INST-REQ-024 | D-R2-3 | ARCH-3 | INST-TC-020 | implemented |
 | INST-REQ-025 | D-R1-4, D-R6-2 | ARCH-3 | INST-TC-022 | implemented |
@@ -67,7 +67,7 @@ Private until the operator publishes it. Every requirement has a decision (or th
 | INST-REQ-094 | INFERRED | ARCH-7 | INST-TC-031 | implemented |
 | INST-REQ-095 | INFERRED | ARCH-9 | INST-TC-054 | implemented |
 | INST-REQ-096 | D-R5-1, D-R5-5 | ARCH-9 | INST-TC-054 | implemented |
-| INST-REQ-108 | SYS-REQ-049 | ARCH-6 | INST-TC-064 | specified |
+| INST-REQ-108 | SYS-REQ-049 | ARCH-6 | INST-TC-064 | implemented |
 | INST-REQ-037 | D-R5-6 | ARCH-8, ARCH-13 | INST-TC-033 | implemented |
 | INST-REQ-038 | D-R5-6 | ARCH-8 | INST-TC-032 | implemented |
 | INST-REQ-039 | D-R5-6 | ARCH-8 | INST-TC-034 | implemented |
@@ -101,7 +101,7 @@ Private until the operator publishes it. Every requirement has a decision (or th
 | INST-REQ-061 | D-R4-3 | ARCH-14 | INST-TC-050 | implemented |
 | INST-REQ-062 | D-R4-7 | ARCH-14 | INST-TC-051 | specified |
 | INST-REQ-063 | D-R4-3 | ARCH-14 | INST-TC-050 | implemented |
-| INST-REQ-064 | D-R1-5, D-R2-7 | ARCH-14, ARCH-15 | INST-TC-052 | specified |
+| INST-REQ-064 | D-R1-5, D-R2-7 | ARCH-14, ARCH-15 | INST-TC-052 | implemented |
 | INST-REQ-065 | D-R1-5 | ARCH-15 | INST-TC-053 | specified |
 | INST-REQ-086 | INFERRED | ARCH-1 | INST-TC-046 | implemented |
 | INST-REQ-087 | D-R6-5, D-R2-2 | ARCH-12 | INST-TC-049 | implemented |
@@ -127,10 +127,10 @@ Private until the operator publishes it. Every requirement has a decision (or th
 | INST-REQ-119 | D-F3 | ARCH-16 | INST-TC-073 | implemented |
 | INST-REQ-120 | D-F3 | ARCH-16 | INST-TC-074 | implemented |
 | INST-REQ-121 | D-F3 | ARCH-16 | INST-TC-075 | implemented |
-| INST-REQ-122 | D-F4 | ARCH-16 | INST-TC-076 | specified |
-| INST-REQ-123 | D-F3 | ARCH-16 | INST-TC-077 | specified |
+| INST-REQ-122 | D-F4 | ARCH-16 | INST-TC-076 | implemented |
+| INST-REQ-123 | D-F3 | ARCH-16 | INST-TC-077 | implemented |
 | INST-REQ-124 | D-F1 | ARCH-16 | INST-TC-078 | implemented |
-| INST-REQ-125 | D-F6 | ARCH-16 | INST-TC-079 | specified |
+| INST-REQ-125 | D-F6 | ARCH-16 | INST-TC-079 | implemented |
 
 ## 2. Decisions to requirements
 
